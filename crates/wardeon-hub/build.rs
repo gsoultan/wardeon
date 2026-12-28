@@ -9,6 +9,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     kinetio_http_build::Builder::new()
         .include("../../proto")
         .client(false)
-        .compile(&["../../proto/wardeon/v1/hub.proto"])?;
+        .compile(&["../../proto/wardeon/v1/hub.proto", "../../proto/wardeon/v1/ingest.proto"])?;
     Ok(())
 }
