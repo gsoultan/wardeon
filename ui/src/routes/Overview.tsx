@@ -38,6 +38,13 @@ export default function Overview() {
           <Text fw={600} size="xl" mt="xs" ff="monospace">{status.data?.version ?? '—'}</Text>
         </Card>
         <Card withBorder>
+          <Text size="sm" c="dimmed">Events received</Text>
+          <Text fw={600} size="xl" mt="xs">{status.data ? status.data.eventsReceived.toLocaleString() : '—'}</Text>
+          {status.data && status.data.batchesRefused > 0n && (
+            <Text size="sm" c="red" mt={4}>{status.data.batchesRefused.toLocaleString()} batches refused as malformed</Text>
+          )}
+        </Card>
+        <Card withBorder>
           <Text size="sm" c="dimmed">Incidents</Text>
           <Text mt="xs">No incidents yet. Detection arrives with storage in phase 1.</Text>
         </Card>

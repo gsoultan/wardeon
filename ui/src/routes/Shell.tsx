@@ -3,12 +3,13 @@
 
 import { AppShell, Burger, Group, NavLink, SegmentedControl, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconDashboard, IconSearch, IconShieldHalf } from '@tabler/icons-react'
+import { IconActivity, IconDashboard, IconSearch, IconShieldHalf } from '@tabler/icons-react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { TIME_RANGES, useUi, type TimeRange } from '../store/ui'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: IconDashboard },
+  { to: '/events', label: 'Live events', icon: IconActivity },
   { to: '/search', label: 'Search', icon: IconSearch },
 ] as const
 

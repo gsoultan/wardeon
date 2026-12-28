@@ -122,6 +122,8 @@ name = "wardeon-agent"
 version = "0.0.1"
 dependencies = [
  "kinetio",
+ "kinetio-http",
+ "wardeon-core",
 ]
 
 [[package]]
