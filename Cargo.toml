@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/gsoultan/wardeon"
+
+[workspace.dependencies]
+# The runtime and the HTTP stack are the project's own (ADR 0001): no tokio,
+# hyper or serde. kinetio-http without features is cleartext only; TLS is
+# turned on where a listener faces the network.
+kinetio = { version = "0.3.4", default-features = false }
+kinetio-http = { version = "0.2.5", default-features = false }
+
+[workspace.lints.rust]
+# Forbidden in every library and binary by `#![forbid(unsafe_code)]` at its
+# root; denied here so the counting allocator in `tests/alloc.rs` can opt out.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

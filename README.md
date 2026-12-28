@@ -16,7 +16,7 @@ model and the design decisions. Nothing here collects or stores events yet.
 | `wardeon-hub` | The server: receives events from agents, syslog and Gateon, stores them in TalusDB, runs detections, serves the console and API |
 | `wardeon-agent` | Runs on each monitored host: tails logs, watches files, reports inventory, carries out responses |
 
-Decisions live in [doc/adr](doc/adr). Start with
+The console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in [doc/adr](doc/adr). Start with
 [ADR 0001](doc/adr/0001-two-rust-binaries-on-talusdb-within-2-cores-2-gb.md).
 
 ## Build
@@ -24,6 +24,7 @@ Decisions live in [doc/adr](doc/adr). Start with
     cargo build --workspace
     cargo test --workspace
     cargo clippy --workspace --all-targets -- -D warnings
+    cd ui && bun install && bun run build && bun test
 
 ## License
 
