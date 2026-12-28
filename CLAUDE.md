@@ -1,0 +1,46 @@
+# Wardeon: rules for every change
+
+Wardeon is a self-hosted SIEM with the feature set of Wazuh that runs in full
+on a 2 core / 2 GB host. It is two Rust binaries, `wardeon-hub` and
+`wardeon-agent`, storing events in TalusDB, with a React console. It works
+alone and integrates with Gateon (gateway and WAF) and Argus (privileged
+access). The product requirements are in the Wardeon PRD; decisions live in
+`doc/adr/`, starting with ADR 0001.
+
+## The stack is fixed
+
+| Layer | Use | Never |
+| :--- | :--- | :--- |
+| Async runtime | [kinetio](https://github.com/gsoultan/kinetio) | tokio, async-std, smol |
+| HTTP, gRPC, WebSocket | [kinetio-http](https://github.com/gsoultan/kinetio-http) | hyper, axum, tonic, reqwest |
+| Event storage | [TalusDB](https://github.com/gsoultan/talusdb) | OpenSearch, Elasticsearch, ClickHouse |
+| Postgres and Redis | [dbio](https://github.com/gsoultan/dbio) | sqlx, tokio-postgres, redis-rs |
+| Console | TypeScript 7, React 19, Mantine 9, Vite, TanStack Query, Form and Router, Zustand, Tailwind CSS 4, Bun | another UI kit, npm or yarn |
+
+No third-party crate beyond cryptography and TLS (rustls and what it needs)
+without an ADR that says why the project's own crates cannot do it.
+
+## Standing rules, each with the check that enforces it
+
+| Rule | Check |
+| :--- | :--- |
+| **No unsafe, no panic** | `unsafe_code = "forbid"` and the clippy `deny` list in the workspace `Cargo.toml` (`unwrap`, `expect`, `panic!`, unchecked indexing...). What can fail returns an error. |
+| **Bounded everything** | Every buffer, queue, cache, table and per-key state has a named ceiling, set in one place and tested (see `wardeon_core::Limits`). Everything in an event comes from a machine an attacker may control. Input over a ceiling is cut or refused and counted, never stored whole. |
+| **The hub never starves the gateway** | On a shared host the hub runs one worker by default and below Gateon in CPU priority. A change that raises a default budget says so in its PR with a measurement. |
+| **Every alert explains itself** | An alert carries the rule, the matched fields and the events behind it. A rule ships with attack and benign test events, and cannot be enabled while either set fails. |
+| **Hostile text stays text** | The console renders event content as escaped text only: never HTML, never markdown. No session token in `localStorage` or `sessionStorage`: the session is an HttpOnly cookie. The service worker caches the app shell only, never `/api`. |
+| **Every source file carries the header** | `// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.` and `// SPDX-License-Identifier: MIT`. |
+| **Console builds clean** | `cd ui && bun run build` with no chunk-size warning, and every page lazy-loaded. Every view has loading, empty and error states. Every interval, subscription and worker is torn down on unmount. |
+
+## Definition of done
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+- `cd ui && bun install --frozen-lockfile && bun run build && bun test`.
+- A bug fix ships a test that fails before and passes after, with the root cause in one sentence. Check that a new test cannot pass vacuously by breaking the code and watching it fail.
+- Anything structural has an ADR in `doc/adr/NNNN-*.md`.
+
+## Commits and pull requests
+
+- Subjects are full sentences that say why. A body that only restates the diff is not worth writing.
+- **No AI attribution of any kind**: no `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PR bodies, tags or comments.
+- Work on a branch and open a PR to `main`. Never tag or publish a release from a cloud session.

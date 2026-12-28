@@ -1,0 +1,14 @@
+[package]
+name = "wardeon-agent"
+description = "The Wardeon agent: log collection, file integrity, inventory and response on one host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+
+[lints]
+workspace = true
