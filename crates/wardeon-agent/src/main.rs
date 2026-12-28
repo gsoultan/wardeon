@@ -7,6 +7,8 @@
 //! collection, file integrity and inventory follow ADR 0001's phases. It
 //! runs on one kinetio core, the budget every later part has to fit in.
 
+#![forbid(unsafe_code)]
+
 use std::io;
 
 use kinetio::signal::{self, Signal, Signals};

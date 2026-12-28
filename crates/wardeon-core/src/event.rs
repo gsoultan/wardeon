@@ -52,15 +52,33 @@ pub enum Push {
 /// Built through [`Event::new`], [`Event::set_message`] and
 /// [`Event::push_field`], which enforce [`Limits`]; the fields are private
 /// so nothing can grow an event past them.
+///
+/// All field names and values live in one buffer, and [`Event::reset`]
+/// empties an event while keeping that buffer, so a parser that reuses one
+/// `Event` per worker allocates nothing once it has seen its largest event.
+/// The buffers can never grow past what [`Limits`] allows, so keeping them
+/// is bounded, not a leak.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     time_unix_nanos: i64,
     source: String,
     severity: Severity,
     message: String,
-    fields: Vec<(String, String)>,
+    /// Every field's name then value, back to back.
+    text: String,
+    /// Where each field's name and value end in `text`.
+    fields: Vec<Span>,
     lost: u32,
     limits: Limits,
+}
+
+/// A field's place in [`Event::text`]: its name is `text[start..name_end]`
+/// and its value `text[name_end..value_end]`, where `start` is the previous
+/// field's `value_end`, or 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Span {
+    name_end: u32,
+    value_end: u32,
 }
 
 impl Event {
@@ -68,16 +86,33 @@ impl Event {
     /// or `gateon.waf`), with no message and no fields. A source longer
     /// than the name limit is cut to it.
     pub fn new(time_unix_nanos: i64, source: &str, limits: Limits) -> Event {
-        let (source, cut) = cut_to(source, limits.max_name_bytes);
-        Event {
+        let mut event = Event {
             time_unix_nanos,
-            source: source.to_owned(),
+            source: String::new(),
             severity: Severity::Info,
             message: String::new(),
+            text: String::new(),
             fields: Vec::new(),
-            lost: u32::from(cut),
+            lost: 0,
             limits,
-        }
+        };
+        event.reset(time_unix_nanos, source);
+        event
+    }
+
+    /// Empties the event for a new record at `time_unix_nanos` from
+    /// `source`, keeping its buffers. Allocates only when `source` is longer
+    /// than any source this event has held.
+    pub fn reset(&mut self, time_unix_nanos: i64, source: &str) {
+        let (kept, cut) = cut_to(source, self.limits.max_name_bytes);
+        self.time_unix_nanos = time_unix_nanos;
+        self.source.clear();
+        self.source.push_str(kept);
+        self.severity = Severity::Info;
+        self.message.clear();
+        self.text.clear();
+        self.fields.clear();
+        self.lost = u32::from(cut);
     }
 
     /// Sets the message, cut to the limit. Returns whether it was cut.
@@ -108,7 +143,21 @@ impl Event {
             return Push::Dropped;
         }
         let (kept, cut) = cut_to(value, limits.max_value_bytes);
-        self.fields.push((name.to_owned(), kept.to_owned()));
+        // The limits bound `text` far below 4 GiB, but a field that would
+        // not fit a u32 offset is dropped rather than recorded wrongly.
+        let (Ok(name_end), Ok(value_end)) = (
+            u32::try_from(self.text.len() + name.len()),
+            u32::try_from(self.text.len() + name.len() + kept.len()),
+        ) else {
+            self.lost = self.lost.saturating_add(1);
+            return Push::Dropped;
+        };
+        self.text.push_str(name);
+        self.text.push_str(kept);
+        self.fields.push(Span {
+            name_end,
+            value_end,
+        });
         if cut {
             self.lost = self.lost.saturating_add(1);
             Push::Truncated
@@ -139,15 +188,25 @@ impl Event {
 
     /// The value of the first field with this name.
     pub fn field(&self, name: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
+        self.fields().find(|(n, _)| *n == name).map(|(_, v)| v)
     }
 
     /// The fields in the order they were added.
     pub fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.fields.iter().map(|(n, v)| (n.as_str(), v.as_str()))
+        let mut start = 0usize;
+        self.fields.iter().map(move |span| {
+            let name_end = span.name_end as usize;
+            let value_end = span.value_end as usize;
+            let name = self.text.get(start..name_end).unwrap_or("");
+            let value = self.text.get(name_end..value_end).unwrap_or("");
+            start = value_end;
+            (name, value)
+        })
+    }
+
+    /// How many fields the event holds.
+    pub fn field_count(&self) -> usize {
+        self.fields.len()
     }
 
     /// How many parts of the event were dropped or cut to fit the limits.
@@ -244,5 +303,41 @@ mod tests {
         let l = Limits::DEFAULT;
         let bound = l.max_message_bytes + l.max_fields * (l.max_name_bytes + l.max_value_bytes);
         assert!(bound <= 300 * 1024, "one event may hold {bound} bytes");
+    }
+
+    #[test]
+    fn reset_empties_the_event_for_the_next_record() {
+        let mut e = Event::new(1, "sshd", small());
+        e.set_message("hello");
+        e.set_severity(Severity::High);
+        e.push_field(ecs::USER_NAME, "root");
+        e.push_field(ecs::SOURCE_IP, "1234567890");
+        e.reset(2, "auditd");
+        assert_eq!(e.time_unix_nanos(), 2);
+        assert_eq!(e.source(), "auditd");
+        assert_eq!(e.severity(), Severity::Info);
+        assert_eq!(e.message(), "");
+        assert_eq!(e.field_count(), 0);
+        assert_eq!(e.lost(), 0);
+        assert_eq!(e.push_field(ecs::HOST_NAME, "web1"), Push::Stored);
+        assert_eq!(
+            e.fields().collect::<Vec<_>>(),
+            vec![(ecs::HOST_NAME, "web1")]
+        );
+    }
+
+    #[test]
+    fn fields_keep_their_own_names_and_values() {
+        let mut e = Event::new(1, "sshd", Limits::DEFAULT);
+        e.push_field("a", "1");
+        e.push_field("bb", "");
+        e.push_field("ccc", "333");
+        assert_eq!(
+            e.fields().collect::<Vec<_>>(),
+            vec![("a", "1"), ("bb", ""), ("ccc", "333")]
+        );
+        assert_eq!(e.field("bb"), Some(""));
+        assert_eq!(e.field("ccc"), Some("333"));
+        assert_eq!(e.field("c"), None);
     }
 }

@@ -17,7 +17,9 @@ kinetio = { version = "0.3.4", default-features = false }
 kinetio-http = { version = "0.2.5", default-features = false }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# Forbidden in every library and binary by `#![forbid(unsafe_code)]` at its
+# root; denied here so the counting allocator in `tests/alloc.rs` can opt out.
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]

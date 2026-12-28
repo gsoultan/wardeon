@@ -13,6 +13,8 @@
 //! never stored whole, and the event counts what it lost, so an analyst can
 //! see that a record was shortened rather than read it as complete.
 
+#![forbid(unsafe_code)]
+
 pub mod ecs;
 mod event;
 mod severity;
