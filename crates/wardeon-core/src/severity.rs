@@ -31,6 +31,29 @@ impl Severity {
         }
     }
 
+    /// The number `wardeon.v1.Severity` gives this severity on the wire.
+    pub const fn number(self) -> u64 {
+        match self {
+            Severity::Info => 1,
+            Severity::Low => 2,
+            Severity::Medium => 3,
+            Severity::High => 4,
+            Severity::Critical => 5,
+        }
+    }
+
+    /// The severity for a wire number. Unset (0) and numbers a newer sender
+    /// may define read as [`Severity::Info`] rather than failing the batch.
+    pub const fn from_number(n: u64) -> Severity {
+        match n {
+            2 => Severity::Low,
+            3 => Severity::Medium,
+            4 => Severity::High,
+            5 => Severity::Critical,
+            _ => Severity::Info,
+        }
+    }
+
     /// Reads a name as written in a Sigma rule's `level`, ignoring case.
     /// Sigma's `informational` is [`Severity::Info`]. Anything else is `None`.
     pub fn parse(s: &str) -> Option<Severity> {

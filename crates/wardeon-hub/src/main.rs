@@ -11,14 +11,24 @@
 
 #![forbid(unsafe_code)]
 
+mod ingest;
+mod store;
+
 use std::io;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::grpc::{Context, Routes, Status};
 use kinetio_http::{Config, Request, Router, Server, Shutdown, routing::get};
 
-use proto::wardeon::v1::{GetStatusRequest, GetStatusResponse, HubService, HubServiceServer};
+use ingest::Ingest;
+use store::Store;
+
+use proto::wardeon::v1::{
+    GetStatusRequest, GetStatusResponse, HubService, HubServiceServer, ListRecentEventsRequest,
+    ListRecentEventsResponse,
+};
 
 /// The code `build.rs` generates from `proto/`. Generated, so the
 /// workspace's documentation and style lints do not apply to it.
@@ -40,8 +50,18 @@ const DEFAULT_WORKERS: usize = 1;
 const MAX_WORKERS: usize = 64;
 
 /// The largest Connect, gRPC or gRPC-Web message the hub accepts, after
-/// decompression. Today's calls carry a few bytes; ingest will set its own.
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// decompression: one ingest batch. Senders split anything larger.
+const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
+/// Memory for recent events unless `WARDEON_HUB_RECENT_MIB` says otherwise,
+/// and the most it accepts. Held whatever senders do; TalusDB takes over
+/// durable storage.
+const DEFAULT_RECENT_MIB: usize = 16;
+const MAX_RECENT_MIB: usize = 1024;
+
+/// Segments in the recent-events ring: the oldest sixteenth is dropped at
+/// a time.
+const RECENT_SEGMENTS: usize = 16;
 
 /// Every limit and timeout the hub's HTTP server runs with, set here rather
 /// than inherited, so a change in kinetio-http's defaults cannot loosen one.
@@ -72,6 +92,7 @@ fn main() -> io::Result<()> {
     }
     let listen = std::env::var("WARDEON_HUB_LISTEN").unwrap_or_else(|_| DEFAULT_LISTEN.to_owned());
     let workers = workers_from(std::env::var("WARDEON_HUB_WORKERS").ok().as_deref())?;
+    let recent_mib = recent_mib_from(std::env::var("WARDEON_HUB_RECENT_MIB").ok().as_deref())?;
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener below and not a worker that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;
@@ -92,12 +113,13 @@ fn main() -> io::Result<()> {
         "wardeon-hub {} listening on {listen} with {workers} worker(s)",
         env!("CARGO_PKG_VERSION")
     );
-    serve(&listen, workers, shutdown)
+    serve(&listen, workers, recent_mib * 1024 * 1024, shutdown)
 }
 
 /// Serves the hub on `listen` until `shutdown` is triggered, then lets
 /// requests in flight finish within the configured grace and returns.
-fn serve(listen: &str, workers: usize, shutdown: Shutdown) -> io::Result<()> {
+fn serve(listen: &str, workers: usize, recent_bytes: usize, shutdown: Shutdown) -> io::Result<()> {
+    let store = Arc::new(Mutex::new(Store::new(recent_bytes, RECENT_SEGMENTS)));
     Server::bind(listen)?
         .workers(workers)
         .config(config())
@@ -108,7 +130,12 @@ fn serve(listen: &str, workers: usize, shutdown: Shutdown) -> io::Result<()> {
                 .route("/version", get(version));
             Routes::new()
                 .max_message_size(MAX_MESSAGE_BYTES)
-                .add_service(HubServiceServer(Hub { workers }))
+                .add_service(HubServiceServer(Hub {
+                    workers,
+                    recent_bytes,
+                    store: Arc::clone(&store),
+                }))
+                .add_service(Ingest::new(Arc::clone(&store)))
                 .fallback(plain)
         })
 }
@@ -116,6 +143,8 @@ fn serve(listen: &str, workers: usize, shutdown: Shutdown) -> io::Result<()> {
 /// `wardeon.v1.HubService`, served over Connect, gRPC and gRPC-Web.
 struct Hub {
     workers: usize,
+    recent_bytes: usize,
+    store: Arc<Mutex<Store>>,
 }
 
 impl HubService for Hub {
@@ -124,7 +153,71 @@ impl HubService for Hub {
         _ctx: Context<'_>,
         _req: GetStatusRequest,
     ) -> Result<GetStatusResponse, Status> {
-        Ok(status(self.workers))
+        let (counts, held) = self
+            .store
+            .lock()
+            .map(|s| (s.counts(), s.bytes()))
+            .map_err(|_| Status::internal("store unavailable"))?;
+        let mut res = status(self.workers);
+        res.events_received = counts.events;
+        res.batches_received = counts.batches;
+        res.batches_refused = counts.refused;
+        res.events_trimmed = counts.trimmed;
+        res.events_evicted = counts.evicted;
+        res.recent_bytes = held as u64;
+        res.recent_capacity_bytes = self.recent_bytes as u64;
+        Ok(res)
+    }
+
+    async fn list_recent_events(
+        &self,
+        _ctx: Context<'_>,
+        req: ListRecentEventsRequest,
+    ) -> Result<ListRecentEventsResponse, Status> {
+        let limit = match req.limit {
+            0 => DEFAULT_RECENT_LIST,
+            n => n.min(MAX_RECENT_LIST),
+        } as usize;
+        let mut events = Vec::with_capacity(limit);
+        let mut scratch = wardeon_core::Event::new(0, "", wardeon_core::Limits::DEFAULT);
+        self.store
+            .lock()
+            .map_err(|_| Status::internal("store unavailable"))?
+            .newest(&mut scratch, |e| {
+                events.push(to_wire(e));
+                events.len() < limit
+            });
+        Ok(ListRecentEventsResponse { events })
+    }
+}
+
+/// Most events one `ListRecentEvents` call returns, and the default.
+const MAX_RECENT_LIST: u32 = 500;
+const DEFAULT_RECENT_LIST: u32 = 100;
+
+/// A stored event in the generated type the console reads.
+fn to_wire(e: &wardeon_core::Event) -> proto::wardeon::v1::Event {
+    use proto::wardeon::v1::{Event, Field, Severity};
+    let severity = match e.severity() {
+        wardeon_core::Severity::Info => Severity::Info,
+        wardeon_core::Severity::Low => Severity::Low,
+        wardeon_core::Severity::Medium => Severity::Medium,
+        wardeon_core::Severity::High => Severity::High,
+        wardeon_core::Severity::Critical => Severity::Critical,
+    };
+    Event {
+        time_unix_nanos: e.time_unix_nanos(),
+        source: e.source().to_owned(),
+        severity,
+        message: e.message().to_owned(),
+        fields: e
+            .fields()
+            .map(|(name, value)| Field {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            })
+            .collect(),
+        lost: e.lost(),
     }
 }
 
@@ -134,6 +227,7 @@ fn status(workers: usize) -> GetStatusResponse {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         healthy: true,
         workers: u32::try_from(workers).unwrap_or(u32::MAX),
+        ..GetStatusResponse::default()
     }
 }
 
@@ -150,6 +244,23 @@ fn workers_from(value: Option<&str>) -> io::Result<usize> {
             io::ErrorKind::InvalidInput,
             format!(
                 "WARDEON_HUB_WORKERS must be a whole number from 1 to {MAX_WORKERS}, got {v:?}"
+            ),
+        )),
+    }
+}
+
+/// Reads the recent-events memory setting, in MiB, the same way: a value
+/// outside 1 to [`MAX_RECENT_MIB`] stops the hub at start.
+fn recent_mib_from(value: Option<&str>) -> io::Result<usize> {
+    let Some(v) = value else {
+        return Ok(DEFAULT_RECENT_MIB);
+    };
+    match v.trim().parse::<usize>() {
+        Ok(n) if (1..=MAX_RECENT_MIB).contains(&n) => Ok(n),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "WARDEON_HUB_RECENT_MIB must be a whole number from 1 to {MAX_RECENT_MIB}, got {v:?}"
             ),
         )),
     }
@@ -206,7 +317,7 @@ mod tests {
             let (a, s) = (addr.clone(), shutdown.clone());
             let (tx, stopped) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = serve(&a, 1, s);
+                let _ = serve(&a, 1, 1024 * 1024, s);
                 let _ = tx.send(());
             });
             // Waits for the listener, bounded so a broken start fails the
@@ -267,7 +378,7 @@ mod tests {
         let res = hub.connect_post("/wardeon.v1.HubService/GetStatus", b"{}");
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
         assert!(
-            res.ends_with(r#"{"version":"0.0.1","healthy":true,"workers":1}"#),
+            res.contains(r#"{"version":"0.0.1","healthy":true,"workers":1,"#),
             "{res}"
         );
     }
@@ -346,5 +457,77 @@ mod tests {
             after.saturating_sub(warm) < 1024,
             "resident memory grew from {warm} KiB to {after} KiB"
         );
+    }
+
+    fn sample_batch(n: i64) -> wardeon_core::wire::Batch {
+        let mut b = wardeon_core::wire::Batch::new();
+        b.clear("web-01");
+        for i in 1..=n {
+            let mut e = wardeon_core::Event::new(i, "sshd", wardeon_core::Limits::DEFAULT);
+            e.set_severity(wardeon_core::Severity::High);
+            e.set_message("Failed password for root from 203.0.113.7");
+            e.push_field("source.ip", "203.0.113.7");
+            b.push(&e);
+        }
+        b
+    }
+
+    fn proto_post(hub: &Running, path: &str, body: &[u8]) -> String {
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/proto\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(body);
+        hub.send(&req)
+    }
+
+    #[test]
+    fn the_hand_written_batch_matches_the_generated_types_both_ways() {
+        use kinetio_http::protobuf::Message;
+        use proto::wardeon::v1::PushRequest;
+        let ours = sample_batch(3).encode_to_vec();
+        let theirs = PushRequest::decode(&ours).unwrap_or_default();
+        assert_eq!(theirs.sender, "web-01");
+        assert_eq!(theirs.events.len(), 3);
+        assert_eq!(
+            theirs.events.first().map(|e| e.message.as_str()),
+            Some("Failed password for root from 203.0.113.7")
+        );
+        // And what a generated sender (Go, TypeScript) writes, we read alike.
+        let again = theirs.encode_to_vec();
+        assert_eq!(again, ours, "the encodings differ");
+    }
+
+    #[test]
+    fn a_pushed_batch_is_counted_and_listed_newest_first() {
+        use kinetio_http::protobuf::Message;
+        let hub = Running::start();
+        let res = proto_post(
+            &hub,
+            "/wardeon.v1.IngestService/Push",
+            &sample_batch(5).encode_to_vec(),
+        );
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        let status = hub.connect_post("/wardeon.v1.HubService/GetStatus", b"{}");
+        assert!(status.contains(r#""eventsReceived":"5""#), "{status}");
+        assert!(status.contains(r#""batchesReceived":"1""#), "{status}");
+        let list = hub.connect_post("/wardeon.v1.HubService/ListRecentEvents", br#"{"limit":2}"#);
+        assert!(
+            list.contains(r#""timeUnixNanos":"5""#) && list.contains(r#""timeUnixNanos":"4""#),
+            "{list}"
+        );
+        assert!(!list.contains(r#""timeUnixNanos":"3""#), "{list}");
+    }
+
+    #[test]
+    fn a_malformed_batch_is_refused_whole_and_counted() {
+        let hub = Running::start();
+        // A field 2 entry whose length runs past the end.
+        let res = proto_post(&hub, "/wardeon.v1.IngestService/Push", &[0x12, 0x7f, 0x01]);
+        assert!(!res.starts_with("HTTP/1.1 200"), "{res}");
+        let status = hub.connect_post("/wardeon.v1.HubService/GetStatus", b"{}");
+        assert!(!status.contains("eventsReceived"), "{status}");
     }
 }

@@ -115,6 +115,28 @@ impl Event {
         self.lost = u32::from(cut);
     }
 
+    /// Sets what wrote the event, cut to the name limit. Returns whether it
+    /// was cut.
+    pub fn set_source(&mut self, source: &str) -> bool {
+        let (kept, cut) = cut_to(source, self.limits.max_name_bytes);
+        self.source.clear();
+        self.source.push_str(kept);
+        if cut {
+            self.lost = self.lost.saturating_add(1);
+        }
+        cut
+    }
+
+    /// Sets when the event was recorded.
+    pub fn set_time_unix_nanos(&mut self, time_unix_nanos: i64) {
+        self.time_unix_nanos = time_unix_nanos;
+    }
+
+    /// Adds parts a sender already dropped or cut before the event got here.
+    pub fn add_lost(&mut self, lost: u32) {
+        self.lost = self.lost.saturating_add(lost);
+    }
+
     /// Sets the message, cut to the limit. Returns whether it was cut.
     pub fn set_message(&mut self, message: &str) -> bool {
         let (kept, cut) = cut_to(message, self.limits.max_message_bytes);

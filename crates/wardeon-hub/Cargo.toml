@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 kinetio.workspace = true
 kinetio-http.workspace = true
+wardeon-core = { path = "../wardeon-core" }
 
 [lints]
 workspace = true

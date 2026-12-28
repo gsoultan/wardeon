@@ -127,6 +127,9 @@ dependencies = [
 [[package]]
 name = "wardeon-core"
 version = "0.0.1"
+dependencies = [
+ "kinetio-http-protobuf",
+]
 
 [[package]]
 name = "wardeon-hub"
@@ -135,4 +138,5 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "kinetio-http-build",
+ "wardeon-core",
 ]

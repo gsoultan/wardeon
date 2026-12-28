@@ -7,13 +7,51 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Event } from "./ingest_pb";
+import { file_wardeon_v1_ingest } from "./ingest_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file wardeon/v1/hub.proto.
  */
 export const file_wardeon_v1_hub: GenFile = /*@__PURE__*/
-  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSISChBHZXRTdGF0dXNSZXF1ZXN0IkYKEUdldFN0YXR1c1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSDwoHaGVhbHRoeRgCIAEoCBIPCgd3b3JrZXJzGAMgASgNMlYKCkh1YlNlcnZpY2USSAoJR2V0U3RhdHVzEhwud2FyZGVvbi52MS5HZXRTdGF0dXNSZXF1ZXN0Gh0ud2FyZGVvbi52MS5HZXRTdGF0dXNSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSIoChdMaXN0UmVjZW50RXZlbnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoDSI9ChhMaXN0UmVjZW50RXZlbnRzUmVzcG9uc2USIQoGZXZlbnRzGAEgAygLMhEud2FyZGVvbi52MS5FdmVudCISChBHZXRTdGF0dXNSZXF1ZXN0IvcBChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEg8KB2hlYWx0aHkYAiABKAgSDwoHd29ya2VycxgDIAEoDRIXCg9ldmVudHNfcmVjZWl2ZWQYBCABKAQSGAoQYmF0Y2hlc19yZWNlaXZlZBgFIAEoBBIXCg9iYXRjaGVzX3JlZnVzZWQYBiABKAQSFgoOZXZlbnRzX3RyaW1tZWQYByABKAQSFgoOZXZlbnRzX2V2aWN0ZWQYCCABKAQSFAoMcmVjZW50X2J5dGVzGAkgASgEEh0KFXJlY2VudF9jYXBhY2l0eV9ieXRlcxgKIAEoBDK1AQoKSHViU2VydmljZRJICglHZXRTdGF0dXMSHC53YXJkZW9uLnYxLkdldFN0YXR1c1JlcXVlc3QaHS53YXJkZW9uLnYxLkdldFN0YXR1c1Jlc3BvbnNlEl0KEExpc3RSZWNlbnRFdmVudHMSIy53YXJkZW9uLnYxLkxpc3RSZWNlbnRFdmVudHNSZXF1ZXN0GiQud2FyZGVvbi52MS5MaXN0UmVjZW50RXZlbnRzUmVzcG9uc2ViBnByb3RvMw", [file_wardeon_v1_ingest]);
+
+/**
+ * @generated from message wardeon.v1.ListRecentEventsRequest
+ */
+export type ListRecentEventsRequest = Message<"wardeon.v1.ListRecentEventsRequest"> & {
+  /**
+   * How many to return: 1 to 500, and 100 when unset.
+   *
+   * @generated from field: uint32 limit = 1;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message wardeon.v1.ListRecentEventsRequest.
+ * Use `create(ListRecentEventsRequestSchema)` to create a new message.
+ */
+export const ListRecentEventsRequestSchema: GenMessage<ListRecentEventsRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_hub, 0);
+
+/**
+ * @generated from message wardeon.v1.ListRecentEventsResponse
+ */
+export type ListRecentEventsResponse = Message<"wardeon.v1.ListRecentEventsResponse"> & {
+  /**
+   * @generated from field: repeated wardeon.v1.Event events = 1;
+   */
+  events: Event[];
+};
+
+/**
+ * Describes the message wardeon.v1.ListRecentEventsResponse.
+ * Use `create(ListRecentEventsResponseSchema)` to create a new message.
+ */
+export const ListRecentEventsResponseSchema: GenMessage<ListRecentEventsResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_hub, 1);
 
 /**
  * @generated from message wardeon.v1.GetStatusRequest
@@ -26,7 +64,7 @@ export type GetStatusRequest = Message<"wardeon.v1.GetStatusRequest"> & {
  * Use `create(GetStatusRequestSchema)` to create a new message.
  */
 export const GetStatusRequestSchema: GenMessage<GetStatusRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_hub, 0);
+  messageDesc(file_wardeon_v1_hub, 2);
 
 /**
  * @generated from message wardeon.v1.GetStatusResponse
@@ -52,6 +90,51 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
    * @generated from field: uint32 workers = 3;
    */
   workers: number;
+
+  /**
+   * Events taken since the hub started.
+   *
+   * @generated from field: uint64 events_received = 4;
+   */
+  eventsReceived: bigint;
+
+  /**
+   * Batches taken, and batches refused as malformed.
+   *
+   * @generated from field: uint64 batches_received = 5;
+   */
+  batchesReceived: bigint;
+
+  /**
+   * @generated from field: uint64 batches_refused = 6;
+   */
+  batchesRefused: bigint;
+
+  /**
+   * Events the hub cut to its per-event limits.
+   *
+   * @generated from field: uint64 events_trimmed = 7;
+   */
+  eventsTrimmed: bigint;
+
+  /**
+   * Events pushed out of the recent-events ring by newer ones.
+   *
+   * @generated from field: uint64 events_evicted = 8;
+   */
+  eventsEvicted: bigint;
+
+  /**
+   * Bytes the recent-events ring holds, and the most it may hold.
+   *
+   * @generated from field: uint64 recent_bytes = 9;
+   */
+  recentBytes: bigint;
+
+  /**
+   * @generated from field: uint64 recent_capacity_bytes = 10;
+   */
+  recentCapacityBytes: bigint;
 };
 
 /**
@@ -59,7 +142,7 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
  * Use `create(GetStatusResponseSchema)` to create a new message.
  */
 export const GetStatusResponseSchema: GenMessage<GetStatusResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_hub, 1);
+  messageDesc(file_wardeon_v1_hub, 3);
 
 /**
  * The hub's own state. Every console page and API client reaches the hub
@@ -78,6 +161,16 @@ export const HubService: GenService<{
     methodKind: "unary";
     input: typeof GetStatusRequestSchema;
     output: typeof GetStatusResponseSchema;
+  },
+  /**
+   * The newest events the hub holds, newest first.
+   *
+   * @generated from rpc wardeon.v1.HubService.ListRecentEvents
+   */
+  listRecentEvents: {
+    methodKind: "unary";
+    input: typeof ListRecentEventsRequestSchema;
+    output: typeof ListRecentEventsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_wardeon_v1_hub, 0);

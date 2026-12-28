@@ -96,3 +96,41 @@ fn an_event_at_every_limit_allocates_nothing_once_warm() {
     });
     assert_eq!(n, 0, "a warm event at its limits allocated {n} times");
 }
+
+#[test]
+fn a_sender_fills_a_reused_batch_without_allocating() {
+    let mut e = Event::new(0, "", Limits::DEFAULT);
+    let mut batch = wardeon_core::wire::Batch::new();
+    let n = allocs(|i| {
+        batch.clear("web-01");
+        for j in 0..100 {
+            fill(&mut e, i * 100 + j);
+            batch.push(&e);
+        }
+    });
+    assert_eq!(n, 0, "filling a warm batch allocated {n} times");
+}
+
+#[test]
+fn the_hub_reads_a_batch_without_allocating_per_event() {
+    use kinetio_http_protobuf::Message;
+    let mut e = Event::new(0, "", Limits::DEFAULT);
+    let mut batch = wardeon_core::wire::Batch::new();
+    batch.clear("web-01");
+    for j in 0..100 {
+        fill(&mut e, j);
+        batch.push(&e);
+    }
+    let received = wardeon_core::wire::Batch::decode(&batch.encode_to_vec()).unwrap();
+    let mut into = Event::new(0, "", Limits::DEFAULT);
+    let mut seen = 0usize;
+    let n = allocs(|_| {
+        for raw in received.events() {
+            wardeon_core::wire::decode_event(raw.unwrap(), &mut into).unwrap();
+            seen += into.field_count();
+        }
+    });
+    assert_eq!(n, 0, "reading a received batch allocated {n} times");
+    // 105 runs (5 warming up) of 100 events with 5 fields each.
+    assert_eq!(seen, 105 * 100 * 5);
+}
