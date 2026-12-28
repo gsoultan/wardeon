@@ -34,7 +34,9 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/healthz$/],
+        // Hub calls are never served from the cache, and never answered by
+        // the app shell: Connect services live under /wardeon.v1.*.
+        navigateFallbackDenylist: [/^\/api\//, /^\/healthz$/, /^\/wardeon\./],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
       },
@@ -50,12 +52,17 @@ export default defineConfig({
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: 'mantine', test: /node_modules[\\/]@mantine[\\/]/ },
             { name: 'tanstack', test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: 'connect', test: /node_modules[\\/]@(connectrpc|bufbuild)[\\/]/ },
           ],
         },
       },
     },
   },
   server: {
-    proxy: { '/api': 'http://127.0.0.1:7880', '/healthz': 'http://127.0.0.1:7880' },
+    proxy: {
+      '/api': 'http://127.0.0.1:7880',
+      '/healthz': 'http://127.0.0.1:7880',
+      '^/wardeon\\.': 'http://127.0.0.1:7880',
+    },
   },
 })

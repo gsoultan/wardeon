@@ -13,3 +13,6 @@ kinetio-http.workspace = true
 
 [lints]
 workspace = true
+
+[build-dependencies]
+kinetio-http-build = "0.2.5"

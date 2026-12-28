@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+// The hub's own state. Every console page and API client reaches the hub
+// through services in this package, over Connect (browsers), gRPC or
+// gRPC-Web, all served by kinetio-http from the same routes.
+service HubService {
+  // Reports whether the hub is running and how it is sized.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+message GetStatusRequest {}
+
+message GetStatusResponse {
+  // The hub's version, such as "0.0.1".
+  string version = 1;
+  // True when the hub is serving.
+  bool healthy = 2;
+  // Worker threads the hub runs on.
+  uint32 workers = 3;
+}

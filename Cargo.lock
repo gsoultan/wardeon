@@ -29,6 +29,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinetio-http-build"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3decf111e77871dcee5a5675991d4e90b910f205c7dcc2e16048308d68ce18ac"
+
+[[package]]
 name = "kinetio-http-codec"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,4 +134,5 @@ version = "0.0.1"
 dependencies = [
  "kinetio",
  "kinetio-http",
+ "kinetio-http-build",
 ]

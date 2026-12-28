@@ -32,6 +32,10 @@ jobs:
         with:
           bun-version-file: ui/package.json
       - run: bun install --frozen-lockfile
+      - name: Generated Connect client matches proto/
+        run: |
+          bun run proto
+          git diff --exit-code -- src/gen
       - run: bun test
       - name: Build, failing on a chunk-size warning
         run: |

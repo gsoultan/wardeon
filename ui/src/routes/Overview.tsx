@@ -3,15 +3,16 @@
 
 import { Alert, Card, Group, Loader, SimpleGrid, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
-import { getText } from '../lib/api'
+import { call, hub } from '../lib/hub'
 
 export default function Overview() {
-  const health = useQuery({
-    queryKey: ['healthz'],
-    queryFn: ({ signal }) => getText('/healthz', signal),
+  // One call answers health, version and size; polled slowly, and only
+  // while the tab is visible (TanStack Query's default), to keep the hub idle.
+  const status = useQuery({
+    queryKey: ['hub', 'status'],
+    queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
     refetchInterval: 30_000,
   })
-  const version = useQuery({ queryKey: ['version'], queryFn: ({ signal }) => getText('/version', signal) })
 
   return (
     <Stack gap="lg">
@@ -19,17 +20,22 @@ export default function Overview() {
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
         <Card withBorder>
           <Text size="sm" c="dimmed">Hub</Text>
-          {health.isPending ? (
+          {status.isPending ? (
             <Group gap="xs" mt="xs"><Loader size="xs" /><Text>Checking…</Text></Group>
-          ) : health.isError ? (
-            <Alert color="red" mt="xs" title="Hub not reachable">{health.error.message}</Alert>
+          ) : status.isError ? (
+            <Alert color="red" mt="xs" title="Hub not reachable">{status.error.message}</Alert>
           ) : (
-            <Text fw={600} size="xl" mt="xs">{health.data === 'ok' ? 'Healthy' : 'Not healthy'}</Text>
+            <Text fw={600} size="xl" mt="xs">
+              {status.data.healthy ? 'Healthy' : 'Not healthy'}
+              <Text span size="sm" c="dimmed" ml="xs">
+                {status.data.workers} worker{status.data.workers === 1 ? '' : 's'}
+              </Text>
+            </Text>
           )}
         </Card>
         <Card withBorder>
           <Text size="sm" c="dimmed">Version</Text>
-          <Text fw={600} size="xl" mt="xs" ff="monospace">{version.data ?? '—'}</Text>
+          <Text fw={600} size="xl" mt="xs" ff="monospace">{status.data?.version ?? '—'}</Text>
         </Card>
         <Card withBorder>
           <Text size="sm" c="dimmed">Incidents</Text>
