@@ -103,9 +103,10 @@ pub struct Memory {
 pub struct Match<'a> {
     /// The rule, for [`Ruleset::info`].
     pub rule: u32,
-    /// How many events or values it took.
+    /// How many events it took that no earlier match of the rule was about,
+    /// so adding them up counts each once.
     pub count: u32,
-    /// The latest of them.
+    /// The latest of all it took, oldest first.
     pub behind: &'a [EventRef],
 }
 

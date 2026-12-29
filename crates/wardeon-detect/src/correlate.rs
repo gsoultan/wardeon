@@ -63,6 +63,8 @@ pub struct Table {
     behind: Vec<EventRef>,
     /// Per group: how many of those have been written.
     written: Vec<u32>,
+    /// Per group: how many events came since it last fired.
+    fresh: Vec<u32>,
     hasher: RandomState,
     evicted: u64,
 }
@@ -88,6 +90,7 @@ impl Table {
             marks: vec![0; marks],
             behind: vec![EventRef::default(); groups * MAX_BEHIND],
             written: vec![0; groups],
+            fresh: vec![0; groups],
             hasher: RandomState::new(),
             evicted: 0,
         }
@@ -109,7 +112,7 @@ impl Table {
     }
 
     fn group_bytes(each: usize) -> usize {
-        each * 16 + MAX_BEHIND * size_of::<EventRef>() + 20
+        each * 16 + MAX_BEHIND * size_of::<EventRef>() + 24
     }
 
     /// The most memory a table for `c` takes.
@@ -124,8 +127,10 @@ impl Table {
     }
 
     /// Counts event `e`, which the rule at `place` among those this follows
-    /// matched. Calls `fire` with how many events or values that makes, and
-    /// the latest events behind them, if it completes the correlation.
+    /// matched. If that completes the correlation, calls `fire` with how
+    /// many events it took that no earlier call was about, so that adding
+    /// them up counts each once, and with the latest of all it took, oldest
+    /// first.
     ///
     /// An event without one of the `group-by` fields cannot be told apart
     /// from others without it, so it is not counted.
@@ -154,7 +159,7 @@ impl Table {
         };
         let marks = self.marks.get_mut(from..to).unwrap_or_default();
         // Whether the event counts at all, and whether that is enough.
-        let (counts, complete) = match self.counting {
+        let (counts, mut complete) = match self.counting {
             Counting::Events(_) => {
                 let kept = keep_newest(times, at.time).is_some();
                 (kept, kept && within(times, self.span))
@@ -207,22 +212,51 @@ impl Table {
                 }
             }
         };
-        if counts && let Some(w) = self.written.get_mut(g) {
-            let turn = *w as usize % MAX_BEHIND;
-            *w = w.wrapping_add(1).max(1);
-            if let Some(b) = self.behind.get_mut(g * MAX_BEHIND + turn) {
+        // When what completes it began.
+        let began = match self.counting {
+            Counting::InOrder => times.last().copied().unwrap_or(NEVER),
+            _ => times
+                .iter()
+                .fold(NEVER, |a, t| a.max(*t))
+                .saturating_sub(self.span),
+        };
+        let from = g * MAX_BEHIND;
+        let (Some(ring), Some(written), Some(fresh)) = (
+            self.behind.get_mut(from..from + MAX_BEHIND),
+            self.written.get_mut(g),
+            self.fresh.get_mut(g),
+        ) else {
+            return;
+        };
+        let held = (*written as usize).min(MAX_BEHIND);
+        // An event that matches two of the rules comes twice, and is one.
+        let again = ring.iter().take(held).any(|b| *b == at);
+        if counts && !again {
+            if let Some(b) = ring.get_mut(*written as usize % MAX_BEHIND) {
                 *b = at;
             }
+            *written = written.wrapping_add(1).max(1);
+            *fresh = fresh.saturating_add(1);
         }
-        if complete {
-            let count = u32::try_from(self.each).unwrap_or(u32::MAX);
-            let held = self
-                .written
-                .get(g)
-                .map_or(0, |w| (*w as usize).min(MAX_BEHIND));
-            let from = g * MAX_BEHIND;
-            fire(count, self.behind.get(from..from + held).unwrap_or(&[]));
+        complete &= counts;
+        if !complete {
+            return;
         }
+        let new = (*fresh).min(u32::try_from(self.each).unwrap_or(u32::MAX));
+        *fresh = 0;
+        // Those from before it began had no part in it.
+        let held = (*written as usize).min(MAX_BEHIND);
+        let mut behind = [EventRef::default(); MAX_BEHIND];
+        let mut n = 0;
+        for b in ring.iter().take(held).filter(|b| b.time >= began) {
+            if let Some(to) = behind.get_mut(n) {
+                *to = *b;
+                n += 1;
+            }
+        }
+        let behind = behind.get_mut(..n).unwrap_or_default();
+        behind.sort_unstable();
+        fire(new, behind);
     }
 
     /// The hash of `e`'s group, never 0. Keyed at random, so nobody can
@@ -260,8 +294,8 @@ impl Table {
             *k = key;
             *n = NEVER;
         }
-        if let Some(w) = self.written.get_mut(g) {
-            *w = 0;
+        if let (Some(w), Some(f)) = (self.written.get_mut(g), self.fresh.get_mut(g)) {
+            (*w, *f) = (0, 0);
         }
         let (from, to) = (g * self.each, (g + 1) * self.each);
         if let Some(t) = self.times.get_mut(from..to) {
@@ -325,16 +359,82 @@ mod tests {
     /// Counts one event at `secs` and says how many events back the match
     /// has, if it is one.
     fn hit(t: &mut Table, place: usize, secs: i64, ip: &str, user: &str) -> Option<usize> {
-        let mut e = Event::new(0, "s", Limits::DEFAULT);
-        e.push_field("ip", ip);
-        e.push_field("user", user);
+        fire(t, place, secs, ip, user).map(|(_, behind)| behind.len())
+    }
+
+    /// The same, and how many events the match adds, and their times.
+    fn fire(
+        t: &mut Table,
+        place: usize,
+        secs: i64,
+        ip: &str,
+        user: &str,
+    ) -> Option<(u32, Vec<i64>)> {
         let at = EventRef {
             time: secs * SEC,
             id: secs as u64,
         };
+        send(t, place, at, ip, user)
+    }
+
+    fn send(
+        t: &mut Table,
+        place: usize,
+        at: EventRef,
+        ip: &str,
+        user: &str,
+    ) -> Option<(u32, Vec<i64>)> {
+        let mut e = Event::new(0, "s", Limits::DEFAULT);
+        e.push_field("ip", ip);
+        e.push_field("user", user);
         let mut fired = None;
-        t.count(place, &e, at, |_, behind| fired = Some(behind.len()));
+        t.count(place, &e, at, |n, behind| {
+            fired = Some((n, behind.iter().map(|b| b.time / SEC).collect()));
+        });
         fired
+    }
+
+    #[test]
+    fn an_event_is_counted_once_however_often_the_rule_fires() {
+        let mut t = table(Counting::Events(10), 1);
+        let mut total = 0;
+        for secs in 0..24 {
+            if let Some((n, behind)) = fire(&mut t, 0, secs, "a", "") {
+                total += n;
+                assert_eq!(behind, (secs - 9..=secs).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(total, 24, "24 events were sent");
+        // One that is alone does not fire, and the next that does brings it.
+        let mut t = table(Counting::Events(3), 1);
+        let fired: Vec<_> = [0, 10, 60, 71, 72, 73]
+            .map(|s| fire(&mut t, 0, s, "a", ""))
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(
+            fired,
+            [
+                (3, vec![0, 10, 60]),
+                (2, vec![60, 71, 72]),
+                (1, vec![60, 71, 72, 73])
+            ]
+        );
+        // A long quiet time in between: only what is in the new one's time.
+        assert_eq!(fire(&mut t, 0, 1000, "a", ""), None);
+        assert_eq!(fire(&mut t, 0, 2000, "a", ""), None);
+        assert_eq!(fire(&mut t, 0, 2001, "a", ""), None);
+        assert_eq!(
+            fire(&mut t, 0, 2002, "a", ""),
+            Some((3, vec![2000, 2001, 2002]))
+        );
+    }
+
+    #[test]
+    fn one_event_that_matches_two_rules_is_one_event() {
+        let mut t = table(Counting::Together, 2);
+        assert_eq!(fire(&mut t, 0, 5, "a", ""), None);
+        assert_eq!(fire(&mut t, 1, 5, "a", ""), Some((1, vec![5])));
     }
 
     #[test]
@@ -345,7 +445,7 @@ mod tests {
         assert_eq!(hit(&mut t, 0, 20, "b", ""), None);
         assert_eq!(hit(&mut t, 0, 60, "a", ""), Some(3), "60 s is within 60 s");
         assert_eq!(hit(&mut t, 0, 71, "a", ""), None, "10, 60, 71");
-        assert_eq!(hit(&mut t, 0, 72, "a", ""), Some(5));
+        assert_eq!(hit(&mut t, 0, 72, "a", ""), Some(3));
     }
 
     #[test]
@@ -359,7 +459,7 @@ mod tests {
         let mut t = table(Counting::Events(2), 1);
         hit(&mut t, 0, 200, "a", "");
         assert_eq!(hit(&mut t, 0, 1, "a", ""), None);
-        assert_eq!(hit(&mut t, 0, 210, "a", ""), Some(3));
+        assert_eq!(hit(&mut t, 0, 210, "a", ""), Some(2));
         assert_eq!(hit(&mut t, 0, 2, "a", ""), None, "too old to count");
     }
 
@@ -378,7 +478,7 @@ mod tests {
         let mut t = table(Counting::Together, 2);
         assert_eq!(hit(&mut t, 1, 0, "a", ""), None);
         assert_eq!(hit(&mut t, 0, 61, "a", ""), None);
-        assert_eq!(hit(&mut t, 1, 62, "a", ""), Some(3));
+        assert_eq!(hit(&mut t, 1, 62, "a", ""), Some(2));
 
         let mut t = table(Counting::InOrder, 3);
         for (place, secs) in [(2, 0), (1, 1), (0, 2), (2, 3)] {
@@ -388,7 +488,7 @@ mod tests {
         assert_eq!(hit(&mut t, 2, 63, "a", ""), None, "started 61 s before");
         assert_eq!(hit(&mut t, 0, 64, "a", ""), None);
         assert_eq!(hit(&mut t, 1, 65, "a", ""), None);
-        assert_eq!(hit(&mut t, 2, 66, "a", ""), Some(5), "0, 1, 0, 1, 2");
+        assert_eq!(hit(&mut t, 2, 66, "a", ""), Some(3));
     }
 
     #[test]
@@ -404,12 +504,16 @@ mod tests {
         let mut t = table(Counting::Events(1000), 1);
         let mut fired = None;
         for i in 0..1000 {
-            fired = hit(&mut t, 0, 10, "steady", "");
+            let at = EventRef {
+                time: 10 * SEC,
+                id: i,
+            };
+            fired = send(&mut t, 0, at, "steady", "");
             for j in 0..20 {
                 hit(&mut t, 0, 9, &format!("ip-{i}-{j}"), "");
             }
         }
-        assert_eq!(fired, Some(MAX_BEHIND));
+        assert_eq!(fired, Some((1000, vec![10; MAX_BEHIND])));
     }
 
     #[test]
