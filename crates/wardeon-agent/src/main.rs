@@ -19,12 +19,13 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod files;
 mod journald;
 mod state;
 
 use std::io;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -58,6 +59,10 @@ const GATHER: Duration = Duration::from_millis(10);
 /// batches in between, and when the agent stops.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 
+/// How long an agent that stops waits for the changes to files that the hub
+/// has taken to be saved, or they are told again when it starts.
+const LAST_SAVE: Duration = Duration::from_secs(1);
+
 /// A batch never grows past this, well under the hub's 1 MiB limit; sources
 /// wait while the next batch is full.
 pub(crate) const MAX_BATCH_BYTES: usize = 768 * 1024;
@@ -84,6 +89,8 @@ pub(crate) struct Pending {
     files: Vec<Option<Position>>,
     /// The journal cursor after the last entry in `batch`.
     pub(crate) cursor: String,
+    /// How many integrity events there have been, with those in `batch`.
+    pub(crate) integrity: u64,
 }
 
 /// Shared between the shipping loop and the journal thread.
@@ -93,6 +100,12 @@ pub(crate) struct Shared {
     /// room can go on.
     pub(crate) room: Condvar,
     pub(crate) stop: AtomicBool,
+    /// How many integrity events the hub has taken.
+    pub(crate) integrity_taken: AtomicU64,
+    /// Says that it has taken more.
+    taken: Sender<()>,
+    /// Whether there is a change to files that is not saved yet.
+    pub(crate) integrity_unsaved: AtomicBool,
     /// Wakes the shipping loop: there is something in `pending`, or it is
     /// time to stop. One unread wake is enough, so a full channel is fine.
     pub(crate) wake: Sender<()>,
@@ -129,14 +142,19 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
     // listener and not a thread that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;
     let (wake, woken) = mpsc::channel(1);
+    let (taken, taking) = mpsc::channel(1);
     let shared = Arc::new(Shared {
         pending: Mutex::new(Pending {
             batch: Batch::new(),
             files: vec![None; config.files.len()],
             cursor: String::new(),
+            integrity: 0,
         }),
         room: Condvar::new(),
         stop: AtomicBool::new(false),
+        integrity_taken: AtomicU64::new(0),
+        taken,
+        integrity_unsaved: AtomicBool::new(false),
         wake,
     });
     let stop = Arc::clone(&shared);
@@ -155,11 +173,16 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
         })?;
     let state = State::load(config.state.as_deref());
     eprintln!(
-        "wardeon-agent {} shipping {} file(s){} to {} as {}",
+        "wardeon-agent {} shipping {} file(s){}{} to {} as {}",
         env!("CARGO_PKG_VERSION"),
         config.files.len(),
         if config.journald {
             " and the journal"
+        } else {
+            ""
+        },
+        if config.integrity.is_some() {
+            " and changes to files that matter"
         } else {
             ""
         },
@@ -168,6 +191,9 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
     );
     if config.journald {
         journald::spawn(Arc::clone(&shared), &config, state.cursor())?;
+    }
+    if let Some(scope) = &config.integrity {
+        files::spawn(Arc::clone(&shared), &config, scope.clone(), taking)?;
     }
     // The hub may be away: the agent is up all the same, and waits for it.
     if let Err(e) = service::ready() {
@@ -240,6 +266,7 @@ async fn run(
     let mut beat_at = Instant::now();
     let mut inflight_files: Vec<Option<Position>> = vec![None; files.len()];
     let mut inflight_cursor = String::new();
+    let mut inflight_integrity = 0;
     let mut retry_at: Option<Instant> = None;
     let mut backoff = RETRY_MIN;
     let mut save_at: Option<Instant> = None;
@@ -265,6 +292,7 @@ async fn run(
                 p.batch.clear(&config.name);
                 inflight_files.clone_from(&p.files);
                 inflight_cursor.clone_from(&p.cursor);
+                inflight_integrity = p.integrity;
                 drop(p);
                 shared.room.notify_all();
             }
@@ -287,6 +315,12 @@ async fn run(
                         sent_at = None;
                     } else {
                         state.took(&config.files, &inflight_files, &inflight_cursor);
+                        let before = shared
+                            .integrity_taken
+                            .swap(inflight_integrity, Ordering::Release);
+                        if before != inflight_integrity {
+                            let _ = shared.taken.try_send(());
+                        }
                         save_at.get_or_insert(Instant::now() + SAVE_AFTER);
                         inflight.clear(&config.name);
                         continue;
@@ -319,6 +353,16 @@ async fn run(
             // from the saved positions next time.
             if save_at.is_some() {
                 state.save();
+            }
+            // Only what the hub has taken is saved.
+            let sent = lock(&shared.pending).integrity;
+            let taken = shared.integrity_taken.load(Ordering::Acquire) == sent;
+            let until = Instant::now() + LAST_SAVE;
+            while taken
+                && shared.integrity_unsaved.load(Ordering::Acquire)
+                && Instant::now() < until
+            {
+                kinetio::time::sleep(Duration::from_millis(5)).await;
             }
             return Ok(());
         }

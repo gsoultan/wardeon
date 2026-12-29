@@ -1,0 +1,671 @@
+# File integrity: what the agent tells of files that are created, changed or
+# deleted. Which files it checks is set on each host, WARDEON_AGENT_INTEGRITY_PATHS.
+title: A library is loaded into every program
+id: 86b8844b-8aa0-447e-b51b-77549d68b0ff
+status: stable
+level: critical
+description: >-
+  /etc/ld.so.preload names libraries that every program on the host loads
+  before its own. Hardly anything needs it, and rootkits use it to hide.
+  Look at what it names, and at who was signed in at the time.
+tags: [attack.persistence, attack.defense-evasion, attack.t1574.006]
+falsepositives:
+  - A memory allocator or profiler that somebody set up for the whole host
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path: /etc/ld.so.preload
+  gone:
+    event.action: deleted
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/ld.so.preload, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/ld.so.preload, file.type: file, file.mode: '0644', file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /etc/ld.so.preload, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/ld.so.cache, file.type: file, file.mode: '0644', file.changed: content}
+---
+title: Who may use sudo changed
+id: 9d8dbd30-c548-4ea2-b2ab-62a9befe7b52
+status: stable
+level: high
+description: >-
+  A file that says who may become root changed. Compare it with what you
+  meant it to be: one line there makes any account an administrator.
+tags: [attack.privilege-escalation, attack.t1548.003]
+falsepositives:
+  - An administrator who changed it, or a package that brings a file of its own
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  file:
+    file.path: /etc/sudoers
+  folder:
+    file.path|startswith: /etc/sudoers.d/
+  condition: file or folder
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/sudoers, file.type: file, file.mode: '0440', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/sudoers.d/99-eve, file.type: file, file.mode: '0440'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/sudoers.tmp, file.type: file, file.mode: '0440'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/sudo.conf, file.type: file, file.mode: '0644', file.changed: content}
+---
+title: How passwords are checked changed
+id: cf497a17-a71a-4cb3-8235-ccb215339be5
+status: stable
+level: high
+description: >-
+  The settings of PAM say how every sign-in to this host is checked. One
+  changed line lets anyone in, or keeps a copy of each password.
+tags: [attack.credential-access, attack.persistence, attack.t1556.003]
+falsepositives:
+  - An update of a package that takes part in signing in
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/pam.d/
+      - /etc/security/
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/pam.d/common-auth, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/security/pam_env.conf, file.type: file, file.mode: '0644'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/pam.conf.bak, file.type: file, file.mode: '0644', file.changed: content}
+---
+title: Settings of the SSH server changed
+id: a425af04-5a3c-494e-8c8b-9dfb83af847f
+status: stable
+level: medium
+description: >-
+  Whether root may sign in over SSH, with passwords or keys, and from where,
+  is in these files.
+tags: [attack.persistence, attack.t1098.004, attack.t1021.004]
+falsepositives:
+  - An administrator who changed them, or an update of the SSH server
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  file:
+    file.path: /etc/ssh/sshd_config
+  folder:
+    file.path|startswith: /etc/ssh/sshd_config.d/
+  condition: file or folder
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/ssh/sshd_config, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/ssh/sshd_config.d/10-root.conf, file.type: file, file.mode: '0644'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/ssh/ssh_config, file.type: file, file.mode: '0644', file.changed: content}
+---
+title: SSH key of root changed
+id: 0c4112ea-f6f1-490e-a9b5-d1ab8bfc6166
+status: stable
+level: high
+description: >-
+  The keys that let someone sign in as root changed. A key added here gives
+  lasting access that no change of password ends.
+tags: [attack.persistence, attack.t1098.004]
+falsepositives:
+  - An administrator who added or removed a key, or a tool that manages them
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path:
+      - /root/.ssh/authorized_keys
+      - /root/.ssh/authorized_keys2
+  gone:
+    event.action: deleted
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /root/.ssh/authorized_keys, file.type: file, file.mode: '0600', file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /root/.ssh/known_hosts, file.type: file, file.mode: '0600', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /home/bob/.ssh/authorized_keys, file.type: file, file.mode: '0600', file.changed: content}
+---
+title: SSH key of an account changed
+id: 2be02b3b-7ecc-4c1d-ae9f-49c1eed512e3
+status: stable
+level: medium
+description: >-
+  The keys that let someone sign in as this account changed. A key added
+  here gives lasting access that no change of password ends. Ask whoever the
+  account belongs to.
+tags: [attack.persistence, attack.t1098.004]
+falsepositives:
+  - The owner of the account who added or removed a key
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|endswith:
+      - /.ssh/authorized_keys
+      - /.ssh/authorized_keys2
+  root:
+    file.path|startswith: /root/
+  gone:
+    event.action: deleted
+  condition: selection and not (root or gone)
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /home/bob/.ssh/authorized_keys, file.type: file, file.mode: '0600'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /home/eve/.ssh/authorized_keys2, file.type: file, file.mode: '0600', file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /root/.ssh/authorized_keys, file.type: file, file.mode: '0600', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /home/bob/.ssh/config, file.type: file, file.mode: '0600', file.changed: content}
+---
+title: Something runs on a schedule that did not before
+id: 52e053e3-64e0-4be0-8ab4-11118399c473
+status: stable
+level: medium
+description: >-
+  A file of cron was added or changed. It is one of the most used ways to
+  stay on a host, for miners above all. Look at the command in it.
+tags: [attack.persistence, attack.execution, attack.t1053.003]
+falsepositives:
+  - A package that brings a schedule of its own, or an administrator
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/cron
+      - /etc/anacrontab
+      - /var/spool/cron/
+    file.type: file
+  gone:
+    event.action:
+      - deleted
+      - attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /var/spool/cron/crontabs/www-data, file.type: file, file.mode: '0600'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/crontab, file.type: file, file.mode: '0644', file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /etc/cron.d/backup, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/cron.d, file.type: dir, file.mode: '0755'}
+---
+title: A systemd service was added or changed
+id: 11618d38-21ce-4ffc-bcb5-33902823a801
+status: stable
+level: medium
+description: >-
+  What systemd starts on this host is not what it was. A service of an
+  attacker's starts with the host and as root.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1543.002]
+falsepositives:
+  - A package being installed or updated, or an administrator
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/systemd/system/
+      - /usr/lib/systemd/system/
+      - /lib/systemd/system/
+    file.type: file
+  gone:
+    event.action:
+      - deleted
+      - attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/systemd/system/update-helper.service, file.type: file, file.mode: '0644'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/systemd/system/multi-user.target.wants/nginx.service, file.type: symlink, file.mode: '0777'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/systemd/network/10-lan.network, file.type: file, file.mode: '0644'}
+---
+title: A script that runs at start or sign-in changed
+id: b00e6774-c1ed-4855-bae0-a255014d8de5
+status: stable
+level: medium
+description: >-
+  These files run when the host starts or when anyone signs in, root as
+  well.
+tags: [attack.persistence, attack.t1037.004, attack.t1546.004]
+falsepositives:
+  - A package being installed or updated, or an administrator
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/init.d/
+      - /etc/rc.
+      - /etc/profile
+      - /etc/bash.bashrc
+      - /etc/environment
+      - /etc/update-motd.d/
+    file.type: file
+  gone:
+    event.action:
+      - deleted
+      - attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/rc.local, file.type: file, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/profile.d/lang.sh, file.type: file, file.mode: '0644'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/rc0.d/K01nginx, file.type: symlink, file.mode: '0777'}
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /etc/profile.d/lang.sh, file.type: file, file.mode: '0644'}
+---
+title: A program that runs with its owner's rights appeared
+id: c7023c99-445e-4485-a584-b7b0bc981b95
+status: stable
+level: high
+description: >-
+  A set-user-ID or set-group-ID file is new or became one. Whoever starts it
+  acts as its owner, most often root. A shell made into one is a back door
+  for anyone who has any account.
+tags: [attack.privilege-escalation, attack.persistence, attack.t1548.001]
+falsepositives:
+  - A package being installed that has such a program, such as sudo or a mail server
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  kind:
+    file.type: file
+    file.mode|startswith: ['2', '4', '5', '6', '7']
+  new:
+    event.action: created
+  became:
+    file.changed|contains: mode
+  condition: kind and (new or became)
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/local/bin/helper, file.type: file, file.mode: '4755'}
+      - source: wardeon.integrity
+        fields: {event.action: attributes-modified, file.path: /usr/bin/bash, file.type: file, file.mode: '4755', file.changed: mode, file.previous.mode: '0755'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /usr/bin/sudo, file.type: file, file.mode: '4755', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/local/bin/tool, file.type: file, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /usr/local/bin/helper, file.type: file, file.mode: '4755'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /var/spool/cron/crontabs, file.type: dir, file.mode: '1730'}
+---
+title: Anyone may change a file that root relies on
+id: e2f6217f-40b1-4d19-b375-85deda3b481b
+status: stable
+level: high
+description: >-
+  A program or setting of the host can now be written by every account.
+  Whoever has one can put what they like in it and wait for root to use it.
+tags: [attack.privilege-escalation, attack.defense-evasion, attack.t1222.002]
+falsepositives:
+  - A wrong chmod
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  kind:
+    file.type: file
+    file.mode|endswith: ['2', '3', '6', '7']
+  new:
+    event.action: created
+  became:
+    file.changed|contains: mode
+  condition: kind and (new or became)
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: attributes-modified, file.path: /etc/crontab, file.type: file, file.mode: '0666', file.changed: mode, file.previous.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/local/bin/tool, file.type: file, file.mode: '0777'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/bin/vi, file.type: symlink, file.mode: '0777'}
+      - source: wardeon.integrity
+        fields: {event.action: attributes-modified, file.path: /etc/crontab, file.type: file, file.mode: '0600', file.changed: mode}
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /usr/local/bin/tool, file.type: file, file.mode: '0777'}
+---
+title: A system program changed
+id: 5f7b89bf-5d03-470f-8db4-3f14d5ac4a4f
+status: stable
+level: medium
+description: >-
+  Programs of the host were changed or removed. An update does that to many
+  at once; one alone, or with no update at that time, may be a program put
+  in the place of the real one.
+tags: [attack.defense-evasion, attack.persistence, attack.t1554, attack.t1036.005]
+falsepositives:
+  - The system being updated
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  where:
+    file.path|startswith:
+      - /usr/bin/
+      - /usr/sbin/
+      - /bin/
+      - /sbin/
+      - /boot/
+    file.type: file
+  what:
+    event.action:
+      - modified
+      - deleted
+  condition: where and what
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /usr/bin/ls, file.type: file, file.mode: '0755', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /usr/sbin/auditd, file.type: file, file.mode: '0755'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/bin/htop, file.type: file, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/hosts, file.type: file, file.mode: '0644', file.changed: content}
+---
+title: A new system program
+id: e6952d2d-0860-49b1-acc8-0ef3491b6570
+status: stable
+level: low
+description: >-
+  Programs that were not there before appeared where the host keeps its own.
+tags: [attack.persistence, attack.t1105]
+falsepositives:
+  - A package being installed or updated
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  where:
+    file.path|startswith:
+      - /usr/bin/
+      - /usr/sbin/
+      - /usr/local/bin/
+      - /usr/local/sbin/
+      - /bin/
+      - /sbin/
+    file.type: file
+  what:
+    event.action: created
+  condition: where and what
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/local/bin/kworkerds, file.type: file, file.mode: '0755'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /usr/bin/ls, file.type: file, file.mode: '0755', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /usr/bin/vi, file.type: symlink, file.mode: '0777'}
+---
+title: Kernel modules to load changed
+id: c8a6ba8d-03bf-4ccb-81c0-7ba718149d0f
+status: stable
+level: medium
+description: >-
+  What the kernel loads when the host starts changed. A rootkit in the
+  kernel hides whatever it wants to.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1547.006]
+falsepositives:
+  - A package with a driver, or an administrator
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/modules
+      - /etc/modprobe.d/
+    file.type: file
+  gone:
+    event.action:
+      - deleted
+      - attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/modules-load.d/net.conf, file.type: file, file.mode: '0644'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: /etc/modprobe.d/blacklist.conf, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/modprobe.d, file.type: dir, file.mode: '0755'}
+---
+title: Where names lead on this host changed
+id: 5e648844-228b-4584-8476-9bda4acf6571
+status: stable
+level: medium
+description: >-
+  A line in these files sends a name such as that of an update server to
+  another address, for this host only.
+tags: [attack.credential-access, attack.t1557, attack.t1565.001]
+falsepositives:
+  - An administrator, or a tool that sets the host up
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path:
+      - /etc/hosts
+      - /etc/nsswitch.conf
+  gone:
+    event.action: attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name, file.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/hosts, file.type: file, file.mode: '0644', file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/hosts.allow, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: attributes-modified, file.path: /etc/hosts, file.type: file, file.mode: '0644', file.changed: owner}
+---
+title: Accounts of this host changed
+id: e6adef47-fa7a-4b6b-87dc-00471fee5dc7
+status: stable
+level: low
+description: >-
+  A file with the accounts, passwords or groups of this host changed. Rules
+  on the journal tell of a new account; this one also sees a line that was
+  written there by hand.
+tags: [attack.persistence, attack.t1136.001, attack.t1098]
+falsepositives:
+  - Any account or password being changed
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path:
+      - /etc/passwd
+      - /etc/shadow
+      - /etc/group
+      - /etc/gshadow
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/passwd, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: attributes-modified, file.path: /etc/shadow, file.type: file, file.mode: '0644', file.changed: mode}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/passwd-, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/.pwd.lock, file.type: file, file.mode: '0600'}
+---
+title: Wardeon or its settings changed on this host
+id: 1feb333b-4d22-41f2-8a25-f3d03fb890c8
+status: stable
+level: high
+description: >-
+  The program or the settings of Wardeon on this host changed. If you did
+  not update it or change a setting, somebody may be about to blind it.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - An update of Wardeon, or an administrator who changed a setting
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|startswith:
+      - /etc/wardeon/
+      - /usr/bin/wardeon-
+      - /usr/lib/systemd/system/wardeon-
+      - /etc/systemd/system/wardeon-
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /etc/wardeon/agent.env, file.type: file, file.mode: '0640', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: /etc/systemd/system/wardeon-agent.service.d, file.type: dir, file.mode: '0755'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: /usr/bin/gateon, file.type: file, file.mode: '0755', file.changed: content}
+---
+title: File checks began from nothing
+id: 3dd6de85-b537-4792-ac45-249c9fc04036
+status: stable
+level: low
+description: >-
+  The agent had no record of what the files on this host were like, and made
+  one. That is so the first time it runs and after its list of paths
+  changes. At any other time somebody deleted the record, and what they
+  changed before is in the new one.
+tags: [attack.defense-evasion, attack.t1070.004]
+falsepositives:
+  - A new agent, or a changed list of paths
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    event.action: baseline
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: baseline, file.count: '3226'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: not-checked, file.count: '12'}
+---
+title: Some files are not checked
+id: a029d085-0185-47a3-825c-2b69d71ac3c0
+status: stable
+level: low
+description: >-
+  There are more files than an agent keeps track of, for the host or for one
+  user. Shorten its list of paths, or look at who has so many files.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A list of paths with too much below it
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    event.action: not-checked
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: not-checked, file.count: '12'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: baseline, file.count: '3226'}

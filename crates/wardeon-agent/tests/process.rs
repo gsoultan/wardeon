@@ -7,9 +7,10 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -127,9 +128,13 @@ struct Agent {
     child: Child,
     dir: PathBuf,
     url: String,
+    /// Whether it checks `etc` and the `.ssh` in each folder of `home`, both
+    /// in its own folder.
+    checks: bool,
 }
 
-fn spawn(dir: &Path, url: &str) -> Child {
+fn spawn(dir: &Path, url: &str, checks: bool) -> Child {
+    let paths = format!("{0}/etc,{0}/home/*/.ssh", dir.display());
     Command::new(env!("CARGO_BIN_EXE_wardeon-agent"))
         .env("WARDEON_AGENT_HUB", url)
         .env("WARDEON_AGENT_CA", fixture("ca.pem"))
@@ -137,6 +142,8 @@ fn spawn(dir: &Path, url: &str) -> Child {
         .env("WARDEON_AGENT_KEY", KEY)
         .env("WARDEON_AGENT_FILES", dir.join("app.log"))
         .env("WARDEON_AGENT_JOURNALD", "off")
+        .env("WARDEON_AGENT_INTEGRITY", if checks { "on" } else { "off" })
+        .env("WARDEON_AGENT_INTEGRITY_PATHS", paths)
         // The file may be there before the agent looks.
         .env("WARDEON_AGENT_START", "beginning")
         .env("WARDEON_AGENT_STATE", dir.join("positions"))
@@ -151,14 +158,45 @@ impl Agent {
     }
 
     fn with(name: &str, url: &str) -> Agent {
-        let dir = std::env::temp_dir().join(format!("wardeon-ship-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = folder(name);
         Agent {
-            child: spawn(&dir, url),
+            child: spawn(&dir, url, false),
             dir,
             url: url.to_owned(),
+            checks: false,
         }
+    }
+
+    /// One that checks files, of which there are two and two folders.
+    fn checking(name: &str, addr: &str) -> Agent {
+        let (dir, url) = (folder(name), format!("http://{addr}"));
+        std::fs::create_dir_all(dir.join("etc")).unwrap();
+        std::fs::create_dir_all(dir.join("home/eve/.ssh")).unwrap();
+        std::fs::write(dir.join("etc/passwd"), "root\n").unwrap();
+        std::fs::write(dir.join("home/eve/.ssh/authorized_keys"), "").unwrap();
+        Agent {
+            child: spawn(&dir, &url, true),
+            dir,
+            url,
+            checks: true,
+        }
+    }
+
+    /// Ends it as systemd does. Says how long that took.
+    fn stop(&mut self) -> Duration {
+        let pid = self.child.id().to_string();
+        let asked = Instant::now();
+        let kill = Command::new("kill").args(["-TERM", &pid]).status();
+        assert!(kill.unwrap().success());
+        let status = loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(asked.elapsed() < LONG, "it did not stop");
+            sleep(Duration::from_millis(5));
+        };
+        assert!(status.success(), "{status}");
+        asked.elapsed()
     }
 
     /// Ends it as a crash would.
@@ -168,11 +206,26 @@ impl Agent {
     }
 
     fn start_again(&mut self) {
-        self.child = spawn(&self.dir, &self.url);
+        self.child = spawn(&self.dir, &self.url, self.checks);
     }
 
     fn log(&self) -> PathBuf {
         self.dir.join("app.log")
+    }
+
+    /// Checks that it sleeps. It is on the lookout in the folder that all
+    /// tests are in, so one that starts or ends wakes it: then it has
+    /// another go.
+    fn rests(&self) {
+        let sleeps = (0..6).any(|_| {
+            let before = self.cost();
+            sleep(Duration::from_secs(3));
+            let after = self.cost();
+            let (wakes, ticks) = (after.0 - before.0, after.1 - before.1);
+            println!("{wakes} wakes, {ticks} ticks");
+            wakes <= 8 && ticks <= 1
+        });
+        assert!(sleeps, "it wakes or works with nothing to do");
     }
 
     /// How often it has woken, and the CPU it has used, in 10 ms ticks.
@@ -199,6 +252,14 @@ impl Drop for Agent {
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// An empty one.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("wardeon-ship-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 fn address() -> String {
@@ -272,12 +333,7 @@ fn a_quiet_agent_sleeps_and_still_ships_a_line_at_once() {
     assert_eq!(lines(&got, 1), ["first"]);
 
     sleep(Duration::from_millis(200));
-    let before = agent.cost();
-    sleep(Duration::from_secs(3));
-    let after = agent.cost();
-    let (wakes, ticks) = (after.0 - before.0, after.1 - before.1);
-    assert!(wakes <= 8, "woke {wakes} times in 3 s with nothing to do");
-    assert!(ticks <= 1, "used {ticks} ticks of CPU doing nothing");
+    agent.rests();
 
     let mut delays: Vec<_> = (0..20u64)
         .map(|i| {
@@ -377,19 +433,7 @@ fn a_stop_signal_ends_a_quiet_agent_at_once() {
     append(&agent.log(), "ready");
     assert_eq!(lines(&got, 1), ["ready"]);
     sleep(Duration::from_millis(100));
-    let pid = agent.child.id().to_string();
-    let asked = Instant::now();
-    let kill = Command::new("kill").args(["-TERM", &pid]).status();
-    assert!(kill.unwrap().success());
-    let status = loop {
-        if let Some(s) = agent.child.try_wait().unwrap() {
-            break s;
-        }
-        assert!(asked.elapsed() < LONG, "it did not stop");
-        sleep(Duration::from_millis(5));
-    };
-    assert!(status.success(), "{status}");
-    let took = asked.elapsed();
+    let took = agent.stop();
     assert!(took < Duration::from_millis(500), "took {took:?} to stop");
 }
 
@@ -428,4 +472,172 @@ fn systemd_hears_when_the_agent_is_up_and_that_a_wrong_setting_is_for_good() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(heard.unwrap(), Some(&b"READY=1"[..]));
+}
+
+/// The next change the agent told of, with its own folder left out, and when.
+fn change(
+    agent: &Agent,
+    from: &Receiver<(Instant, String)>,
+    wait: Duration,
+) -> Option<(Instant, String)> {
+    let dir = format!("{}/", agent.dir.display());
+    line(from, wait).map(|(at, l)| (at, l.replace(&dir, "")))
+}
+
+#[test]
+fn a_change_to_a_file_is_told_soon_and_once() {
+    let addr = address();
+    let (to, got) = channel();
+    let hub = Hub::start(&addr, &to);
+    let mut agent = Agent::checking("integrity", &addr);
+    let dir = agent.dir.clone();
+    let at = |p: &str| dir.join(p);
+    let (passwd, new) = (at("etc/passwd"), at("etc/passwd.new"));
+    let next = |a: &Agent| change(a, &got, LONG).expect("a change was not told").1;
+    let none = |a: &Agent| {
+        let more = change(a, &got, Duration::from_millis(1500));
+        assert!(more.is_none(), "{more:?}");
+    };
+    let began = "Began to check 4 files and folders, in etc, home/*/.ssh";
+    assert_eq!(next(&agent), began);
+
+    // As an editor does it: it is one change, and nothing about the other.
+    std::fs::write(&new, "root\neve\n").unwrap();
+    std::fs::rename(&new, &passwd).unwrap();
+    let written = Instant::now();
+    let (heard, what) = change(&agent, &got, LONG).unwrap();
+    let told = "etc/passwd was changed: its content, from 5 to 9 bytes";
+    assert_eq!(what, told);
+    let took = heard - written;
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    none(&agent);
+    // Nobody writes to a file to do this to it.
+    std::fs::set_permissions(&passwd, Permissions::from_mode(0o600)).unwrap();
+    let told = next(&agent);
+    let mode = told.starts_with("etc/passwd was changed: its mode") && told.ends_with(" to 0600");
+    assert!(mode, "{told}");
+
+    // Somebody new, whose folder was not there to be watched.
+    std::fs::create_dir_all(at("home/bob/.ssh")).unwrap();
+    std::fs::write(at("home/bob/.ssh/authorized_keys"), "key").unwrap();
+    assert_eq!(next(&agent), "home/bob/.ssh was created");
+    let keys = "home/bob/.ssh/authorized_keys was created";
+    assert_eq!(next(&agent), keys);
+
+    let took = agent.stop();
+    assert!(took < Duration::from_millis(500), "took {took:?} to stop");
+    std::fs::remove_file(at("home/bob/.ssh/authorized_keys")).unwrap();
+    agent.start_again();
+    // While it was not there, and only that.
+    let gone = "home/bob/.ssh/authorized_keys was deleted";
+    assert_eq!(next(&agent), gone);
+    none(&agent);
+
+    // The hub was away, and so was the agent before the hub came back.
+    drop(hub);
+    std::fs::write(&passwd, "").unwrap();
+    sleep(Duration::from_secs(1));
+    agent.crash();
+    let _hub = Hub::start(&addr, &to);
+    agent.start_again();
+    let told = "etc/passwd was changed: its content, from 9 to 0 bytes";
+    assert_eq!(next(&agent), told);
+    none(&agent);
+
+    agent.rests();
+}
+
+#[test]
+fn many_changes_at_once_are_told_at_once() {
+    let addr = address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let agent = Agent::checking("many", &addr);
+    assert!(lines(&got, 1)[0].starts_with("Began"));
+    let mut want: Vec<_> = (0..900)
+        .map(|i| {
+            std::fs::write(agent.dir.join(format!("etc/{i}")), "").unwrap();
+            format!("etc/{i} was created")
+        })
+        .collect();
+    let written = Instant::now();
+    let mut told: Vec<_> = (0..want.len())
+        .map(|_| change(&agent, &got, LONG).unwrap().1)
+        .collect();
+    let took = written.elapsed();
+    want.sort_unstable();
+    told.sort_unstable();
+    assert_eq!(told, want);
+    assert!(took < Duration::from_secs(3), "took {took:?}");
+}
+
+/// A stop waits for what the hub took to be saved, and that does not wait
+/// for a file that never rests to do so.
+#[test]
+fn a_file_that_never_rests_does_not_hold_up_a_stop() {
+    let addr = address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let mut agent = Agent::checking("restless", &addr);
+    assert!(lines(&got, 1)[0].starts_with("Began"));
+    let (stop, stopped) = channel::<()>();
+    let file = agent.dir.join("etc/passwd");
+    let writer = std::thread::spawn(move || {
+        for n in 0.. {
+            std::fs::write(&file, format!("{n}\n")).unwrap();
+            if stopped.recv_timeout(Duration::from_micros(100)).is_ok() {
+                return;
+            }
+        }
+    });
+    for _ in 0..3 {
+        assert!(change(&agent, &got, LONG).is_some());
+    }
+    // Not at the end of a pause, when it would be saved anyway.
+    sleep(Duration::from_millis(100));
+    let took = agent.stop();
+    stop.send(()).unwrap();
+    writer.join().unwrap();
+    assert!(took < Duration::from_millis(250), "took {took:?} to stop");
+}
+
+/// The kernel keeps so many changes for a watcher and drops the rest, and a
+/// user can make as many as they like in a folder of their own.
+#[test]
+fn a_user_cannot_drown_out_a_change_to_the_host() {
+    let addr = address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let agent = Agent::checking("drown", &addr);
+    assert!(lines(&got, 1)[0].starts_with("Began"));
+    let (stop, stopped) = channel::<()>();
+    let noise = [agent.dir.join("home/eve/.ssh"), agent.dir.join("home/eve")];
+    let eve = std::thread::spawn(move || {
+        let mut n = 0u64;
+        while stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
+            let file = noise[usize::from(n % 2 == 1)].join(format!("noise{}", n % 4000));
+            if File::create(&file).is_ok() && !n.is_multiple_of(3) {
+                let _ = std::fs::remove_file(&file);
+            }
+            n += 1;
+        }
+        n
+    });
+    sleep(Duration::from_secs(2));
+    for i in 0..5 {
+        std::fs::write(agent.dir.join("etc/passwd"), "x".repeat(10 + i)).unwrap();
+        let written = Instant::now();
+        let heard = loop {
+            let (at, what) = change(&agent, &got, LONG).unwrap();
+            if what.starts_with("etc/passwd was changed") {
+                break at;
+            }
+        };
+        let took = heard - written;
+        assert!(took < Duration::from_secs(3), "took {took:?}");
+    }
+    stop.send(()).unwrap();
+    let made = eve.join().unwrap();
+    // Or this shows nothing.
+    assert!(made > 40_000, "only {made} changes");
 }

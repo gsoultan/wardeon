@@ -6,9 +6,10 @@ checks, active response, compliance) that runs in full on a 2 core / 2 GB
 host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
-journal, storage and search in TalusDB, detection with Sigma rules (45 come
-with it), alerts that show what they are based on, and a console for all of
-it. People sign in, each agent has a key of its own, and both can use TLS.
+journal and tell when a file that matters changes, storage and search in
+TalusDB, detection with Sigma rules (64 come with it), alerts that show what
+they are based on, and a console for all of it. People sign in, each agent
+has a key of its own, and both can use TLS.
 
 ## Parts
 
@@ -17,7 +18,7 @@ it. People sign in, each agent has a key of its own, and both can use TLS.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host: ships its log files and its journal. File integrity, inventory and responses are to come |
+| `wardeon-agent` | Runs on each monitored host: ships its log files, its journal and what changes about files that matter. Inventory and responses are to come |
 
 The rules are in [rules](rules), each with the events that test it. The
 console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
@@ -84,9 +85,12 @@ through it count for all its clients together.
 | `WARDEON_AGENT_INSECURE_HTTP` | `off` | Whether it may send its key to another machine without TLS |
 | `WARDEON_AGENT_FILES` | none | Log files to follow: absolute paths with commas between them, at most 256 |
 | `WARDEON_AGENT_JOURNALD` | on where systemd runs | Whether to read the journal |
+| `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
+| `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
+| `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
-| `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off` |
+| `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
 
 ## License
 

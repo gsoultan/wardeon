@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 [Unit]
-Description=Wardeon agent: sends this host's logs to the hub
+Description=Wardeon agent: sends this host's logs and changes to its files to the hub
 Documentation=https://github.com/gsoultan/wardeon
 After=network.target systemd-journald.service
 
@@ -29,7 +29,7 @@ CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 # What the host is there for comes first.
 CPUWeight=20
 IOWeight=20
-MemoryHigh=96M
+MemoryHigh=64M
 MemoryMax=128M
 TasksMax=32
 LimitNOFILE=4096

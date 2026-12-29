@@ -1,0 +1,527 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! The checker against real files, in a folder of the test's own.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
+
+use super::*;
+
+/// Keeps what a checker says.
+#[derive(Default)]
+struct Heard {
+    events: Vec<Event>,
+    watched: BTreeSet<PathBuf>,
+    rests: usize,
+}
+
+impl Host for Heard {
+    fn watch(&mut self, dir: &Path) {
+        self.watched.insert(dir.to_path_buf());
+    }
+    fn send(&mut self, event: &Event) {
+        self.events.push(event.clone());
+    }
+    fn rest(&mut self) {
+        self.rests += 1;
+    }
+}
+
+struct World {
+    dir: PathBuf,
+    scope: Scope,
+    heard: Heard,
+}
+
+impl World {
+    /// A folder `etc` with two files and a folder `home`, all checked but
+    /// for `etc/skipped` and what is not in an `.ssh` of `home`.
+    fn new(name: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("wardeon-files-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in ["etc/cron.d", "home/eve"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("etc/passwd"), "root:x:0:0\n").unwrap();
+        fs::write(dir.join("etc/cron.d/backup"), "0 1 * * * root backup\n").unwrap();
+        let scope = Scope {
+            paths: vec![dir.join("etc"), dir.join("home/*/.ssh")],
+            skip: vec![dir.join("etc/skipped")],
+        };
+        World {
+            dir,
+            scope,
+            heard: Heard::default(),
+        }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.dir.join(path)
+    }
+
+    /// A checker that starts, has looked at everything, and has saved it.
+    fn start(&mut self) -> Checker {
+        let state = Some(self.at("state/files"));
+        let mut c = Checker::new("web-01", self.scope.clone(), state).unwrap();
+        c.scan(&mut self.heard);
+        c
+    }
+
+    fn saved(&mut self) -> Checker {
+        let mut c = self.start();
+        c.save().unwrap();
+        self.heard.events.clear();
+        c
+    }
+
+    /// What was said since the last time: the action, the path from this
+    /// folder on, and what changed.
+    fn said(&mut self) -> Vec<String> {
+        let dir = format!("{}/", self.dir.display());
+        let events = std::mem::take(&mut self.heard.events);
+        let line = |e: &Event| {
+            assert_eq!(e.source(), "wardeon.integrity");
+            assert_eq!(e.field("host.name"), Some("web-01"));
+            let f = |n| e.field(n).unwrap_or_default();
+            let path = f("file.path").trim_start_matches(&dir);
+            let line = [f("event.action"), path, f("file.changed")].join(" ");
+            line.trim_end().to_owned()
+        };
+        events.iter().map(line).collect()
+    }
+}
+
+/// What was said, in an order that does not depend on the file system.
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_unstable();
+    lines
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn the_first_look_says_that_it_began_and_not_every_file() {
+    let mut w = World::new("first");
+    let mut c = w.start();
+    let e = &w.heard.events[0];
+    assert_eq!(e.field("event.action"), Some("baseline"));
+    // etc, etc/passwd, etc/cron.d and etc/cron.d/backup.
+    assert_eq!(e.field("file.count"), Some("4"));
+    assert!(e.message().contains("home/*/.ssh"), "{}", e.message());
+    assert_eq!((w.heard.events.len(), c.len()), (1, 4));
+    for d in ["etc", "etc/cron.d", "home", "home/eve", ""] {
+        assert!(w.heard.watched.contains(&w.at(d)), "{d}");
+    }
+    w.heard.events.clear();
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty(), "nothing changed");
+}
+
+#[test]
+fn each_kind_of_change_is_told_once_and_says_what_is_different() {
+    let mut w = World::new("kinds");
+    let mut c = w.saved();
+    fs::write(w.at("etc/passwd"), "root:x:0:0\neve:x:0:0\n").unwrap();
+    c.check(&w.at("etc/passwd"), &mut w.heard);
+    let e = w.heard.events[0].clone();
+    assert_eq!(w.said(), ["modified etc/passwd content"]);
+    assert_eq!(e.field("file.size"), Some("21"));
+    assert_eq!(e.field("file.previous.size"), Some("11"));
+    assert_ne!(
+        e.field("file.hash.sha256"),
+        e.field("file.previous.hash.sha256")
+    );
+    let end = "etc/passwd was changed: its content, from 11 to 21 bytes";
+    assert!(e.message().ends_with(end), "{}", e.message());
+
+    fs::set_permissions(w.at("etc/passwd"), fs::Permissions::from_mode(0o4755)).unwrap();
+    c.check(&w.at("etc/passwd"), &mut w.heard);
+    let e = w.heard.events[0].clone();
+    assert_eq!(w.said(), ["attributes-modified etc/passwd mode"]);
+    assert_eq!(e.field("file.mode"), Some("4755"));
+    assert_eq!(e.field("file.previous.mode"), Some("0644"));
+
+    fs::write(w.at("etc/cron.d/x"), "").unwrap();
+    symlink("/etc/shadow", w.at("etc/link")).unwrap();
+    c.scan(&mut w.heard);
+    let link = w
+        .heard
+        .events
+        .iter()
+        .find(|e| e.field("file.type") == Some("symlink"));
+    assert_eq!(link.unwrap().field("file.target_path"), Some("/etc/shadow"));
+    let mut said = w.said();
+    said.sort();
+    assert_eq!(said, ["created etc/cron.d/x", "created etc/link"]);
+
+    fs::remove_file(w.at("etc/link")).unwrap();
+    symlink("/etc/passwd", w.at("etc/link")).unwrap();
+    c.check(&w.at("etc/link"), &mut w.heard);
+    assert_eq!(w.said(), ["modified etc/link content"]);
+
+    fs::remove_dir_all(w.at("etc/cron.d")).unwrap();
+    c.check(&w.at("etc/cron.d"), &mut w.heard);
+    assert_eq!(
+        w.said(),
+        [
+            "deleted etc/cron.d",
+            "deleted etc/cron.d/backup",
+            "deleted etc/cron.d/x"
+        ]
+    );
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty(), "each was told already");
+}
+
+/// A file whose content, size and times were all put back is still found:
+/// the time its inode changed is not one that can be set.
+#[test]
+fn a_change_that_hides_its_times_is_found() {
+    let mut w = World::new("hide");
+    let mut c = w.saved();
+    let at = w.at("etc/passwd");
+    let times = fs::metadata(&at).unwrap().modified().unwrap();
+    fs::write(&at, "root:x:0:1\n").unwrap();
+    let f = fs::File::options().write(true).open(&at).unwrap();
+    f.set_modified(times).unwrap();
+    c.scan(&mut w.heard);
+    assert_eq!(w.said(), ["modified etc/passwd content"]);
+}
+
+#[test]
+fn a_file_written_again_as_it_was_is_no_change() {
+    let mut w = World::new("again");
+    let mut c = w.saved();
+    fs::write(w.at("etc/new"), "root:x:0:0\n").unwrap();
+    fs::rename(w.at("etc/new"), w.at("etc/passwd")).unwrap();
+    c.check(&w.at("etc/passwd"), &mut w.heard);
+    c.check(&w.at("etc/new"), &mut w.heard);
+    // What is in a folder changes its times, which is not about the folder.
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty());
+}
+
+#[test]
+fn what_changed_while_the_agent_was_off_is_told_when_it_starts() {
+    let mut w = World::new("off");
+    drop(w.saved());
+    fs::write(w.at("etc/passwd"), "eve\n").unwrap();
+    fs::write(w.at("etc/cron.d/x"), "").unwrap();
+    fs::remove_file(w.at("etc/cron.d/backup")).unwrap();
+    let mut c = w.start();
+    let mut said = w.said();
+    said.sort();
+    let all = [
+        "created etc/cron.d/x",
+        "deleted etc/cron.d/backup",
+        "modified etc/passwd content",
+    ];
+    assert_eq!(said, all);
+    // The hub did not take them before the agent was gone: told again.
+    let mut again = w.start();
+    let mut said = w.said();
+    said.sort();
+    assert_eq!(said, all);
+    assert!(c.unsaved() && again.unsaved());
+    again.save().unwrap();
+    c = w.start();
+    assert!(w.said().is_empty() && !c.unsaved());
+    c.save().unwrap();
+}
+
+/// Checking more than before must not call every file there new.
+#[test]
+fn a_path_added_to_the_settings_begins_quietly_and_one_taken_out_ends_so() {
+    let mut w = World::new("more");
+    drop(w.saved());
+    fs::create_dir_all(w.at("srv")).unwrap();
+    fs::write(w.at("srv/app"), "1").unwrap();
+    fs::write(w.at("etc/cron.d/x"), "").unwrap();
+    w.scope.paths = vec![w.at("etc"), w.at("srv")];
+    let mut c = w.start();
+    assert_eq!(w.said(), ["created etc/cron.d/x", "baseline"]);
+    fs::write(w.at("srv/app"), "2").unwrap();
+    c.check(&w.at("srv/app"), &mut w.heard);
+    assert_eq!(w.said(), ["modified srv/app content"]);
+    c.save().unwrap();
+    w.scope.paths = vec![w.at("srv")];
+    let c = w.start();
+    assert_eq!((w.said(), c.len()), (vec!["baseline".to_owned()], 2));
+}
+
+#[test]
+fn what_is_skipped_or_outside_is_never_looked_at() {
+    let mut w = World::new("skip");
+    let mut c = w.saved();
+    fs::create_dir_all(w.at("etc/skipped/deep")).unwrap();
+    fs::write(w.at("etc/skipped/deep/x"), "").unwrap();
+    fs::write(w.at("home/eve/photo"), "").unwrap();
+    for p in ["etc/skipped", "etc/skipped/deep/x", "home/eve/photo"] {
+        assert!(!c.cares(&w.at(p)), "{p}");
+        c.check(&w.at(p), &mut w.heard);
+    }
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty());
+    assert!(!w.heard.watched.contains(&w.at("etc/skipped")));
+}
+
+#[test]
+fn keys_put_in_a_new_home_are_found() {
+    let mut w = World::new("home");
+    let mut c = w.saved();
+    fs::create_dir_all(w.at("home/bob/.ssh")).unwrap();
+    fs::write(w.at("home/bob/.ssh/authorized_keys"), "ssh-ed25519 A\n").unwrap();
+    assert!(c.cares(&w.at("home/bob")));
+    c.check(&w.at("home/bob"), &mut w.heard);
+    let keys = "created home/bob/.ssh/authorized_keys";
+    assert_eq!(w.said(), ["created home/bob/.ssh", keys]);
+    assert!(w.heard.watched.contains(&w.at("home/bob/.ssh")));
+    fs::remove_dir_all(w.at("home/bob")).unwrap();
+    c.check(&w.at("home/bob"), &mut w.heard);
+    let gone = "deleted home/bob/.ssh/authorized_keys";
+    assert_eq!(w.said(), ["deleted home/bob/.ssh", gone]);
+}
+
+/// What cannot be read may well be there. A folder that is closed for a while
+/// must not make every file in it deleted and then new.
+#[test]
+fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+    let mut w = World::new("closed");
+    if fs::metadata(&w.dir).unwrap().uid() == 0 {
+        // Root may read every folder, so this is for somebody else to try,
+        // from where they can get at it.
+        let tests = w.at("tests");
+        fs::copy(std::env::current_exe().unwrap(), &tests).unwrap();
+        for p in [&w.dir, &tests] {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let me = "integrity::tests::a_folder_that_cannot_be_read_is_not_an_empty_one";
+        let mut other = std::process::Command::new(&tests);
+        let other = other.args(["--exact", me]).uid(65534).gid(65534);
+        let out = other.current_dir("/").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    let mut c = w.saved();
+    let close = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(w.dir.join("etc/cron.d"), mode).unwrap();
+    };
+    close(0o000);
+    c.scan(&mut w.heard);
+    c.check(&w.at("etc/cron.d/backup"), &mut w.heard);
+    close(0o755);
+    fs::write(w.at("etc/cron.d/x"), "").unwrap();
+    c.scan(&mut w.heard);
+    let mode = "attributes-modified etc/cron.d mode";
+    assert_eq!(w.said(), [mode, mode, "created etc/cron.d/x"]);
+}
+
+/// Anybody can put a pipe in their own `.ssh`. Opening one waits for its
+/// other end, for ever if need be.
+#[test]
+fn a_pipe_does_not_hold_the_checker_and_a_large_file_is_read_in_turns() {
+    let mut w = World::new("pipe");
+    let mut c = w.saved();
+    let made = std::process::Command::new("mkfifo")
+        .arg(w.at("etc/pipe"))
+        .status();
+    assert!(made.unwrap().success());
+    c.scan(&mut w.heard);
+    assert_eq!(w.heard.events[0].field("file.type"), Some("other"));
+    assert_eq!(w.said(), ["created etc/pipe"]);
+    // As if it had been a file a moment ago.
+    let mut file = found(&fs::symlink_metadata(w.at("etc/passwd")).unwrap());
+    file.size = 1;
+    // Lets it go on if it does wait, so that this test fails and ends.
+    let pipe = w.at("etc/pipe");
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        let other_end = fs::OpenOptions::new().read(true).write(true).open(pipe);
+        std::thread::sleep(Duration::from_secs(1));
+        drop(other_end);
+    });
+    let began = std::time::Instant::now();
+    assert_eq!(c.hash(&w.at("etc/pipe"), &file, &mut w.heard), None);
+    assert!(began.elapsed() < Duration::from_secs(3), "it waited");
+
+    fs::write(w.at("etc/large"), vec![7; 4 * STRETCH]).unwrap();
+    w.heard.rests = 0;
+    c.check(&w.at("etc/large"), &mut w.heard);
+    assert_eq!(w.said(), ["created etc/large"]);
+    assert!((3..=5).contains(&w.heard.rests), "{}", w.heard.rests);
+}
+
+/// The agent may read what a user may not. A user who puts a link in place
+/// of a file, or of the folder it is in, at just the right moment must not
+/// have it read something else in their name.
+#[test]
+fn a_file_swapped_for_a_link_is_not_read() {
+    let mut w = World::new("swap");
+    let mut c = w.start();
+    for d in ["home/eve/.ssh", "root"] {
+        fs::create_dir_all(w.at(d)).unwrap();
+    }
+    fs::write(w.at("root/key"), "secret").unwrap();
+    let theirs = w.at("home/eve/.ssh/key");
+    fs::write(&theirs, "public").unwrap();
+    let seen = found(&fs::symlink_metadata(&theirs).unwrap());
+    assert!(c.hash(&theirs, &seen, &mut w.heard).is_some());
+
+    fs::rename(&theirs, w.at("home/eve/key")).unwrap();
+    symlink(w.at("root/key"), &theirs).unwrap();
+    assert_eq!(c.hash(&theirs, &seen, &mut w.heard), None);
+    // To the very same file.
+    fs::remove_file(&theirs).unwrap();
+    symlink(w.at("home/eve/key"), &theirs).unwrap();
+    assert_eq!(c.hash(&theirs, &seen, &mut w.heard), None);
+
+    fs::rename(w.at("home/eve/.ssh"), w.at("home/eve/old")).unwrap();
+    symlink(w.at("root"), w.at("home/eve/.ssh")).unwrap();
+    assert_eq!(c.hash(&theirs, &seen, &mut w.heard), None);
+}
+
+/// A package is unpacked file by file next to the old ones and then renamed,
+/// which would be told as 300 changes for a package of 100 programs that are
+/// the same as before.
+#[test]
+fn a_package_being_installed_is_not_told_step_by_step() {
+    let mut w = World::new("package");
+    fs::create_dir_all(w.at("home/eve/.ssh")).unwrap();
+    let mut c = w.saved();
+    fs::write(w.at("etc/passwd.dpkg-new"), "root\neve\n").unwrap();
+    fs::hard_link(w.at("etc/passwd"), w.at("etc/passwd.dpkg-tmp")).unwrap();
+    fs::write(w.at("etc/new;66f0a1b2"), "").unwrap();
+    c.scan(&mut w.heard);
+    assert_eq!(w.said(), [""; 0]);
+    fs::rename(w.at("etc/passwd.dpkg-new"), w.at("etc/passwd")).unwrap();
+    fs::remove_file(w.at("etc/passwd.dpkg-tmp")).unwrap();
+    fs::rename(w.at("etc/new;66f0a1b2"), w.at("etc/new")).unwrap();
+    c.scan(&mut w.heard);
+    c.look_again(&mut w.heard);
+    let want = ["created etc/new", "modified etc/passwd content"];
+    assert_eq!(sorted(w.said()), want);
+    assert!(!c.has_passing());
+
+    // Nothing hides behind such a name for long, and a user not at all.
+    let left = ["etc/x.dpkg-new", "etc/x;0123abcd"];
+    let other = ["etc/x.dpkg-old", "etc/x;0123abcg", "etc/;0123abcd"];
+    let users = ["home/eve/.ssh/x.dpkg-new"];
+    for p in left.iter().chain(&other).chain(&users) {
+        fs::write(w.at(p), "").unwrap();
+    }
+    c.scan(&mut w.heard);
+    let want = other.iter().chain(&users);
+    let want = sorted(want.map(|p| format!("created {p}")).collect());
+    assert_eq!(sorted(w.said()), want);
+    c.look_again(&mut w.heard);
+    assert_eq!(w.said(), [""; 0]);
+    assert!(c.has_passing());
+    c.patience = Duration::ZERO;
+    c.look_again(&mut w.heard);
+    let want = left.map(|p| format!("created {p}"));
+    assert_eq!(sorted(w.said()), sorted(want.to_vec()));
+    assert!(!c.has_passing());
+}
+
+/// A user who fills their own `.ssh` must not leave the agent without room,
+/// or time, for the rest of the host.
+#[test]
+fn a_user_can_only_blind_the_agent_to_their_own_files() {
+    let mut w = World::new("user");
+    let mut c = w.saved();
+    fs::create_dir_all(w.at("home/eve/.ssh/deep")).unwrap();
+    for i in 0..MAX_OF_A_USER + 50 {
+        fs::write(w.at("home/eve/.ssh").join(i.to_string()), "").unwrap();
+    }
+    let sparse = |p: PathBuf| {
+        let f = fs::File::create(p).unwrap();
+        f.set_len(MAX_HASHED_OF_A_USER + 1).unwrap();
+    };
+    c.scan(&mut w.heard);
+    // Of .ssh, deep and all the others; that so many were not is said too.
+    assert_eq!(w.said().len(), MAX_OF_A_USER + 1);
+    assert!(c.is_a_users(&w.at("home/eve/.ssh/1")));
+
+    fs::write(w.at("etc/cron.d/x"), "").unwrap();
+    c.scan(&mut w.heard);
+    assert_eq!(w.said(), ["created etc/cron.d/x"]);
+    assert!(!c.is_a_users(&w.at("etc/cron.d/x")));
+
+    fs::remove_dir_all(w.at("home/eve/.ssh")).unwrap();
+    c.scan(&mut w.heard);
+    w.heard.events.clear();
+    fs::create_dir_all(w.at("home/eve/.ssh")).unwrap();
+    sparse(w.at("home/eve/.ssh/x"));
+    sparse(w.at("etc/x"));
+    c.scan(&mut w.heard);
+    for e in &w.heard.events {
+        let theirs = e.field("file.path").unwrap().contains("home");
+        assert_eq!(e.field("file.hash.sha256").is_none(), theirs, "{e:?}");
+    }
+    // One that grows while it is read ends there too.
+    let growing = w.at("home/eve/.ssh/x");
+    let mut seen = found(&fs::symlink_metadata(&growing).unwrap());
+    seen.size = 1;
+    assert_eq!(c.hash(&growing, &seen, &mut w.heard), None);
+}
+
+#[test]
+fn a_hash_is_that_of_the_whole_content() {
+    let mut w = World::new("hash");
+    let mut c = w.saved();
+    fs::write(w.at("etc/abc"), "abc").unwrap();
+    c.check(&w.at("etc/abc"), &mut w.heard);
+    // The example in FIPS 180-4.
+    assert_eq!(
+        w.heard.events[0].field("file.hash.sha256"),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+}
+
+#[test]
+fn more_changes_than_are_kept_apart_are_all_saved() {
+    let mut w = World::new("many");
+    let mut c = w.saved();
+    for i in 0..MAX_TOUCHED + 10 {
+        fs::write(w.at("etc/cron.d").join(i.to_string()), "").unwrap();
+    }
+    c.check(&w.at("etc/cron.d"), &mut w.heard);
+    assert_eq!(w.said().len(), MAX_TOUCHED + 10);
+    assert!(c.touched.is_empty() && c.unsaved());
+    c.save().unwrap();
+    // And when the file they are saved in is taken away.
+    fs::remove_file(w.at("state/files")).unwrap();
+    fs::write(w.at("etc/cron.d/0"), "x").unwrap();
+    c.check(&w.at("etc/cron.d/0"), &mut w.heard);
+    c.save().unwrap();
+    w.heard.events.clear();
+    let c = w.start();
+    assert_eq!((w.said(), c.len()), (vec![], MAX_TOUCHED + 14));
+}
+
+#[test]
+fn a_time_is_written_as_a_date() {
+    for (secs, date) in [
+        (0, "1970-01-01T00:00:00Z"),
+        (951_782_399, "2000-02-28T23:59:59Z"),
+        (951_782_400, "2000-02-29T00:00:00Z"),
+        (951_868_800, "2000-03-01T00:00:00Z"),
+        (1_798_552_987, "2026-12-29T14:03:07Z"),
+        (4_107_542_400, "2100-03-01T00:00:00Z"),
+        (-1, "1969-12-31T23:59:59Z"),
+    ] {
+        assert_eq!(Time(secs * 1_000_000_000).to_string(), date);
+    }
+    // Whatever a file says, no panic.
+    let _ = (Time(i64::MIN).to_string(), Time(i64::MAX).to_string());
+}

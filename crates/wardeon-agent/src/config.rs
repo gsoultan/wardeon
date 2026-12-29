@@ -9,6 +9,7 @@ use std::io;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
+use wardeon_agent::integrity::Scope;
 use wardeon_agent::tail::Start;
 
 /// Most files one agent follows. Each costs one 64 KiB buffer and two
@@ -37,7 +38,24 @@ pub struct Config {
     pub max_line: usize,
     /// Where positions are saved; `None` to save nothing.
     pub state: Option<PathBuf>,
+    /// The files whose integrity is checked; `None` to check none.
+    pub integrity: Option<Scope>,
+    /// Where what they were like is saved; `None` to save nothing.
+    pub baseline: Option<PathBuf>,
 }
+
+/// What is checked unless the settings say otherwise: how the host is set
+/// up, the programs it runs, how it starts, and the ways to stay on it that
+/// attackers use most. A part that is `*` is any one name.
+pub const INTEGRITY_PATHS: &str = "/etc,/usr/bin,/usr/sbin,/usr/local/bin,/usr/local/sbin,/bin,\
+/sbin,/boot,/usr/lib/systemd/system,/root/.ssh,/home/*/.ssh,/var/spool/cron";
+
+/// What is in those and changes by itself.
+pub const INTEGRITY_SKIP: &str =
+    "/etc/adjtime,/etc/mtab,/etc/cups/subscriptions.conf,/boot/grub/grubenv";
+
+/// Most paths to check or to skip.
+const MAX_PATHS: usize = 64;
 
 fn bad(name: &str, why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("{name}: {why}"))
@@ -64,6 +82,36 @@ fn loopback(url: &str) -> bool {
         None => host.split(':').next().unwrap_or_default(),
     };
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
+/// A setting that is a list of absolute paths.
+fn paths(
+    name: &str,
+    default: &str,
+    max: usize,
+    get: &impl Fn(&str) -> Option<String>,
+) -> io::Result<Vec<PathBuf>> {
+    let listed = get(name);
+    let parts = listed.as_deref().unwrap_or(default).split(',');
+    let paths: Vec<PathBuf> = parts
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if paths.len() > max {
+        return Err(bad(name, format!("at most {max}, got {}", paths.len())));
+    }
+    if let Some(p) = paths.iter().find(|p| !p.is_absolute()) {
+        let why = format!("paths must be absolute, got {}", p.display());
+        return Err(bad(name, why));
+    }
+    if let Some(p) = paths.iter().find(|p| p.iter().any(|c| c == "..")) {
+        return Err(bad(
+            name,
+            format!("paths must not go up, got {}", p.display()),
+        ));
+    }
+    Ok(paths)
 }
 
 impl Config {
@@ -112,25 +160,22 @@ impl Config {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let files: Vec<PathBuf> = get("WARDEON_AGENT_FILES")
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .collect();
-        if files.len() > MAX_FILES {
-            return Err(bad(
-                "WARDEON_AGENT_FILES",
-                format!("at most {MAX_FILES} files, got {}", files.len()),
-            ));
-        }
-        if let Some(p) = files.iter().find(|p| !p.is_absolute()) {
-            return Err(bad(
-                "WARDEON_AGENT_FILES",
-                format!("paths must be absolute, got {}", p.display()),
-            ));
-        }
+        let files = paths("WARDEON_AGENT_FILES", "", MAX_FILES, &get)?;
+        let integrity = Scope {
+            paths: paths(
+                "WARDEON_AGENT_INTEGRITY_PATHS",
+                INTEGRITY_PATHS,
+                MAX_PATHS,
+                &get,
+            )?,
+            skip: paths(
+                "WARDEON_AGENT_INTEGRITY_SKIP",
+                INTEGRITY_SKIP,
+                MAX_PATHS,
+                &get,
+            )?,
+        };
+        let checks = on_off("WARDEON_AGENT_INTEGRITY", &get)?.unwrap_or(true);
         let journald = on_off("WARDEON_AGENT_JOURNALD", &get)?
             .unwrap_or_else(|| std::path::Path::new("/run/systemd/journal").exists());
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
@@ -160,6 +205,7 @@ impl Config {
             Some(v) => Some(PathBuf::from(v.trim())),
             None => Some(PathBuf::from("/var/lib/wardeon-agent/positions")),
         };
+        let baseline = state.as_ref().map(|p| p.with_file_name("baseline"));
         Ok(Config {
             hub,
             name,
@@ -170,6 +216,8 @@ impl Config {
             start,
             max_line,
             state,
+            integrity: checks.then_some(integrity),
+            baseline,
         })
     }
 }
@@ -207,6 +255,27 @@ mod tests {
         assert!(with(&[("WARDEON_AGENT_FILES", "auth.log")]).is_err());
     }
 
+    #[test]
+    fn integrity_is_checked_unless_turned_off_and_paths_must_make_sense() {
+        let scope = |pairs| with(pairs).map(|c| c.integrity);
+        let default = scope(&[]).ok().flatten().unwrap_or_default();
+        assert!(default.paths.contains(&"/home/*/.ssh".into()));
+        assert!(default.skip.contains(&"/etc/mtab".into()));
+        assert_eq!(default.paths.len(), 12);
+        let off = scope(&[("WARDEON_AGENT_INTEGRITY", "off")]);
+        assert!(off.is_ok_and(|s| s.is_none()));
+        let one = scope(&[("WARDEON_AGENT_INTEGRITY_PATHS", " /srv/www ")]);
+        let one = one.ok().flatten().unwrap_or_default();
+        assert_eq!(one.paths, [PathBuf::from("/srv/www")]);
+        for wrong in ["etc", "/srv/../etc"] {
+            for name in ["PATHS", "SKIP"] {
+                let name = format!("WARDEON_AGENT_INTEGRITY_{name}");
+                let e = with(&[(&name, wrong)]).err().map(|e| e.to_string());
+                assert!(e.is_some_and(|e| e.contains(&name)), "{name} {wrong}");
+            }
+        }
+    }
+
     /// Whoever can read the key can send events as this host.
     #[test]
     fn the_key_does_not_cross_a_network_in_the_clear() {
@@ -224,6 +293,9 @@ mod tests {
             "http://10.0.0.5:7880",
             "http://localhost.example.com",
             "http://127.0.0.1@evil.example:80",
+            "http://127.0.0.1:80@evil.example",
+            "http://evil.example?@localhost",
+            "http://evil.example#@localhost",
             "http://[2001:db8::1]:7880",
             "http://",
         ] {

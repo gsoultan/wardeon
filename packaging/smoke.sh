@@ -4,8 +4,9 @@
 
 # Installs the packages in the folder $1 on this machine, which must run
 # systemd and have no Wardeon yet, as somebody following the first steps
-# would; checks that a line written to the journal can be found in the hub;
-# and removes them. Run it as root, on a machine that may be thrown away.
+# would; checks that a line written to the journal and a new file in /etc can
+# be found in the hub; and removes them. Run it as root, on a machine that may
+# be thrown away.
 set -euo pipefail
 
 hub=http://127.0.0.1:7880
@@ -20,6 +21,14 @@ fail() {
 }
 call() {
     curl -sS -m 20 -b "$jar" -c "$jar" -H 'content-type: application/json' -d "$2" "$hub/wardeon.v1.$1"
+}
+# Waits up to $1 seconds for the hub to have an event that says $2.
+says() {
+    for _ in $(seq "$1"); do
+        [[ $(call HubService/SearchEvents "{\"query\":\"\\\"$2\\\"\"}") == *"$2"* ]] && return
+        sleep 1
+    done
+    return 1
 }
 if dpkg -s wardeon-hub wardeon-agent >/dev/null 2>&1; then
     echo "Wardeon is installed here already" >&2
@@ -47,11 +56,14 @@ for _ in $(seq 20); do
     # Again each time: journalctl may not have been listening yet.
     logger -t smoke "the word is $word"
     sleep 1
-    found=$(call HubService/SearchEvents "{\"query\":\"\\\"$word\\\"\"}")
-    [[ $found == *"the word is $word"* ]] && break
-    found=
+    says 1 "the word is $word" && found=yes && break
 done
-[ -n "$found" ] || fail "what is written to the journal does not reach the hub"
+[ "${found:-}" ] || fail "what is written to the journal does not reach the hub"
+
+says 180 "Began to check" || fail "no file is checked"
+echo '0 0 1 1 * root true' >/etc/cron.d/wardeon-smoke
+says 10 "/etc/cron.d/wardeon-smoke was created" || fail "a new schedule for cron goes unnoticed"
+rm /etc/cron.d/wardeon-smoke
 
 # An upgrade: the same package again.
 dpkg -i "$1"/wardeon-hub_*.deb "$1"/wardeon-agent_*.deb
