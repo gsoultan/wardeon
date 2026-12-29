@@ -12,6 +12,8 @@ pub const SOURCE_IP: &str = "source.ip";
 pub const DESTINATION_IP: &str = "destination.ip";
 /// The account an action was done as.
 pub const USER_NAME: &str = "user.name";
+/// The sender of the event, as the hub knows it.
+pub const AGENT_NAME: &str = "agent.name";
 /// The host the event was recorded on.
 pub const HOST_NAME: &str = "host.name";
 /// What happened, in a word: `blocked`, `logged-in`, `file-changed`.

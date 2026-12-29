@@ -16,8 +16,11 @@ repository = "https://github.com/gsoultan/wardeon"
 kinetio = { version = "0.3.4", default-features = false }
 kinetio-http = { version = "0.2.5", default-features = false }
 # Also the project's own, not on crates.io yet, so pinned to a commit
-# (ADR 0004 and 0005). Neither runs a build script.
+# (ADR 0004 and 0005). talus is TalusDB; it is without its `tls` feature,
+# which only ships logs to a TalusDB hub. looma is its thread pool.
 kinex = { git = "https://github.com/gsoultan/kinex", rev = "e690309d6ecc50af3a004b08be5a162d3ef81700" }
+looma = "0.3"
+talus = { git = "https://github.com/gsoultan/talusdb", rev = "91236e16f9c33d123ddb9daa8151b4fcfce80d91", default-features = false }
 
 [workspace.lints.rust]
 # Forbidden in every library and binary by `#![forbid(unsafe_code)]` at its

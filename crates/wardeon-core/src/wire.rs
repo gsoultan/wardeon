@@ -262,6 +262,17 @@ impl Message for Batch {
         out.extend_from_slice(&self.events);
     }
 
+    /// In one buffer of the size it needs: the events take no more here
+    /// than where they came from, and a batch is large.
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut batch = Batch {
+            events: Vec::with_capacity(bytes.len()),
+            ..Batch::default()
+        };
+        batch.merge(&mut Reader::new(bytes))?;
+        Ok(batch)
+    }
+
     fn merge_field(
         &mut self,
         tag: u32,

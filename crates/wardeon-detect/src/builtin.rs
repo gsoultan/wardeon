@@ -59,6 +59,22 @@ mod tests {
         assert!(loud.is_empty(), "these run on every event: {loud:?}");
     }
 
+    /// By the Sigma standard, a rule that a correlation follows raises no
+    /// alert of its own unless the correlation says `generate: true`. That
+    /// is easy to do to a rule by accident, so those meant to be quiet are
+    /// named here.
+    #[test]
+    fn only_the_rules_meant_to_be_quiet_raise_no_alert() {
+        let set = Ruleset::load(&sources().collect::<Vec<_>>());
+        let quiet: Vec<_> = set
+            .infos()
+            .iter()
+            .filter(|i| !i.raises && i.level > wardeon_core::Severity::Info)
+            .map(|i| i.title.as_str())
+            .collect();
+        assert_eq!(quiet, ["SSH login failed"]);
+    }
+
     #[test]
     fn every_file_in_the_rules_folder_is_built_in() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rules");

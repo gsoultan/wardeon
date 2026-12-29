@@ -15,7 +15,10 @@ service IngestService {
   // hub's per-event limits are cut and counted in Event.lost, not refused.
   //
   // A request over the hub's message limit (1 MiB) is refused with
-  // RESOURCE_EXHAUSTED; split the batch and send again.
+  // RESOURCE_EXHAUSTED, and one of more than 16,384 events with
+  // INVALID_ARGUMENT; split the batch and send again. UNAVAILABLE means the
+  // hub could not store the batch now, say because its disk is full: keep
+  // it and send it again later.
   rpc Push(PushRequest) returns (PushResponse);
 }
 
@@ -48,6 +51,8 @@ message Event {
   repeated Field fields = 5;
   // Parts the sender already dropped or cut to fit its own limits.
   uint32 lost = 6;
+  // Set by the hub on events it returns, and ignored on events it takes.
+  uint64 id = 7;
 }
 
 message PushRequest {

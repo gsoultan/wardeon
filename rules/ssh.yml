@@ -136,6 +136,7 @@ correlation:
   rules: [ssh_brute_force, ssh_login]
   group-by: [source.ip]
   timespan: 1h
+  generate: true
 wardeon:
   tests:
     attack:

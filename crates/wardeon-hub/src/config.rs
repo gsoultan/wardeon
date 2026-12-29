@@ -1,0 +1,135 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! The hub's settings, from environment variables. A value that makes no
+//! sense stops the hub at start rather than being quietly replaced.
+
+use std::io;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Loopback by default: nothing is exposed until an operator chooses to.
+const DEFAULT_LISTEN: &str = "127.0.0.1:7880";
+const DEFAULT_DATA: &str = "/var/lib/wardeon";
+
+/// One worker, so on a 2 core host shared with Gateon the gateway keeps a
+/// core to itself. A typo such as `100` would otherwise start a thread per
+/// value on a small host.
+const DEFAULT_WORKERS: u64 = 1;
+const WORKERS: RangeInclusive<u64> = 1..=64;
+
+/// Disk for events, in MiB. Under the least, a single burst would push out
+/// everything before it.
+const DEFAULT_DISK_MIB: u64 = 5 * 1024;
+const DISK_MIB: RangeInclusive<u64> = 64..=16 * 1024 * 1024;
+
+const DEFAULT_KEEP_DAYS: u64 = 90;
+const KEEP_DAYS: RangeInclusive<u64> = 1..=3650;
+
+/// How the hub runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// `WARDEON_HUB_LISTEN`: where it listens.
+    pub listen: String,
+    /// `WARDEON_HUB_WORKERS`: threads that serve requests.
+    pub workers: usize,
+    /// `WARDEON_HUB_DATA`: the folder it stores everything in.
+    pub data: PathBuf,
+    /// `WARDEON_HUB_DISK_MIB`: the most disk events may take. The oldest
+    /// are deleted first.
+    pub disk_bytes: u64,
+    /// `WARDEON_HUB_KEEP_DAYS`: how long events are kept.
+    pub keep: Duration,
+    /// `WARDEON_HUB_RULES`: a folder of the operator's own Sigma rules.
+    pub rules: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Reads the settings with `var`, which gives a variable's value.
+    ///
+    /// # Errors
+    /// If a value is not usable; the message names the variable.
+    pub fn read(var: impl Fn(&str) -> Option<String>) -> io::Result<Settings> {
+        let number = |name: &str, default: u64, range: RangeInclusive<u64>| match var(name) {
+            None => Ok(default),
+            Some(v) => v
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| range.contains(n))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "{name} must be a whole number from {} to {}, got {v:?}",
+                            range.start(),
+                            range.end()
+                        ),
+                    )
+                }),
+        };
+        let workers = number("WARDEON_HUB_WORKERS", DEFAULT_WORKERS, WORKERS)?;
+        let mib = number("WARDEON_HUB_DISK_MIB", DEFAULT_DISK_MIB, DISK_MIB)?;
+        let days = number("WARDEON_HUB_KEEP_DAYS", DEFAULT_KEEP_DAYS, KEEP_DAYS)?;
+        Ok(Settings {
+            listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
+            workers: usize::try_from(workers).unwrap_or(1),
+            data: var("WARDEON_HUB_DATA").map_or_else(|| DEFAULT_DATA.into(), PathBuf::from),
+            disk_bytes: mib * 1024 * 1024,
+            keep: Duration::from_secs(days * 24 * 3600),
+            rules: var("WARDEON_HUB_RULES").map(PathBuf::from),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(name: &'static str, value: &'static str) -> io::Result<Settings> {
+        Settings::read(|n| (n == name).then(|| value.to_owned()))
+    }
+
+    #[test]
+    fn unset_means_the_defaults() {
+        let s = Settings::read(|_| None).ok();
+        let s = s.as_ref();
+        assert_eq!(s.map(|s| s.workers), Some(1));
+        assert_eq!(s.map(|s| s.listen.as_str()), Some("127.0.0.1:7880"));
+        assert_eq!(s.map(|s| s.disk_bytes), Some(5 << 30));
+        assert_eq!(s.map(|s| s.keep.as_secs() / 86_400), Some(90));
+        assert_eq!(s.map(|s| s.rules.is_none()), Some(true));
+    }
+
+    #[test]
+    fn values_in_range_are_taken() {
+        assert_eq!(
+            with("WARDEON_HUB_WORKERS", " 2 ").map(|s| s.workers).ok(),
+            Some(2)
+        );
+        assert_eq!(
+            with("WARDEON_HUB_DISK_MIB", "64")
+                .map(|s| s.disk_bytes)
+                .ok(),
+            Some(64 << 20)
+        );
+    }
+
+    #[test]
+    fn values_out_of_range_or_not_numbers_stop_the_hub_and_name_the_setting() {
+        for (name, bad) in [
+            ("WARDEON_HUB_WORKERS", ["0", "65", "two", ""]),
+            ("WARDEON_HUB_DISK_MIB", ["0", "63", "-1", "5GB"]),
+            ("WARDEON_HUB_KEEP_DAYS", ["0", "3651", "1.5", "forever"]),
+        ] {
+            for v in bad {
+                let e = with(name, v).err().map(|e| e.to_string());
+                assert!(
+                    e.as_ref().is_some_and(|e| e.contains(name)),
+                    "{name}={v:?}: {e:?}"
+                );
+            }
+        }
+    }
+}
