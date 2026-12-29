@@ -1,0 +1,16 @@
+#!/bin/sh
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload || true
+fi
+if [ "$1" = purge ]; then
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        deb-systemd-helper purge @NAME@.service >/dev/null || true
+        deb-systemd-helper unmask @NAME@.service >/dev/null || true
+    fi
+    @PURGE@
+fi

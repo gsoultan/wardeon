@@ -41,3 +41,18 @@ jobs:
         run: |
           bun run build 2>&1 | tee build.log
           if grep -q "Some chunks are larger" build.log; then exit 1; fi
+
+  packages:
+    # The oldest system the packages are for: they ask for the C library of
+    # the machine that builds them, or a later one.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ui/package.json
+      - run: packaging/deb.sh
+      - name: Install them, follow the first steps, find a journal line, remove them
+        run: sudo packaging/smoke.sh target/debian

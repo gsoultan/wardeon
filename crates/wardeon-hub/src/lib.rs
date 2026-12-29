@@ -131,7 +131,13 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
         shared.settings.data.display(),
     );
     let api = Api::new(Arc::clone(&shared), Arc::clone(&access), ingest.clone());
-    let served = server.serve(move |_core| {
+    let served = server.serve(move |core| {
+        // Called once the core listens.
+        if core == 0
+            && let Err(e) = wardeon_core::service::ready()
+        {
+            eprintln!("wardeon-hub: cannot tell systemd that the hub is up: {e}");
+        }
         let plain = Router::new()
             .route("/healthz", get(healthz))
             .fallback(console::serve);

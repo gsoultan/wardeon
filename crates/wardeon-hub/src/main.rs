@@ -11,22 +11,28 @@ use std::process::ExitCode;
 
 use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::Shutdown;
+use wardeon_core::service::BAD_SETTINGS;
 use wardeon_hub::{HELP, Settings, command, serve};
 
 fn main() -> ExitCode {
-    match run() {
+    let settings = Settings::read(|name| std::env::var(name).ok());
+    let wrong = settings.is_err();
+    match run(settings) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wardeon-hub: {e}");
-            ExitCode::FAILURE
+            if wrong {
+                ExitCode::from(BAD_SETTINGS)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
 
-fn run() -> io::Result<()> {
+fn run(settings: io::Result<Settings>) -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let settings = || Settings::read(|name| std::env::var(name).ok());
     match args.as_slice() {
         [] => {}
         ["--version"] => {
@@ -40,14 +46,14 @@ fn run() -> io::Result<()> {
         args => {
             return command(
                 args,
-                &settings()?,
+                &settings?,
                 &mut io::stdin().lock(),
                 &mut io::stdout().lock(),
                 &mut io::stderr().lock(),
             );
         }
     }
-    let settings = settings()?;
+    let settings = settings?;
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener below and not a worker that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;

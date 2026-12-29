@@ -34,22 +34,30 @@ console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
 Both need a C compiler: the hub for TalusDB's compression, and both for the
 cryptography of TLS.
 
-## First steps
+The hub serves the console if it is built in, and only the API if not:
 
-On the hub's host, add an account for yourself. It prints the password; there
-is none to begin with.
+    WARDEON_CONSOLE=ui/dist cargo build --release -p wardeon-hub
 
-    wardeon-hub account add gembit
+## Install
 
-Then add each host, on the console's Agents page or here. It prints the key
-that host's agent needs, once.
+`packaging/deb.sh` builds everything into two packages for Debian and Ubuntu,
+in `target/debian`. They need the C library of the machine they are built on
+or a later one, so build them on the oldest system they are for.
 
-    wardeon-hub agent add web-01
-    wardeon-hub --help
+    sudo dpkg -i wardeon-hub_*.deb wardeon-agent_*.deb
+    sudo wardeon-hub account add gembit
+
+The second command prints a password; there is no account to begin with. Sign
+in at `http://127.0.0.1:7880`, or through Gateon. Then add each host on the
+Agents page: it shows the lines for `/etc/wardeon/agent.env` on that host,
+once. After `sudo systemctl restart wardeon-agent` it is reporting.
+
+`wardeon-hub --help` lists what else can be done from a shell.
 
 ## Settings
 
-A value that makes no sense stops the program and names the setting.
+Installed from a package, they are in `/etc/wardeon/hub.env` and
+`/etc/wardeon/agent.env`. A value that makes no sense stops the program and names the setting.
 
 | Hub | Default | |
 | :--- | :--- | :--- |

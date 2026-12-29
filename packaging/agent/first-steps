@@ -1,0 +1,3 @@
+wardeon-agent: not started yet, for it has no key. Get its lines on the console
+(Agents, Add an agent), put them in /etc/wardeon/agent.env, then run:
+    sudo systemctl restart wardeon-agent

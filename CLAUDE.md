@@ -30,7 +30,7 @@ without an ADR that says why the project's own crates cannot do it.
 | **No hang** | Every wait has a bound set explicitly, never inherited: the hub's `config()` sets request, keep-alive and shutdown timeouts, and a test proves a stalled client cannot stop shutdown. Tests wait with a timeout, so a hang fails them instead of freezing CI. |
 | **No memory leak** | A test makes thousands of calls and fails if resident memory grows past 1 MiB once warm; it fails with a 256-byte leak per call. |
 | **Very low CPU** | An idle hub polls nothing (`idle_spin` zero) and uses no CPU ticks while idle; the console polls at most every 30 s and only while visible. Measure before and after a change to anything on the event path. |
-| **Very low storage and memory** | No dependency without the ADR the stack table asks for. Wire format is binary protobuf. The hub starts at about 12 MiB resident and stays under 100 MiB at full speed, the agent under 6 MiB, and under 8 MiB with TLS; a change that raises one says by how much in its PR. |
+| **Very low storage and memory** | No dependency without the ADR the stack table asks for. Wire format is binary protobuf. The hub starts at about 16 MiB resident, console and rules included, and stays under 100 MiB at full speed, the agent under 6 MiB, and under 8 MiB with TLS; a change that raises one says by how much in its PR. |
 | **Bounded everything** | Every buffer, queue, cache, table and per-key state has a named ceiling, set in one place and tested (see `wardeon_core::Limits`). Everything in an event comes from a machine an attacker may control. Input over a ceiling is cut or refused and counted, never stored whole. |
 | **The hub never starves the gateway** | On a shared host the hub runs one worker by default and below Gateon in CPU priority. A change that raises a default budget says so in its PR with a measurement. |
 | **Every alert explains itself** | An alert carries the rule, the matched fields and the events behind it. A rule ships with attack and benign test events, and cannot be enabled while either set fails. |
@@ -43,6 +43,7 @@ without an ADR that says why the project's own crates cannot do it.
 
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - `cd ui && bun install --frozen-lockfile && bun run build && bun test`.
+- What changes how it is installed or started: `packaging/deb.sh`, then `packaging/smoke.sh` in a virtual machine (CI does both).
 - A bug fix ships a test that fails before and passes after, with the root cause in one sentence. Check that a new test cannot pass vacuously by breaking the code and watching it fail.
 - Anything structural has an ADR in `doc/adr/NNNN-*.md`.
 

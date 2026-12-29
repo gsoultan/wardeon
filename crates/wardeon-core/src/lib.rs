@@ -17,6 +17,7 @@
 
 pub mod ecs;
 mod event;
+pub mod service;
 mod severity;
 pub mod source;
 pub mod wire;

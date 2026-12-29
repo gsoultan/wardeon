@@ -23,6 +23,7 @@ mod journald;
 mod state;
 
 use std::io;
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ClientConfig;
+use wardeon_core::service::{self, BAD_SETTINGS};
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -102,12 +104,27 @@ pub(crate) fn lock(m: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn main() -> io::Result<()> {
+fn main() -> ExitCode {
     if std::env::args().any(|a| a == "--version") {
         println!("wardeon-agent {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
-    let config = Config::from_env()?;
+    let ready = Config::from_env().and_then(|c| Ok((connect(&c)?, c)));
+    let (ended, code) = match ready {
+        Ok((channel, config)) => (start(channel, config), ExitCode::FAILURE),
+        Err(e) => (Err(e), ExitCode::from(BAD_SETTINGS)),
+    };
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wardeon-agent: {e}");
+            code
+        }
+    }
+}
+
+/// Runs the agent until a signal stops it.
+fn start(channel: Channel, config: Config) -> io::Result<()> {
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener and not a thread that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;
@@ -152,7 +169,11 @@ fn main() -> io::Result<()> {
     if config.journald {
         journald::spawn(Arc::clone(&shared), &config, state.cursor())?;
     }
-    kinetio::try_block_on(run(shared, woken, config, state))?
+    // The hub may be away: the agent is up all the same, and waits for it.
+    if let Err(e) = service::ready() {
+        eprintln!("wardeon-agent: cannot tell systemd that the agent is up: {e}");
+    }
+    kinetio::try_block_on(run(channel, shared, woken, config, state))?
 }
 
 /// The way to the hub, not yet open.
@@ -185,12 +206,12 @@ fn connect(config: &Config) -> io::Result<Channel> {
 
 /// Reads sources and ships batches until stopped.
 async fn run(
+    channel: Channel,
     shared: Arc<Shared>,
     mut woken: Receiver<()>,
     config: Config,
     mut state: State,
 ) -> io::Result<()> {
-    let channel = connect(&config)?;
     let mut files: Vec<Followed> = config
         .files
         .iter()

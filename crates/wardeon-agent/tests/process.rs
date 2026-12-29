@@ -392,3 +392,40 @@ fn a_stop_signal_ends_a_quiet_agent_at_once() {
     let took = asked.elapsed();
     assert!(took < Duration::from_millis(500), "took {took:?} to stop");
 }
+
+/// The hub may be away when a host starts, so systemd is not made to wait
+/// for it. A key that cannot be one is another matter.
+#[test]
+fn systemd_hears_when_the_agent_is_up_and_that_a_wrong_setting_is_for_good() {
+    let dir = std::env::temp_dir().join(format!("wardeon-ready-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let on = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
+    on.set_read_timeout(Some(LONG)).unwrap();
+    let agent = |key: &str, ca: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
+        c.env("WARDEON_AGENT_HUB", format!("https://{}", address()))
+            .env("WARDEON_AGENT_KEY", key)
+            .env("WARDEON_AGENT_CA", fixture(ca))
+            .env("WARDEON_AGENT_JOURNALD", "off")
+            .env("WARDEON_AGENT_STATE", "off")
+            .env("NOTIFY_SOCKET", dir.join("notify"));
+        c
+    };
+    for (key, ca, names) in [
+        ("", "ca.pem", "WARDEON_AGENT_KEY"),
+        (KEY, "none.pem", "none.pem"),
+    ] {
+        let wrong = agent(key, ca).output().unwrap();
+        assert_eq!(wrong.status.code(), Some(78), "{names}");
+        let said = String::from_utf8(wrong.stderr).unwrap();
+        assert!(said.contains(names), "{said}");
+    }
+    let mut child = agent(KEY, "ca.pem").stderr(Stdio::null()).spawn().unwrap();
+    let mut buf = [0; 64];
+    let heard = on.recv(&mut buf).map(|n| buf.get(..n));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(heard.unwrap(), Some(&b"READY=1"[..]));
+}

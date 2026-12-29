@@ -259,3 +259,41 @@ fn a_stop_signal_ends_the_hub_without_an_error() {
     };
     assert!(ended.success(), "{ended}");
 }
+
+/// What systemd is told, and what it hears in return when a setting cannot
+/// work: a code it does not start the hub again for.
+#[test]
+fn systemd_hears_when_the_hub_is_up_and_that_a_wrong_setting_is_for_good() {
+    let dir = std::env::temp_dir().join(format!("wardeon-notify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let on = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
+    on.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .to_string();
+    let hub = |workers: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"));
+        c.env("WARDEON_HUB_LISTEN", &addr)
+            .env("WARDEON_HUB_DATA", dir.join("data"))
+            .env("WARDEON_HUB_WORKERS", workers)
+            .env("NOTIFY_SOCKET", dir.join("notify"));
+        c
+    };
+    let wrong = hub("many").output().unwrap();
+    assert_eq!(wrong.status.code(), Some(78));
+    let said = String::from_utf8(wrong.stderr).unwrap();
+    assert!(said.contains("WARDEON_HUB_WORKERS"), "{said}");
+
+    let mut child = hub("2").stderr(Stdio::null()).spawn().unwrap();
+    let mut buf = [0; 64];
+    let heard = on.recv(&mut buf).map(|n| buf.get(..n));
+    // It listens by then: no second try.
+    let up = TcpStream::connect(&addr);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(heard.unwrap(), Some(&b"READY=1"[..]));
+    up.unwrap();
+}

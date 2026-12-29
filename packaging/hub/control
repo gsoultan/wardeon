@@ -1,0 +1,5 @@
+Depends: ${shlibs}, systemd
+Section: admin
+Description: Wardeon hub, a SIEM that fits beside what it watches
+ Takes events from Wardeon agents and Gateon, runs detection rules on each,
+ keeps events and alerts, and serves the console to look at them.

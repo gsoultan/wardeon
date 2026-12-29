@@ -1,0 +1,66 @@
+#!/bin/bash
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# Installs the packages in the folder $1 on this machine, which must run
+# systemd and have no Wardeon yet, as somebody following the first steps
+# would; checks that a line written to the journal can be found in the hub;
+# and removes them. Run it as root, on a machine that may be thrown away.
+set -euo pipefail
+
+hub=http://127.0.0.1:7880
+jar=$(mktemp)
+trap 'rm -f "$jar"' EXIT
+
+fail() {
+    echo "FAILED: $1" >&2
+    systemctl status wardeon-hub wardeon-agent --no-pager >&2 || true
+    journalctl -u wardeon-hub -u wardeon-agent --no-pager -n 50 >&2 || true
+    exit 1
+}
+call() {
+    curl -sS -m 20 -b "$jar" -c "$jar" -H 'content-type: application/json' -d "$2" "$hub/wardeon.v1.$1"
+}
+if dpkg -s wardeon-hub wardeon-agent >/dev/null 2>&1; then
+    echo "Wardeon is installed here already" >&2
+    exit 1
+fi
+
+dpkg -i "$1"/wardeon-hub_*.deb "$1"/wardeon-agent_*.deb
+systemctl is-active --quiet wardeon-hub || fail "the hub does not run once installed"
+systemctl is-enabled --quiet wardeon-agent || fail "the agent is not enabled"
+systemctl is-failed --quiet wardeon-agent && fail "the agent was started without a key"
+curl -sS -m 20 "$hub/" | grep -q '<div id="root">' || fail "the hub has no console in it"
+
+password=$(wardeon-hub account add smoke)
+key=$(wardeon-hub agent add smoke-01)
+sleep 2 # A running hub looks once a second.
+systemctl restart wardeon-agent 2>/dev/null && fail "a missing key goes unnoticed"
+[ "$(systemctl show -p ExecMainStatus --value wardeon-agent)" = 78 ] || fail "not for the key"
+printf 'WARDEON_AGENT_NAME=smoke-01\nWARDEON_AGENT_KEY=%s\n' "$key" >>/etc/wardeon/agent.env
+systemctl restart wardeon-agent || fail "the agent does not start with its key"
+
+call AccessService/SignIn "{\"account\":\"smoke\",\"password\":\"$password\"}" | grep -q ROLE_ADMIN ||
+    fail "cannot sign in"
+word="smoke$RANDOM$RANDOM"
+for _ in $(seq 20); do
+    # Again each time: journalctl may not have been listening yet.
+    logger -t smoke "the word is $word"
+    sleep 1
+    found=$(call HubService/SearchEvents "{\"query\":\"\\\"$word\\\"\"}")
+    [[ $found == *"the word is $word"* ]] && break
+    found=
+done
+[ -n "$found" ] || fail "what is written to the journal does not reach the hub"
+
+# An upgrade: the same package again.
+dpkg -i "$1"/wardeon-hub_*.deb "$1"/wardeon-agent_*.deb
+systemctl is-active --quiet wardeon-hub wardeon-agent || fail "an upgrade leaves them stopped"
+[ "$(stat -c %a:%U /etc/wardeon/agent.env)" = 600:root ] || fail "others can read the key"
+
+dpkg -P wardeon-agent wardeon-hub
+systemctl is-active --quiet wardeon-hub && fail "it runs on after it was removed"
+[ -e /var/lib/wardeon-agent ] && fail "the agent left its state behind"
+[ -d /var/lib/wardeon/events ] || fail "removing the hub deleted the events"
+rm -rf /var/lib/wardeon
+echo "the packages work"

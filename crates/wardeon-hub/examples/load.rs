@@ -4,8 +4,10 @@
 //! Pours made-up events into a hub and says how fast it took them:
 //!
 //! ```text
-//! WARDEON_HUB_DATA=/tmp/hub cargo run --release -p wardeon-hub &
-//! cargo run --release -p wardeon-hub --example load -- 127.0.0.1:8640 1000000 [per second]
+//! export WARDEON_HUB_DATA=/tmp/hub
+//! export WARDEON_AGENT_KEY=$(cargo run --release -p wardeon-hub -- agent add web-01)
+//! cargo run --release -p wardeon-hub &
+//! cargo run --release -p wardeon-hub --example load -- 127.0.0.1:7880 1000000 [per second]
 //! ```
 
 #![forbid(unsafe_code)]
@@ -27,6 +29,7 @@ fn main() {
     let addr = args.next().expect("the hub's address");
     let events: u64 = args.next().map_or(1_000_000, |n| n.parse().unwrap());
     let rate: Option<f64> = args.next().map(|n| n.parse().unwrap());
+    let key = std::env::var("WARDEON_AGENT_KEY").expect("WARDEON_AGENT_KEY of the agent web-01");
     let mut c = TcpStream::connect(&addr).unwrap();
     c.set_nodelay(true).unwrap();
     let mut b = Batch::new();
@@ -49,7 +52,7 @@ fn main() {
         let body = b.encode_to_vec();
         let mut req = format!(
             "POST /wardeon.v1.IngestService/Push HTTP/1.1\r\nhost: x\r\n\
-             content-type: application/proto\r\ncontent-length: {}\r\n\r\n",
+             authorization: Bearer {key}\r\ncontent-type: application/proto\r\ncontent-length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();
