@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 use kinetio_http::protobuf::Message as _;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
+
+use ports::free_address;
+
+mod ports;
 
 struct Hub {
     child: Child,
@@ -41,11 +45,7 @@ impl Hub {
         let data = std::env::temp_dir().join(format!("wardeon-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let key = command(&data, &["agent", "add", "web-01"]);
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .unwrap()
-            .port();
-        let addr = format!("127.0.0.1:{port}");
+        let addr = free_address();
         let child = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"))
             .env("WARDEON_HUB_LISTEN", &addr)
             .env("WARDEON_HUB_DATA", &data)
@@ -269,10 +269,7 @@ fn systemd_hears_when_the_hub_is_up_and_that_a_wrong_setting_is_for_good() {
     std::fs::create_dir_all(&dir).unwrap();
     let on = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
     on.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .unwrap()
-        .to_string();
+    let addr = free_address();
     let hub = |workers: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"));
         c.env("WARDEON_HUB_LISTEN", &addr)

@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,6 +24,10 @@ use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
 use crate::testing::{Dir, PASSWORD, key, people};
 use crate::{MAX_MESSAGE_BYTES, config, run, state};
+use ports::free_address;
+
+#[path = "../tests/ports/mod.rs"]
+mod ports;
 
 const SIGN_IN: &str = "/wardeon.v1.AccessService/SignIn";
 const SESSION: &str = "/wardeon.v1.AccessService/GetSession";
@@ -54,11 +58,7 @@ impl Running {
 
     fn with(dir: &Dir, more: impl Fn(&str) -> Option<String>) -> Running {
         people(dir.path());
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .map(|a| a.port())
-            .unwrap();
-        let addr = format!("127.0.0.1:{port}");
+        let addr = free_address();
         let shutdown = Shutdown::new();
         let s = shutdown.clone();
         let settings = Settings::read(|n| match n {
@@ -240,6 +240,14 @@ fn message(text: &str, time: i64) -> Batch {
     e.set_message(text);
     b.push(&e);
     b
+}
+
+/// Or the hub of one gets some of the calls of the other. Of a thousand
+/// addresses the system gives about sixty for the second time.
+#[test]
+fn no_two_tests_get_the_same_address() {
+    let all: std::collections::HashSet<_> = (0..1000).map(|_| free_address()).collect();
+    assert_eq!(all.len(), 1000);
 }
 
 #[test]

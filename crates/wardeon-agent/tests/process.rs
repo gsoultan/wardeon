@@ -9,7 +9,7 @@
 
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,6 +24,11 @@ use kinetio_http::tls::ServerConfig;
 use kinetio_http::{Server, Shutdown};
 use wardeon_core::wire::{Batch, decode_event};
 use wardeon_core::{Event, Limits};
+
+use ports::free_address;
+
+#[path = "../../wardeon-hub/tests/ports/mod.rs"]
+mod ports;
 
 const KEY: &str = "wardeon_agent_1";
 
@@ -262,11 +267,6 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-fn address() -> String {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
-}
-
 fn append(path: &Path, line: &str) {
     let f = OpenOptions::new().create(true).append(true).open(path);
     f.unwrap()
@@ -289,7 +289,7 @@ fn lines(from: &Receiver<(Instant, String)>, n: usize) -> Vec<String> {
 
 #[test]
 fn an_agent_says_who_it_is_before_it_has_anything_to_send() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let agent = Agent::start("beat", &addr);
@@ -302,7 +302,7 @@ fn an_agent_says_who_it_is_before_it_has_anything_to_send() {
 
 #[test]
 fn over_tls_an_agent_ships_to_the_hub_it_was_told_to_trust_and_to_no_other() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let read = |n| std::fs::read_to_string(fixture(n)).unwrap();
     let tls = ServerConfig::from_pem(&read("hub.pem"), &read("hub.key"))
@@ -325,7 +325,7 @@ fn over_tls_an_agent_ships_to_the_hub_it_was_told_to_trust_and_to_no_other() {
 
 #[test]
 fn a_quiet_agent_sleeps_and_still_ships_a_line_at_once() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let agent = Agent::start("quiet", &addr);
@@ -353,7 +353,7 @@ fn a_quiet_agent_sleeps_and_still_ships_a_line_at_once() {
 
 #[test]
 fn no_line_is_lost_or_sent_twice_while_the_file_rotates_and_the_hub_is_away() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let hub = Hub::start(&addr, &to);
     let agent = Agent::start("lossless", &addr);
@@ -389,7 +389,7 @@ fn no_line_is_lost_or_sent_twice_while_the_file_rotates_and_the_hub_is_away() {
 
 #[test]
 fn a_crash_and_a_rotation_together_skip_no_line() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let mut agent = Agent::start("crash", &addr);
@@ -425,7 +425,7 @@ fn a_crash_and_a_rotation_together_skip_no_line() {
 
 #[test]
 fn a_stop_signal_ends_a_quiet_agent_at_once() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let mut agent = Agent::start("stop", &addr);
@@ -448,7 +448,7 @@ fn systemd_hears_when_the_agent_is_up_and_that_a_wrong_setting_is_for_good() {
     on.set_read_timeout(Some(LONG)).unwrap();
     let agent = |key: &str, ca: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
-        c.env("WARDEON_AGENT_HUB", format!("https://{}", address()))
+        c.env("WARDEON_AGENT_HUB", format!("https://{}", free_address()))
             .env("WARDEON_AGENT_KEY", key)
             .env("WARDEON_AGENT_CA", fixture(ca))
             .env("WARDEON_AGENT_JOURNALD", "off")
@@ -486,7 +486,7 @@ fn change(
 
 #[test]
 fn a_change_to_a_file_is_told_soon_and_once() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let hub = Hub::start(&addr, &to);
     let mut agent = Agent::checking("integrity", &addr);
@@ -551,7 +551,7 @@ fn a_change_to_a_file_is_told_soon_and_once() {
 /// whoever changes a file does not wait for that.
 #[test]
 fn a_change_is_told_while_there_is_much_to_read() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let mut agent = Agent::checking("much", &addr);
@@ -584,7 +584,7 @@ fn a_change_is_told_while_there_is_much_to_read() {
 
 #[test]
 fn many_changes_at_once_are_told_at_once() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let agent = Agent::checking("many", &addr);
@@ -610,7 +610,7 @@ fn many_changes_at_once_are_told_at_once() {
 /// for a file that never rests to do so.
 #[test]
 fn a_file_that_never_rests_does_not_hold_up_a_stop() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let mut agent = Agent::checking("restless", &addr);
@@ -640,7 +640,7 @@ fn a_file_that_never_rests_does_not_hold_up_a_stop() {
 /// user can make as many as they like in a folder of their own.
 #[test]
 fn a_user_cannot_drown_out_a_change_to_the_host() {
-    let addr = address();
+    let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
     let agent = Agent::checking("drown", &addr);
