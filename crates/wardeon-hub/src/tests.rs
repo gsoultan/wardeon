@@ -18,7 +18,7 @@ use kinetio_http::tls::ClientConfig;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
-use crate::access::{Access, Need, need};
+use crate::access::{Access, MAX_STRANGERS_BYTES, Need, need};
 use crate::accounts::Role;
 use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
@@ -313,6 +313,79 @@ fn a_body_over_the_limit_is_refused_unread() {
     assert!(!res.is_empty(), "the hub closed without answering");
 }
 
+/// The server keeps a body until it is whole, so whoever is not known yet
+/// gets to send little: a megabyte from each of a thousand connections is
+/// more than the host has.
+#[test]
+fn a_stranger_can_send_no_more_than_a_password_takes() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    // Says it sends `bytes` and sends `sent`. If the hub waited for the rest
+    // it would answer after ten seconds.
+    let post = |path: &str, bytes: usize, sent: usize| {
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n\
+             connection: close\r\ncontent-length: {bytes}\r\n\r\n"
+        );
+        req.push_str(&" ".repeat(sent));
+        let start = Instant::now();
+        let res = text(&hub.send(req.as_bytes()));
+        assert!(start.elapsed() < Duration::from_secs(5), "{path} waited");
+        res
+    };
+    let most = MAX_STRANGERS_BYTES;
+    let res = post("/nothing", most + 1, 0);
+    assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+    for path in [SIGN_IN, SESSION] {
+        let res = post(path, MAX_MESSAGE_BYTES, most + 1);
+        assert!(res.contains("resource_exhausted"), "{path}: {res}");
+    }
+    // What needs somebody known is refused whatever its size.
+    for path in [PUSH, STATUS] {
+        let res = post(path, MAX_MESSAGE_BYTES, 0);
+        assert!(res.contains("unauthenticated"), "{path}: {res}");
+    }
+    // One that is known may send as much as before.
+    let long = message(&"a".repeat(most * 2), state::now());
+    assert_eq!(hub.push(&long).unwrap().accepted, 1);
+}
+
+#[test]
+fn a_client_cannot_take_all_connections_unnoticed() {
+    let dir = Dir::new();
+    let hub = Running::with(&dir, |n| match n {
+        "WARDEON_HUB_CONNECTIONS" => Some("50".to_owned()),
+        // Not for those from this host, such as Gateon.
+        "WARDEON_HUB_CONNECTIONS_EACH" => Some("10".to_owned()),
+        _ => None,
+    });
+    let served = |mut c: TcpStream| {
+        let _ = c.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = c.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\n\r\n");
+        c.read(&mut [0; 16]).is_ok_and(|n| n > 0).then_some(c)
+    };
+    let open = || TcpStream::connect(&hub.addr).ok().and_then(served);
+    // One that `start` opened may not be gone yet.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut held = Vec::new();
+    while held.len() < 50 && Instant::now() < deadline {
+        held.extend(open());
+    }
+    assert_eq!(held.len(), 50);
+    for _ in 0..3 {
+        assert!(open().is_none(), "one more than there may be");
+    }
+    drop(held);
+    // Everybody gets in again, and hears of it.
+    let found = |action: &str| hub.search(&format!("event.action={action}"), 9).len();
+    while found("connections-used-up") == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(found("connections-used-up"), 1);
+    let titles: Vec<_> = hub.alerts().into_iter().map(|a| a.title).collect();
+    assert_eq!(titles, ["Wardeon's connections are used up"]);
+}
+
 #[test]
 fn a_stalled_client_does_not_stop_shutdown() {
     let dir = Dir::new();
@@ -330,10 +403,11 @@ fn a_stalled_client_does_not_stop_shutdown() {
 #[test]
 fn every_limit_is_set_explicitly() {
     let c = config();
-    assert_eq!(c.max_body_size, MAX_MESSAGE_BYTES);
+    assert_eq!(c.max_body_size, MAX_STRANGERS_BYTES);
+    assert!(c.max_head_size <= 8 * 1024);
     assert_eq!(c.idle_spin, Duration::ZERO);
     assert!(c.request_timeout <= Duration::from_secs(10));
-    assert!(c.max_concurrent_streams <= 32);
+    assert!(c.max_concurrent_streams <= 16);
 }
 
 #[test]

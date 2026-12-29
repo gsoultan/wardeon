@@ -7,7 +7,7 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (67 come with it), alerts that show what
+TalusDB, detection with Sigma rules (69 come with it), alerts that show what
 they are based on, and a console for all of it. People sign in, each agent
 has a key of its own, and both can use TLS.
 
@@ -68,11 +68,17 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
 | `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own. One with the id of a built-in rule takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
+| `WARDEON_HUB_CONNECTIONS` | `500` | The most connections open at once. About twice as many agents fit, since each needs one for half of the time |
+| `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |
 | `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
 
 An agent calls every minute, whether it has something to send or not. One that
 has not for three minutes raises an alert, and so does its return.
+
+Connections past the limits are refused at once, which raises an alert with the
+address they came from. Raise the second one if many agents reach the hub
+through one address, as behind a NAT or a proxy on another host.
 
 Keep the hub on `127.0.0.1` behind Gateon, or give it a certificate: without
 either, passwords and keys cross the network as they are. A proxy that is not

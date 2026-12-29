@@ -24,9 +24,14 @@ talus = { git = "https://github.com/gsoultan/talusdb", rev = "aa8736981345443f49
 
 # File change notifications for the agent, on kinetio main until they are in a
 # release. A patch rather than a git dependency, so kinetio-http uses the
-# same runtime.
+# same runtime. kinetio-http for its limit on connections, until that is in a
+# release (ADR 0010).
 [patch.crates-io]
-kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "22f2f6d1839b88e9026d9dcbfa74ac3341987e9b" }
+kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "fbffeac17d7401789e770abc18a520cf9ff502cf" }
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
+kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
+kinetio-http-compress = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
+kinetio-http-protobuf = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
 
 [workspace.lints.rust]
 # Forbidden in every library and binary by `#![forbid(unsafe_code)]` at its

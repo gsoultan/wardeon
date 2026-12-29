@@ -32,6 +32,7 @@ use wardeon_detect::ruleset::Memory;
 use crate::access::Access;
 use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
+use crate::door::Door;
 use crate::events;
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
@@ -95,14 +96,16 @@ pub struct Taker {
     thread: std::thread::JoinHandle<()>,
 }
 
-/// Starts the thread, which also looks after the agents that should call. If the store breaks it triggers `shutdown`: opening
-/// the store again is what repairs it.
+/// Starts the thread, which also looks after the agents that should call and
+/// tells whom `door` refused. If the store breaks it triggers `shutdown`:
+/// opening the store again is what repairs it.
 ///
 /// # Errors
 /// If the thread cannot be started.
 pub fn start(
     shared: Arc<Shared>,
     access: Arc<Access>,
+    door: Door,
     shutdown: Shutdown,
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
@@ -114,14 +117,16 @@ pub fn start(
     };
     let data = &ingest.shared.settings.data;
     let watch = Watch::new(data, Arc::clone(&ingest.access), ingest.clone());
+    let tell = ingest.clone();
     // No spinning: an idle hub uses no CPU.
     let runtime = kinetio::Builder::new().spin(Duration::ZERO).workers(1);
     let thread = std::thread::Builder::new()
         .name("wardeon-take".into())
         .spawn(move || match runtime.build() {
             Ok(rt) => rt.block_on(async {
-                // Ends with the runtime, once the last batch is taken.
+                // They end with the runtime, once the last batch is taken.
                 drop(kinetio::spawn(watch.run()));
+                drop(kinetio::spawn(door.run(tell)));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),

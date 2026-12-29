@@ -57,6 +57,10 @@ const MAX_ADDRESSES: usize = 1024;
 /// wait are not kept long.
 const MAX_CHECKS: usize = 16;
 
+/// The largest message read from somebody who is not known yet. A name and a
+/// password fit many times over.
+pub const MAX_STRANGERS_BYTES: usize = 4 * 1024;
+
 /// The longest name of a client kept, such as `wardeon-agent/0.0.1`.
 const MAX_CLIENT_BYTES: usize = 64;
 
@@ -104,9 +108,14 @@ impl<S> Guard<S> {
 impl<S: GrpcService> GrpcService for Guard<S> {
     const NAME: &'static str = S::NAME;
 
-    async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
-        if let Need::Role(role) = need(S::NAME, method) {
-            self.access.who(&call.request(), role)?;
+    async fn call(&self, method: &str, mut call: Call<'_>) -> Result<(), Status> {
+        match need(S::NAME, method) {
+            Need::Role(role) => {
+                self.access.who(&call.request(), role)?;
+            }
+            Need::Nothing => call = call.max_message_size(MAX_STRANGERS_BYTES),
+            // Checked before it is read.
+            Need::Key => {}
         }
         self.inner.call(method, call).await
     }
@@ -697,7 +706,7 @@ fn behind<'a>(peer: IpAddr, mut forwarded: impl DoubleEndedIterator<Item = &'a s
 }
 
 /// What one person can hold many addresses of: in IPv6 a /64.
-fn subnet(a: IpAddr) -> IpAddr {
+pub fn subnet(a: IpAddr) -> IpAddr {
     match a {
         IpAddr::V4(_) => a,
         IpAddr::V6(a) => Ipv6Addr::from_bits(a.to_bits() & (u128::MAX << 64)).into(),

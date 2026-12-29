@@ -27,6 +27,15 @@ const DISK_MIB: RangeInclusive<u64> = 64..=16 * 1024 * 1024;
 const DEFAULT_KEEP_DAYS: u64 = 90;
 const KEEP_DAYS: RangeInclusive<u64> = 1..=3650;
 
+/// Connections open at once, in all and from one address. A browser opens
+/// six at most and an agent has one about half of the time, but all agents
+/// behind one NAT have one address. Whoever opens as many and makes the hub
+/// hold as much as it can for each makes it take 200 MiB (ADR 0010).
+const DEFAULT_CONNECTIONS: u64 = 500;
+const CONNECTIONS: RangeInclusive<u64> = 50..=100_000;
+const DEFAULT_CONNECTIONS_EACH: u64 = 100;
+const CONNECTIONS_EACH: RangeInclusive<u64> = 10..=100_000;
+
 /// What the hub speaks TLS with, both in PEM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsFiles {
@@ -55,6 +64,11 @@ pub struct Settings {
     /// `WARDEON_HUB_TLS_CERT` and `WARDEON_HUB_TLS_KEY`: with both, the hub
     /// speaks TLS and nothing else.
     pub tls: Option<TlsFiles>,
+    /// `WARDEON_HUB_CONNECTIONS`: the most connections open at once.
+    pub connections: usize,
+    /// `WARDEON_HUB_CONNECTIONS_EACH`: the most of them from one address
+    /// other than this host's own.
+    pub connections_each: usize,
 }
 
 impl Settings {
@@ -84,6 +98,12 @@ impl Settings {
         let workers = number("WARDEON_HUB_WORKERS", DEFAULT_WORKERS, WORKERS)?;
         let mib = number("WARDEON_HUB_DISK_MIB", DEFAULT_DISK_MIB, DISK_MIB)?;
         let days = number("WARDEON_HUB_KEEP_DAYS", DEFAULT_KEEP_DAYS, KEEP_DAYS)?;
+        let all = number("WARDEON_HUB_CONNECTIONS", DEFAULT_CONNECTIONS, CONNECTIONS)?;
+        let each = number(
+            "WARDEON_HUB_CONNECTIONS_EACH",
+            DEFAULT_CONNECTIONS_EACH,
+            CONNECTIONS_EACH,
+        )?;
         let file = |name: &str| var(name).filter(|v| !v.trim().is_empty());
         let tls = match (file("WARDEON_HUB_TLS_CERT"), file("WARDEON_HUB_TLS_KEY")) {
             (None, None) => None,
@@ -108,6 +128,8 @@ impl Settings {
             keep: Duration::from_secs(days * 24 * 3600),
             rules: file("WARDEON_HUB_RULES").map(PathBuf::from),
             tls,
+            connections: usize::try_from(all).unwrap_or(usize::MAX),
+            connections_each: usize::try_from(each).unwrap_or(usize::MAX),
         })
     }
 }
@@ -129,6 +151,8 @@ mod tests {
         assert_eq!(s.map(|s| s.disk_bytes), Some(5 << 30));
         assert_eq!(s.map(|s| s.keep.as_secs() / 86_400), Some(90));
         assert_eq!(s.map(|s| s.rules.is_none()), Some(true));
+        let connections = s.map(|s| (s.connections, s.connections_each));
+        assert_eq!(connections, Some((500, 100)));
     }
 
     #[test]
@@ -162,6 +186,8 @@ mod tests {
             ("WARDEON_HUB_WORKERS", ["0", "65", "two", ""]),
             ("WARDEON_HUB_DISK_MIB", ["0", "63", "-1", "5GB"]),
             ("WARDEON_HUB_KEEP_DAYS", ["0", "3651", "1.5", "forever"]),
+            ("WARDEON_HUB_CONNECTIONS", ["0", "49", "100001", "all"]),
+            ("WARDEON_HUB_CONNECTIONS_EACH", ["0", "9", "100001", "none"]),
         ] {
             for v in bad {
                 let e = with(name, v).err().map(|e| e.to_string());

@@ -244,6 +244,70 @@ wardeon:
         message: The agent web-1 has not called for 3 minutes
         fields: {event.action: agent-silent, host.name: web-1}
 ---
+title: One address opens too many connections to Wardeon
+id: 0b8f3d52-7f0e-4c11-9a53-1f6f6f2f7a90
+status: stable
+level: medium
+description: >-
+  An address had as many connections to the hub as one may have, and asked for
+  more. The hub refused those and serves everybody else as before. If it is
+  nobody you know, block it. If many of your agents or people come from it, as
+  behind one NAT, raise WARDEON_HUB_CONNECTIONS_EACH.
+tags: [attack.impact, attack.t1499]
+falsepositives:
+  - Many agents behind one address
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: connections-refused
+  condition: selection
+wardeon:
+  group-by: [source.ip]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Refused 1 connection from 203.0.113.7: one address may have 100 open'
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
+      - source: not-wardeon
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+---
+title: Wardeon's connections are used up
+id: 6e2d9a17-3c0b-4b7e-8d5f-c2a9e1b04d38
+status: stable
+level: high
+description: >-
+  The hub had all the connections it may have, so it refused agents and people
+  as well. Agents send again later and nothing is lost, but nobody is told of
+  an attack that goes on meanwhile. Somebody may want exactly that. Let only
+  your own network reach the hub, or raise WARDEON_HUB_CONNECTIONS if this is
+  how many you need.
+tags: [attack.impact, attack.t1499, attack.defense-evasion, attack.t1562]
+falsepositives:
+  - More agents than the hub is set up for
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: connections-used-up
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Refused 12 connections: all 500 the hub may have were in use; 9 of them came from 203.0.113.7'
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+      - source: not-wardeon
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
+---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100
 status: stable
