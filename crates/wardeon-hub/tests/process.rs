@@ -40,6 +40,42 @@ fn command(data: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 
+/// The header that sends the cookie of an answer back.
+fn cookie(answer: &str) -> String {
+    let set = answer.lines().find_map(|l| l.strip_prefix("set-cookie: "));
+    let cookie = set.ok_or(answer).unwrap().split(';').next();
+    format!("cookie: {}\r\n", cookie.unwrap())
+}
+
+/// What an app shows now for a secret.
+fn shown(secret: &str) -> String {
+    use aws_lc_rs::hmac;
+    let mut key = Vec::new();
+    let (mut bits, mut have) = (0_u32, 0);
+    for b in secret.bytes() {
+        let value = if b.is_ascii_digit() {
+            b - b'2' + 26
+        } else {
+            b - b'A'
+        };
+        (bits, have) = (bits << 5 | u32::from(value), have + 5);
+        if have >= 8 {
+            have -= 8;
+            key.push((bits >> have & 255) as u8);
+        }
+    }
+    let now = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_secs();
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
+    let tag = hmac::sign(&key, &(now / 30).to_be_bytes());
+    let tag = tag.as_ref();
+    let at = usize::from(tag.last().unwrap() & 15);
+    let number = u32::from_be_bytes(tag.get(at..at + 4).unwrap().try_into().unwrap());
+    format!("{:06}", (number & 0x7fff_ffff) % 1_000_000)
+}
+
 impl Hub {
     fn start(name: &str) -> Hub {
         let data = std::env::temp_dir().join(format!("wardeon-{name}-{}", std::process::id()));
@@ -68,21 +104,23 @@ impl Hub {
         let password = command(&hub.data, &["account", "add", "gembit"]);
         std::thread::sleep(Duration::from_millis(1100));
         let body = format!(r#"{{"account":"gembit","password":"{password}"}}"#);
-        let mut answer = Vec::new();
-        let path = "/wardeon.v1.AccessService/SignIn";
-        post(
-            &mut hub.connect(),
-            "",
-            path,
-            "json",
-            body.as_bytes(),
-            &mut answer,
-        );
-        let answer = String::from_utf8(answer).unwrap();
-        let set = answer.lines().find_map(|l| l.strip_prefix("set-cookie: "));
-        let cookie = set.unwrap().split(';').next().unwrap();
-        hub.who += &format!("cookie: {cookie}\r\n");
+        let half = cookie(&hub.ask("", "SignIn", &body));
+        // And the second factor it sets up, as an app would.
+        let answer = hub.ask(&half, "NewSecondFactor", "{}");
+        let secret = answer.split(r#""secret":""#).nth(1).unwrap();
+        let secret = secret.split('"').next().unwrap();
+        let body = format!(r#"{{"secret":"{secret}","code":"{}"}}"#, shown(secret));
+        hub.who += &cookie(&hub.ask(&half, "SetSecondFactor", &body));
         hub
+    }
+
+    /// Calls a method of `AccessService` and gives the whole answer.
+    fn ask(&self, who: &str, method: &str, body: &str) -> String {
+        let path = format!("/wardeon.v1.AccessService/{method}");
+        let mut answer = Vec::new();
+        let c = &mut self.connect();
+        post(c, who, &path, "json", body.as_bytes(), &mut answer);
+        String::from_utf8(answer).unwrap()
     }
 
     /// Sends one request on a connection that stays open, and reads the

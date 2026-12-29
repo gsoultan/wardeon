@@ -40,7 +40,7 @@ export function Shell() {
       </Center>
     )
   }
-  if (session.data.session === undefined) return <Suspense fallback={waiting}><SignIn noAccounts={session.data.noAccounts} /></Suspense>
+  if (session.data.session === undefined) return <Suspense fallback={waiting}><SignIn {...session.data} /></Suspense>
   return <Pages session={session.data.session} />
 }
 

@@ -7,7 +7,7 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (69 come with it), alerts that show what
+TalusDB, detection with Sigma rules (76 come with it), alerts that show what
 they are based on, and a console for all of it. People sign in, each agent
 has a key of its own, and both can use TLS.
 
@@ -49,9 +49,18 @@ or a later one, so build them on the oldest system they are for.
     sudo wardeon-hub account add gembit
 
 The second command prints a password; there is no account to begin with. Sign
-in at `http://127.0.0.1:7880`, or through Gateon. Then add each host on the
-Agents page: it shows the lines for `/etc/wardeon/agent.env` on that host,
-once. After `sudo systemctl restart wardeon-agent` it is reporting.
+in at `http://127.0.0.1:7880`, or through Gateon. The first time, the console
+shows a QR code for an authenticator app on your phone, and then ten recovery
+codes: every account must have a second factor, and it cannot be turned off.
+Then add each host on the Agents page: it shows the lines for
+`/etc/wardeon/agent.env` on that host, once. After `sudo systemctl restart
+wardeon-agent` it is reporting.
+
+Codes depend on the time, so the hub's host must keep its clock right, as
+Debian and Ubuntu do by themselves. Whoever has lost both the phone and the
+recovery codes sets up a new second factor after
+
+    sudo wardeon-hub account reset-2fa gembit
 
 `wardeon-hub --help` lists what else can be done from a shell.
 

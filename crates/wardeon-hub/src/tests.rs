@@ -21,8 +21,9 @@ use wardeon_core::{Event, Limits};
 use crate::access::{Access, MAX_STRANGERS_BYTES, Need, need};
 use crate::accounts::Role;
 use crate::config::Settings;
+use crate::factor::{code_at, unbase32};
 use crate::proto::wardeon::v1 as pb;
-use crate::testing::{Dir, PASSWORD, key, people};
+use crate::testing::{Dir, PASSWORD, RECOVERY, code, key, people};
 use crate::{MAX_MESSAGE_BYTES, config, run, state};
 use ports::free_address;
 
@@ -30,6 +31,9 @@ use ports::free_address;
 mod ports;
 
 const SIGN_IN: &str = "/wardeon.v1.AccessService/SignIn";
+const CONFIRM: &str = "/wardeon.v1.AccessService/ConfirmSignIn";
+const NEW_FACTOR: &str = "/wardeon.v1.AccessService/NewSecondFactor";
+const SET_FACTOR: &str = "/wardeon.v1.AccessService/SetSecondFactor";
 const SESSION: &str = "/wardeon.v1.AccessService/GetSession";
 const AGENTS: &str = "/wardeon.v1.AgentService/ListAgents";
 const PUSH: &str = "/wardeon.v1.IngestService/Push";
@@ -154,16 +158,37 @@ impl Running {
         self.post_as(&self.session, path, kind, body)
     }
 
-    /// Signs in and gives the header with the session. `more` is added to
-    /// the request's headers.
-    fn sign_in(&self, account: &str, more: &str) -> String {
-        let res = self.try_sign_in(account, PASSWORD, more);
-        let set = res
-            .lines()
-            .find_map(|l| l.strip_prefix("set-cookie: "))
-            .ok_or(&res)
-            .unwrap();
-        format!("cookie: {}\r\n", set.split(';').next().unwrap())
+    /// Gives the header with the half of a sign-in of `account`.
+    fn half(&self, account: &str) -> String {
+        cookie_of(&self.try_sign_in(account, PASSWORD, ""))
+    }
+
+    /// Signs in with the code of now, or with `next` the one after, and
+    /// gives the header with the session.
+    fn sign_in(&self, account: &str, next: bool) -> String {
+        cookie_of(&self.confirm(&self.half(account), &code(next)))
+    }
+
+    fn confirm(&self, half: &str, code: &str) -> String {
+        let code = code.to_owned();
+        let req = pb::ConfirmSignInRequest { code };
+        text(&self.post_as(half, CONFIRM, "proto", &req.encode_to_vec()))
+    }
+
+    fn who(&self, cookie: &str) -> pb::GetSessionResponse {
+        self.call_as(cookie, SESSION, &pb::GetSessionRequest::default())
+            .unwrap()
+    }
+
+    /// The hub's own events with this action: what each says and whether it
+    /// was done, oldest first.
+    fn deeds(&self, action: &str) -> Vec<(String, String)> {
+        let mut all = self.search(&format!("source=wardeon.hub event.action={action}"), 20);
+        all.sort_by_key(|e| e.id);
+        let outcome = |e: &pb::Event| field(e, "event.outcome");
+        all.iter()
+            .map(|e| (e.message.clone(), outcome(e)))
+            .collect()
     }
 
     fn try_sign_in(&self, account: &str, password: &str, more: &str) -> String {
@@ -242,6 +267,18 @@ fn answer<T: Message + Default>(res: &[u8]) -> Result<T, String> {
         return Err(text());
     }
     T::decode(res.get(head + 4..).unwrap_or_default()).map_err(|e| format!("{e:?}"))
+}
+
+/// The header that sends the cookie of an answer back.
+fn cookie_of(res: &str) -> String {
+    let set = res.lines().find_map(|l| l.strip_prefix("set-cookie: "));
+    let set = set.ok_or(res).unwrap();
+    format!("cookie: {}\r\n", set.split(';').next().unwrap())
+}
+
+fn field(e: &pb::Event, name: &str) -> String {
+    let f = e.fields.iter().find(|f| f.name == name);
+    f.map(|f| f.value.clone()).unwrap_or_default()
 }
 
 /// The header with the key of an agent.
@@ -639,11 +676,214 @@ fn every_method_but_two_asks_who_is_calling() {
     assert_eq!(open, ["GetSession 0".to_owned(), format!("GetSession {n}")]);
 }
 
+/// A password without a code is good for the next step and nothing else.
+#[test]
+fn half_a_sign_in_opens_nothing() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let half = hub.half("gembit");
+    let mut open = Vec::new();
+    for (service, method) in methods() {
+        // It would end it.
+        if method == "SignOut" {
+            continue;
+        }
+        let path = format!("/{service}/{method}");
+        let res = text(&hub.post_as(&half, &path, "json", b"{}"));
+        if !res.contains("\"code\":\"unauthenticated\"") {
+            open.push(method);
+        }
+    }
+    let steps = [
+        "GetSession",
+        "ConfirmSignIn",
+        "NewSecondFactor",
+        "SetSecondFactor",
+    ];
+    assert_eq!(open, steps);
+    // And setting another second factor is not among what it is good for.
+    let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_owned();
+    let req = pb::SetSecondFactorRequest {
+        secret,
+        code: code_at(b"12345678901234567890", state::now() / SEC),
+        password: PASSWORD.into(),
+        current_code: code(false),
+    };
+    let e = hub.call_as::<pb::SetSecondFactorResponse>(&half, SET_FACTOR, &req);
+    assert!(e.is_err_and(|e| e.contains("has a second factor")));
+    let who = hub.who(&half);
+    assert_eq!((who.session, &*who.account), (None, "gembit"));
+    assert_eq!(who.next_step, pb::NextStep::Code);
+    let out = "/wardeon.v1.AccessService/SignOut";
+    assert!(text(&hub.post_as(&half, out, "json", b"{}")).contains("200 OK"));
+    assert_eq!(hub.who(&half), pb::GetSessionResponse::default());
+}
+
+#[test]
+fn signing_in_takes_a_password_and_a_code() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let res = hub.try_sign_in("gembit", PASSWORD, "");
+    // The browser forgets it when the hub does.
+    assert!(res.contains("; Max-Age=600"), "{res}");
+    let half = cookie_of(&res);
+    let wrong = hub.confirm(&half, "000000");
+    assert!(
+        wrong.contains("invalid_argument") && wrong.contains("clock"),
+        "{wrong}"
+    );
+    assert!(!wrong.contains("set-cookie"), "{wrong}");
+    let shown = code(false);
+    let res = hub.confirm(&half, &shown);
+    let session = cookie_of(&res);
+    assert_ne!(session, half);
+    let who = hub.who(&session);
+    assert_eq!(who.next_step, pb::NextStep::Unspecified);
+    let s = who.session.unwrap();
+    assert_eq!((&*s.account, s.recovery_codes), ("gembit", 1));
+    let used = hub.confirm(&hub.half("gembit"), &shown);
+    assert!(used.contains("used already"), "{used}");
+    let res = hub.confirm(&hub.half("gembit"), RECOVERY);
+    assert_eq!(hub.who(&cookie_of(&res)).session.unwrap().recovery_codes, 0);
+
+    let ok = |s: &str| (format!("{s} from 127.0.0.1"), "success".to_owned());
+    let no = |s: &str| (format!("{s} from 127.0.0.1"), "failure".to_owned());
+    let right = ok("gembit gave the right password and is asked for a second factor");
+    assert_eq!(hub.deeds("console-password"), vec![right; 3]);
+    let codes = [
+        no("gembit gave a wrong code for the second factor"),
+        no("gembit gave a code that was used before"),
+    ];
+    assert_eq!(hub.deeds("console-code"), codes);
+    let used = ok("gembit used a recovery code to sign in (0 left)");
+    assert_eq!(hub.deeds("recovery-code-used"), [used]);
+    let signed_in = ok("gembit signed in to the console");
+    assert_eq!(hub.deeds("console-login"), vec![signed_in; 2]);
+
+    // Whoever gives a third wrong one has the password and no phone.
+    let titles = || {
+        hub.alerts()
+            .into_iter()
+            .map(|a| a.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(), ["Recovery code used to sign in to the console"]);
+    hub.confirm(&hub.half("gembit"), "000000");
+    assert!(titles().contains(&"Someone has the password of a console account".to_owned()));
+}
+
+#[test]
+fn a_new_account_sets_up_its_second_factor_first() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    hub.access.change(|b| b.forget_factor("eve")).unwrap();
+    let half = hub.half("eve");
+    assert_eq!(hub.who(&half).next_step, pb::NextStep::SetUp);
+    let skipped = hub.confirm(&half, &code(false));
+    assert!(
+        skipped.contains("set up a second factor first"),
+        "{skipped}"
+    );
+
+    let none = pb::NewSecondFactorRequest::default();
+    let new: pb::NewSecondFactorResponse = hub.call_as(&half, NEW_FACTOR, &none).unwrap();
+    let uri = format!(
+        "otpauth://totp/Wardeon:eve?secret={}&issuer=Wardeon",
+        new.secret
+    );
+    assert_eq!(new.uri, uri);
+    let secret = unbase32(&new.secret).unwrap();
+    let mut req = pb::SetSecondFactorRequest {
+        secret: new.secret,
+        code: "000000".into(),
+        ..Default::default()
+    };
+    let set = |req: &pb::SetSecondFactorRequest| {
+        text(&hub.post_as(&half, SET_FACTOR, "proto", &req.encode_to_vec()))
+    };
+    let wrong = set(&req);
+    assert!(wrong.contains("not the code the app shows"), "{wrong}");
+    req.code = code_at(&secret, state::now() / SEC);
+    let bad = set(&pb::SetSecondFactorRequest {
+        secret: "nonsense".into(),
+        ..req.clone()
+    });
+    assert!(bad.contains("not a secret the hub gave"), "{bad}");
+    let res = set(&req);
+    let session = cookie_of(&res);
+    let done: pb::SetSecondFactorResponse = answer(res.as_bytes()).unwrap();
+    assert_eq!(done.recovery_codes.len(), 10);
+    let s = hub.who(&session).session.unwrap();
+    assert_eq!((&*s.account, s.recovery_codes), ("eve", 10));
+    assert_eq!(done.session, Some(s));
+    let ok = |s: &str| (format!("{s} from 127.0.0.1"), "success".to_owned());
+    assert_eq!(
+        hub.deeds("second-factor-set"),
+        [ok("eve set up a second factor")]
+    );
+    assert_eq!(
+        hub.deeds("console-login"),
+        [ok("eve signed in to the console")]
+    );
+
+    // From here on it is asked for.
+    let half = hub.half("eve");
+    assert_eq!(hub.who(&half).next_step, pb::NextStep::Code);
+    let next = code_at(&secret, state::now() / SEC + 30);
+    assert!(hub.confirm(&half, &next).contains("set-cookie"));
+}
+
+#[test]
+fn who_is_signed_in_changes_the_second_factor_with_the_one_there_is() {
+    let dir = Dir::new();
+    let mut hub = Running::start(&dir);
+    let here = hub.sign_in("gembit", false);
+    let make = |password: &str, code: &str| {
+        let req = pb::NewRecoveryCodesRequest {
+            password: password.into(),
+            code: code.into(),
+        };
+        let path = "/wardeon.v1.AccessService/NewRecoveryCodes";
+        hub.call_as::<pb::NewRecoveryCodesResponse>(&here, path, &req)
+    };
+    let e = make("not the password", "000000").unwrap_err();
+    assert!(e.contains("the password is not right"), "{e}");
+    let codes = make(PASSWORD, &code(true)).unwrap().recovery_codes;
+    assert_eq!(codes.len(), 10);
+
+    let none = pb::NewSecondFactorRequest::default();
+    let new: pb::NewSecondFactorResponse = hub.call_as(&here, NEW_FACTOR, &none).unwrap();
+    let secret = unbase32(&new.secret).unwrap();
+    let req = pb::SetSecondFactorRequest {
+        secret: new.secret,
+        code: code_at(&secret, state::now() / SEC),
+        password: PASSWORD.into(),
+        current_code: codes.first().unwrap().clone(),
+    };
+    let res = text(&hub.post_as(&here, SET_FACTOR, "proto", &req.encode_to_vec()));
+    // The session goes on, with the same cookie.
+    assert!(
+        res.contains("200 OK") && !res.contains("set-cookie"),
+        "{res}"
+    );
+    assert!(hub.who(&here).session.is_some());
+    // Every other session is over.
+    let other = std::mem::replace(&mut hub.session, here);
+    assert_eq!(hub.who(&other).session, None);
+    let ok = |s: &str| (format!("{s} from 127.0.0.1"), "success".to_owned());
+    let made = ok("gembit made new recovery codes");
+    assert_eq!(hub.deeds("recovery-codes-made"), [made]);
+    let wrong = "gembit gave a wrong password to change the second factor from 127.0.0.1";
+    let changed = ok("gembit changed their second factor");
+    let deeds = hub.deeds("second-factor-changed");
+    assert_eq!(deeds, [(wrong.to_owned(), "failure".to_owned()), changed]);
+}
+
 #[test]
 fn a_viewer_sees_everything_and_changes_nothing() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
-    let eve = hub.sign_in("eve", "");
+    let eve = hub.sign_in("eve", false);
     for (service, method) in methods() {
         if method == "SignOut" {
             continue;
@@ -664,12 +904,9 @@ fn a_viewer_sees_everything_and_changes_nothing() {
 fn a_session_lasts_until_it_is_signed_out_of() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
-    let who = |cookie: &str| -> pb::GetSessionResponse {
-        let req = pb::GetSessionRequest::default();
-        hub.call_as(cookie, SESSION, &req).unwrap()
-    };
+    let who = |cookie: &str| hub.who(cookie);
     assert_eq!((who("").session, who("").no_accounts), (None, false));
-    let res = hub.try_sign_in("gembit", PASSWORD, "");
+    let res = hub.confirm(&hub.half("gembit"), &code(false));
     let set = res.lines().find(|l| l.starts_with("set-cookie: ")).unwrap();
     for part in [
         "; HttpOnly",
@@ -711,7 +948,7 @@ fn a_session_lasts_until_it_is_signed_out_of() {
 fn a_new_password_ends_every_other_session() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
-    let (here, there) = (hub.sign_in("gembit", ""), hub.sign_in("gembit", ""));
+    let (here, there) = (hub.sign_in("gembit", false), hub.sign_in("gembit", true));
     let change = |old: &str, new: &str| {
         let req = pb::ChangePasswordRequest {
             password: old.into(),
@@ -767,10 +1004,6 @@ fn guessing_the_consoles_password_is_slowed_down_and_seen() {
 
     let failed = hub.search("event.outcome=failure event.action=console-login", 20);
     assert_eq!(failed.len(), 5);
-    let field = |e: &pb::Event, n: &str| {
-        let f = e.fields.iter().find(|f| f.name == n);
-        f.map(|f| f.value.clone()).unwrap_or_default()
-    };
     for e in &failed {
         assert_eq!(
             (&*e.source, &*field(e, "source.ip")),
@@ -780,7 +1013,7 @@ fn guessing_the_consoles_password_is_slowed_down_and_seen() {
     }
     // What was typed in place of a name may have been a password.
     assert!(!format!("{failed:?}").contains("hunter2"));
-    let ok = hub.search("event.outcome=success event.action=console-login", 20);
+    let ok = hub.search("event.outcome=success event.action=console-password", 20);
     assert_eq!(field(ok.first().unwrap(), "user.name"), "gembit");
     let alerts = hub.alerts();
     assert!(

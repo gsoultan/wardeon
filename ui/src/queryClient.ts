@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { notifications } from '@mantine/notifications'
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query'
+import { NextStep, type Session } from './gen/wardeon/v1/access_pb'
 import { ApiError } from './lib/api'
 import { access, call } from './lib/hub'
 
@@ -16,7 +18,7 @@ export const queryClient = new QueryClient({
   },
 })
 
-/** Who is signed in. Asked once; signing in and out changes the answer. */
+/** Who is signed in, or half way. Asked once; signing in and out changes the answer. */
 export const sessionQuery = queryOptions({
   queryKey: ['access', 'session'],
   queryFn: ({ signal }) => call(() => access.getSession({}, { signal, timeoutMs: 10_000 })),
@@ -29,8 +31,33 @@ export const sessionQuery = queryOptions({
  * and alerts must not stay behind on a shared machine.
  */
 export function signedOut() {
-  queryClient.setQueryData(sessionQuery.queryKey, (old) => old && { ...old, session: undefined })
+  queryClient.setQueryData(sessionQuery.queryKey, (old) => old && { ...old, session: undefined, nextStep: NextStep.UNSPECIFIED, account: '' })
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'access' || q.queryKey[1] !== 'session' })
+}
+
+/** Shows the step after the password. */
+export function halfWay(account: string, nextStep: NextStep) {
+  queryClient.setQueryData(sessionQuery.queryKey, (old) => old && { ...old, session: undefined, noAccounts: false, nextStep, account })
+}
+
+/** Shows the console. */
+export function signedIn(session: Session | undefined) {
+  queryClient.setQueryData(sessionQuery.queryKey, (old) => old && { ...old, session, noAccounts: false, nextStep: NextStep.UNSPECIFIED, account: '' })
+}
+
+/** Records what is new about the session there is. */
+export function sessionChanged(change: Partial<Pick<Session, 'recoveryCodes'>> | undefined) {
+  queryClient.setQueryData(sessionQuery.queryKey, (old) => old?.session && { ...old, session: { ...old.session, ...change } })
+}
+
+/**
+ * Says why the page is back at the password, for the steps after it. That
+ * they are over has already brought it there.
+ */
+export function startAgain(err: Error) {
+  if (err instanceof ApiError && err.signedOut) {
+    notifications.show({ color: 'red', title: 'You are not signed in', message: 'It took too long. Start again with your password.' })
+  }
 }
 
 function seeWhetherSignedOut(err: unknown) {

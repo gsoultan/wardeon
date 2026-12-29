@@ -22,6 +22,7 @@ pub const HELP: &str = "\
 wardeon-hub                              run the hub
 wardeon-hub account add NAME [--viewer]  add an account for the console, and print its password
 wardeon-hub account password NAME        give an account another password, and print it
+wardeon-hub account reset-2fa NAME       forget an account's second factor, so it sets up another
 wardeon-hub account remove NAME
 wardeon-hub account list
 wardeon-hub agent add NAME               add an agent or a gateway, and print its key
@@ -30,7 +31,8 @@ wardeon-hub agent remove NAME
 wardeon-hub agent list
 wardeon-hub --version
 
-An account may see and change everything, or with --viewer only see it.
+An account may see and change everything, or with --viewer only see it. It sets up a second factor,
+an app on a phone that shows codes, the first time it signs in.
 With --password-stdin, `account add` and `account password` read the password from the first line
 of standard input instead of making one.
 
@@ -89,6 +91,7 @@ pub fn run(
                     role,
                     password: password.clone(),
                     added,
+                    factor: None,
                 })
             })?;
             say(out, aside, &text, made, &format!("{name} is added"))
@@ -100,13 +103,23 @@ pub fn run(
             let what = format!("{name} has another password, and is signed out everywhere");
             say(out, aside, &text, made, &what)
         }
+        ["account", "reset-2fa", name] => {
+            change(&mut |b| b.forget_factor(name))?;
+            writeln!(
+                aside,
+                "{name} is signed out everywhere, and sets up a new second factor when signing in \
+                 next. If the phone or the recovery codes may be in the hands of somebody else, \
+                 give the account another password as well: wardeon-hub account password {name}"
+            )
+        }
         ["account", "remove", name] => {
             change(&mut |b| b.remove_account(name))?;
             writeln!(aside, "{name} is removed and signed out")
         }
         ["account", "list"] => {
             for a in store.read()?.accounts {
-                writeln!(out, "{} {}", a.name, a.role.word())?;
+                let factor = a.factor.map_or("no-2fa", |_| "2fa");
+                writeln!(out, "{} {} {factor}", a.name, a.role.word())?;
             }
             Ok(())
         }
@@ -190,6 +203,7 @@ fn say(
 mod tests {
     use super::*;
     use crate::accounts::Book;
+    use crate::factor::Factor;
     use crate::testing::Dir;
 
     struct Shell(Dir, Settings);
@@ -237,12 +251,30 @@ mod tests {
         assert!(e.password.is("fifteen letters") && e.role == Role::Viewer);
         assert_eq!(
             sh.run("account list", "").unwrap(),
-            "gembit admin\neve viewer"
+            "gembit admin no-2fa\neve viewer no-2fa"
         );
         let new = sh.run("account password gembit", "").unwrap();
         assert!(sh.book().account("gembit").unwrap().password.is(&new));
         sh.run("account remove gembit", "").unwrap();
-        assert_eq!(sh.run("account list", "").unwrap(), "eve viewer");
+        assert_eq!(sh.run("account list", "").unwrap(), "eve viewer no-2fa");
+    }
+
+    #[test]
+    fn a_second_factor_that_is_lost_can_be_forgotten() {
+        let sh = Shell::new();
+        sh.run("account add gembit", "").unwrap();
+        let (factor, _) = Factor::new([7; 20]).unwrap();
+        Store::new(sh.0.path())
+            .change(|b| b.set_factor("gembit", None, factor))
+            .unwrap();
+        let list = || sh.run("account list", "").unwrap();
+        assert_eq!(list(), "gembit admin 2fa");
+        let password = sh.book().account("gembit").unwrap().password.clone();
+        assert_eq!(sh.run("account reset-2fa gembit", "").unwrap(), "");
+        assert_eq!(list(), "gembit admin no-2fa");
+        assert_eq!(sh.book().account("gembit").unwrap().password, password);
+        let e = sh.run("account reset-2fa gembit", "").unwrap_err();
+        assert!(e.contains("has no second factor"), "{e}");
     }
 
     #[test]
@@ -273,6 +305,7 @@ mod tests {
             ("agent add wardeon-hub", "", "own name"),
             ("agent key web-1", "", "no agent"),
             ("account password x", "", "no account"),
+            ("account reset-2fa x", "", "no account"),
             ("account add x --password-stdin", "", "at least 15"),
             (
                 "account add x --password-stdin",

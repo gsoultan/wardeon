@@ -21,6 +21,7 @@ mod config;
 mod console;
 mod door;
 mod events;
+mod factor;
 mod ingest;
 mod secret;
 mod silence;

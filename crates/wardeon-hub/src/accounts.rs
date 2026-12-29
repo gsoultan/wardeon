@@ -9,7 +9,8 @@
 //! command line both change it, one at a time behind a lock, and each
 //! change replaces the file whole, so a crash leaves the old one or the new
 //! one. It holds what [`secret`](crate::secret) keeps, so reading it gives
-//! nobody a password or a key.
+//! nobody a password or a key. It does give the secrets of the second
+//! [factors](crate::factor), which are of no use without a password.
 
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
@@ -17,6 +18,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::factor::{Factor, Secret};
 use crate::secret::{Digest, Password, hex, unhex};
 
 const FILE: &str = "access";
@@ -68,6 +70,8 @@ pub struct Account {
     pub password: Password,
     /// When it was added, in seconds since 1970.
     pub added: i64,
+    /// `None` until it sets one up, which is the first thing it must do.
+    pub factor: Option<Factor>,
 }
 
 /// Something that sends events: an agent, or a gateway.
@@ -131,15 +135,69 @@ impl Book {
         Ok(())
     }
 
+    fn account_mut(&mut self, name: &str) -> Result<&mut Account, String> {
+        let a = self.accounts.iter_mut().find(|a| a.name == name);
+        a.ok_or_else(|| format!("there is no account called {name}"))
+    }
+
     /// Gives an account another password.
     ///
     /// # Errors
     /// If there is no such account.
     pub fn set_password(&mut self, name: &str, password: Password) -> Result<(), String> {
-        let a = self.accounts.iter_mut().find(|a| a.name == name);
-        a.ok_or_else(|| format!("there is no account called {name}"))?
-            .password = password;
+        self.account_mut(name)?.password = password;
         Ok(())
+    }
+
+    /// Gives an account another second factor. `now` is the secret of the
+    /// one it must have at this moment: of two that are set at once, one is
+    /// refused.
+    ///
+    /// # Errors
+    /// If there is no such account, or it has another one.
+    pub fn set_factor(
+        &mut self,
+        name: &str,
+        now: Option<Secret>,
+        factor: Factor,
+    ) -> Result<(), String> {
+        let a = self.account_mut(name)?;
+        if a.factor.as_ref().map(|f| f.secret) != now {
+            return Err("the second factor was changed at the same time; sign in again".into());
+        }
+        a.factor = Some(factor);
+        Ok(())
+    }
+
+    /// Takes the second factor of an account away, so that it must set up
+    /// another.
+    ///
+    /// # Errors
+    /// If there is no such account, or it has none.
+    pub fn forget_factor(&mut self, name: &str) -> Result<(), String> {
+        let gone = self.account_mut(name)?.factor.take();
+        gone.map(drop)
+            .ok_or_else(|| format!("{name} has no second factor, and sets one up when signing in"))
+    }
+
+    /// Takes away one of an account's recovery codes, which is how it is
+    /// used.
+    ///
+    /// # Errors
+    /// If the account has no such code any more.
+    pub fn use_recovery(&mut self, name: &str, code: &Digest) -> Result<(), String> {
+        let codes = self.account_mut(name)?.factor.as_mut();
+        let codes = codes.map(|f| &mut f.recovery);
+        let at = codes
+            .as_ref()
+            .and_then(|c| c.iter().position(|c| c == code));
+        match (codes, at) {
+            (Some(codes), Some(at)) => {
+                codes.remove(at);
+                Ok(())
+            }
+            _ => Err("this recovery code was used already".into()),
+        }
     }
 
     /// Removes an account.
@@ -212,11 +270,16 @@ impl Book {
                 match kind {
                     "account" => {
                         let (role, password) = (w.next()?, w.next()?);
+                        let factor = match w.next() {
+                            Some(text) => Some(Factor::parse(text)?),
+                            None => None,
+                        };
                         book.accounts.push(Account {
                             name,
                             role: Role::parse(role)?,
                             password: Password::parse(password)?,
                             added,
+                            factor,
                         });
                     }
                     "agent" => {
@@ -246,7 +309,11 @@ impl Book {
         let mut s = format!("{HEAD}\n");
         for a in &self.accounts {
             let (name, role) = (&a.name, a.role.word());
-            let _ = writeln!(s, "account {name} {} {role} {}", a.added, a.password);
+            let _ = write!(s, "account {name} {} {role} {}", a.added, a.password);
+            if let Some(f) = &a.factor {
+                let _ = write!(s, " {f}");
+            }
+            s.push('\n');
         }
         for a in &self.agents {
             let _ = writeln!(s, "agent {} {} {}", a.name, a.added, hex(&a.key));
@@ -425,6 +492,7 @@ mod tests {
             role,
             password: Password::none(),
             added: 1_798_000_000,
+            factor: None,
         }
     }
 
@@ -457,6 +525,34 @@ mod tests {
         store.change(|b| b.remove_agent("gateon@edge-1")).unwrap();
         assert_ne!(store.stamp().unwrap(), first);
         assert_eq!(store.read().unwrap().agents, []);
+    }
+
+    #[test]
+    fn a_second_factor_is_kept_and_its_recovery_codes_used_up() {
+        let dir = Dir::new();
+        let store = Store::new(dir.path());
+        let (one, _) = Factor::new([1; 20]).unwrap();
+        let (two, _) = Factor::new([2; 20]).unwrap();
+        let mut left = one.clone();
+        let used = left.recovery.remove(3);
+        store
+            .change(|b| {
+                b.add_account(account("eve", Role::Viewer))?;
+                b.add_account(account("gembit", Role::Admin))?;
+                b.set_factor("gembit", None, one.clone())
+            })
+            .unwrap();
+        let of = |name| store.read().unwrap().account(name).unwrap().factor.clone();
+        assert_eq!((of("gembit"), of("eve")), (Some(one), None));
+        let take = || store.change(|b| b.use_recovery("gembit", &used));
+        take().unwrap();
+        assert_eq!(of("gembit"), Some(left));
+        assert!(take().is_err_and(|e| e.to_string().contains("used already")));
+        // Of two that are set at once, the second comes too late.
+        let set = |now, new: &Factor| store.change(|b| b.set_factor("gembit", now, new.clone()));
+        assert!(set(None, &two).is_err_and(|e| e.to_string().contains("same time")));
+        set(Some([1; 20]), &two).unwrap();
+        assert_eq!(of("gembit"), Some(two));
     }
 
     #[test]
@@ -496,6 +592,7 @@ mod tests {
             format!("{HEAD}\nagent web-1 1 {key} more\n"),
             format!("{HEAD}\nagent web-1 1 {key}\nagent web-1 1 {key}\n"),
             format!("{HEAD}\naccount x 1 owner {}\n", Password::none()),
+            format!("{HEAD}\naccount x 1 admin {} totp:00:\n", Password::none()),
             format!("{HEAD}\nsomething else 1\n"),
         ] {
             std::fs::write(store.path(), &bad).unwrap();

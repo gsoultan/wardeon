@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/access.proto.
  */
 export const file_wardeon_v1_access: GenFile = /*@__PURE__*/
-  fileDesc("Chd3YXJkZW9uL3YxL2FjY2Vzcy5wcm90bxIKd2FyZGVvbi52MSI6CgdTZXNzaW9uEg8KB2FjY291bnQYASABKAkSHgoEcm9sZRgCIAEoDjIQLndhcmRlb24udjEuUm9sZSITChFHZXRTZXNzaW9uUmVxdWVzdCJPChJHZXRTZXNzaW9uUmVzcG9uc2USJAoHc2Vzc2lvbhgBIAEoCzITLndhcmRlb24udjEuU2Vzc2lvbhITCgtub19hY2NvdW50cxgCIAEoCCIyCg1TaWduSW5SZXF1ZXN0Eg8KB2FjY291bnQYASABKAkSEAoIcGFzc3dvcmQYAiABKAkiNgoOU2lnbkluUmVzcG9uc2USJAoHc2Vzc2lvbhgBIAEoCzITLndhcmRlb24udjEuU2Vzc2lvbiIQCg5TaWduT3V0UmVxdWVzdCIRCg9TaWduT3V0UmVzcG9uc2UiPwoVQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0EhAKCHBhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIYChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIpQBCgVBZ2VudBIMCgRuYW1lGAEgASgJEhgKEGFkZGVkX3VuaXhfbmFub3MYAiABKAMSJQoFc3RhdGUYAyABKA4yFi53YXJkZW9uLnYxLkFnZW50U3RhdGUSHAoUbGFzdF9zZWVuX3VuaXhfbmFub3MYBCABKAMSDgoGZXZlbnRzGAUgASgEEg4KBmNsaWVudBgGIAEoCSJCChFMaXN0QWdlbnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIOCgZvZmZzZXQYAiABKA0SDgoGZmlsdGVyGAMgASgJInYKEkxpc3RBZ2VudHNSZXNwb25zZRIhCgZhZ2VudHMYASADKAsyES53YXJkZW9uLnYxLkFnZW50Eg0KBXRvdGFsGAIgASgNEhUKDXVua25vd25fY2FsbHMYAyABKAQSFwoPdW5rbm93bl9hZGRyZXNzGAQgASgJIh8KD0FkZEFnZW50UmVxdWVzdBIMCgRuYW1lGAEgASgJIh8KEEFkZEFnZW50UmVzcG9uc2USCwoDa2V5GAEgASgJIiYKFlJlcGxhY2VBZ2VudEtleVJlcXVlc3QSDAoEbmFtZRgBIAEoCSImChdSZXBsYWNlQWdlbnRLZXlSZXNwb25zZRILCgNrZXkYASABKAkiIgoSUmVtb3ZlQWdlbnRSZXF1ZXN0EgwKBG5hbWUYASABKAkiFQoTUmVtb3ZlQWdlbnRSZXNwb25zZSo9CgRSb2xlEhQKEFJPTEVfVU5TUEVDSUZJRUQQABIPCgtST0xFX1ZJRVdFUhABEg4KClJPTEVfQURNSU4QAiqNAQoKQWdlbnRTdGF0ZRIbChdBR0VOVF9TVEFURV9VTlNQRUNJRklFRBAAEhgKFEFHRU5UX1NUQVRFX05PVF9TRUVOEAESGQoVQUdFTlRfU1RBVEVfUkVQT1JUSU5HEAISFgoSQUdFTlRfU1RBVEVfU0lMRU5UEAMSFQoRQUdFTlRfU1RBVEVfUVVJRVQQBDK6AgoNQWNjZXNzU2VydmljZRJLCgpHZXRTZXNzaW9uEh0ud2FyZGVvbi52MS5HZXRTZXNzaW9uUmVxdWVzdBoeLndhcmRlb24udjEuR2V0U2Vzc2lvblJlc3BvbnNlEj8KBlNpZ25JbhIZLndhcmRlb24udjEuU2lnbkluUmVxdWVzdBoaLndhcmRlb24udjEuU2lnbkluUmVzcG9uc2USQgoHU2lnbk91dBIaLndhcmRlb24udjEuU2lnbk91dFJlcXVlc3QaGy53YXJkZW9uLnYxLlNpZ25PdXRSZXNwb25zZRJXCg5DaGFuZ2VQYXNzd29yZBIhLndhcmRlb24udjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiIud2FyZGVvbi52MS5DaGFuZ2VQYXNzd29yZFJlc3BvbnNlMs4CCgxBZ2VudFNlcnZpY2USSwoKTGlzdEFnZW50cxIdLndhcmRlb24udjEuTGlzdEFnZW50c1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RBZ2VudHNSZXNwb25zZRJFCghBZGRBZ2VudBIbLndhcmRlb24udjEuQWRkQWdlbnRSZXF1ZXN0Ghwud2FyZGVvbi52MS5BZGRBZ2VudFJlc3BvbnNlEloKD1JlcGxhY2VBZ2VudEtleRIiLndhcmRlb24udjEuUmVwbGFjZUFnZW50S2V5UmVxdWVzdBojLndhcmRlb24udjEuUmVwbGFjZUFnZW50S2V5UmVzcG9uc2USTgoLUmVtb3ZlQWdlbnQSHi53YXJkZW9uLnYxLlJlbW92ZUFnZW50UmVxdWVzdBofLndhcmRlb24udjEuUmVtb3ZlQWdlbnRSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("Chd3YXJkZW9uL3YxL2FjY2Vzcy5wcm90bxIKd2FyZGVvbi52MSJSCgdTZXNzaW9uEg8KB2FjY291bnQYASABKAkSHgoEcm9sZRgCIAEoDjIQLndhcmRlb24udjEuUm9sZRIWCg5yZWNvdmVyeV9jb2RlcxgDIAEoDSITChFHZXRTZXNzaW9uUmVxdWVzdCKJAQoSR2V0U2Vzc2lvblJlc3BvbnNlEiQKB3Nlc3Npb24YASABKAsyEy53YXJkZW9uLnYxLlNlc3Npb24SEwoLbm9fYWNjb3VudHMYAiABKAgSJwoJbmV4dF9zdGVwGAMgASgOMhQud2FyZGVvbi52MS5OZXh0U3RlcBIPCgdhY2NvdW50GAQgASgJIjIKDVNpZ25JblJlcXVlc3QSDwoHYWNjb3VudBgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSI5Cg5TaWduSW5SZXNwb25zZRInCgluZXh0X3N0ZXAYASABKA4yFC53YXJkZW9uLnYxLk5leHRTdGVwIiQKFENvbmZpcm1TaWduSW5SZXF1ZXN0EgwKBGNvZGUYASABKAkiPQoVQ29uZmlybVNpZ25JblJlc3BvbnNlEiQKB3Nlc3Npb24YASABKAsyEy53YXJkZW9uLnYxLlNlc3Npb24iGAoWTmV3U2Vjb25kRmFjdG9yUmVxdWVzdCI2ChdOZXdTZWNvbmRGYWN0b3JSZXNwb25zZRIOCgZzZWNyZXQYASABKAkSCwoDdXJpGAIgASgJIl4KFlNldFNlY29uZEZhY3RvclJlcXVlc3QSDgoGc2VjcmV0GAEgASgJEgwKBGNvZGUYAiABKAkSEAoIcGFzc3dvcmQYAyABKAkSFAoMY3VycmVudF9jb2RlGAQgASgJIlcKF1NldFNlY29uZEZhY3RvclJlc3BvbnNlEiQKB3Nlc3Npb24YASABKAsyEy53YXJkZW9uLnYxLlNlc3Npb24SFgoOcmVjb3ZlcnlfY29kZXMYAiADKAkiOQoXTmV3UmVjb3ZlcnlDb2Rlc1JlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkSDAoEY29kZRgCIAEoCSIyChhOZXdSZWNvdmVyeUNvZGVzUmVzcG9uc2USFgoOcmVjb3ZlcnlfY29kZXMYASADKAkiEAoOU2lnbk91dFJlcXVlc3QiEQoPU2lnbk91dFJlc3BvbnNlIj8KFUNoYW5nZVBhc3N3b3JkUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCRIUCgxuZXdfcGFzc3dvcmQYAiABKAkiGAoWQ2hhbmdlUGFzc3dvcmRSZXNwb25zZSKUAQoFQWdlbnQSDAoEbmFtZRgBIAEoCRIYChBhZGRlZF91bml4X25hbm9zGAIgASgDEiUKBXN0YXRlGAMgASgOMhYud2FyZGVvbi52MS5BZ2VudFN0YXRlEhwKFGxhc3Rfc2Vlbl91bml4X25hbm9zGAQgASgDEg4KBmV2ZW50cxgFIAEoBBIOCgZjbGllbnQYBiABKAkiQgoRTGlzdEFnZW50c1JlcXVlc3QSDQoFbGltaXQYASABKA0SDgoGb2Zmc2V0GAIgASgNEg4KBmZpbHRlchgDIAEoCSJ2ChJMaXN0QWdlbnRzUmVzcG9uc2USIQoGYWdlbnRzGAEgAygLMhEud2FyZGVvbi52MS5BZ2VudBINCgV0b3RhbBgCIAEoDRIVCg11bmtub3duX2NhbGxzGAMgASgEEhcKD3Vua25vd25fYWRkcmVzcxgEIAEoCSIfCg9BZGRBZ2VudFJlcXVlc3QSDAoEbmFtZRgBIAEoCSIfChBBZGRBZ2VudFJlc3BvbnNlEgsKA2tleRgBIAEoCSImChZSZXBsYWNlQWdlbnRLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkiJgoXUmVwbGFjZUFnZW50S2V5UmVzcG9uc2USCwoDa2V5GAEgASgJIiIKElJlbW92ZUFnZW50UmVxdWVzdBIMCgRuYW1lGAEgASgJIhUKE1JlbW92ZUFnZW50UmVzcG9uc2UqPQoEUm9sZRIUChBST0xFX1VOU1BFQ0lGSUVEEAASDwoLUk9MRV9WSUVXRVIQARIOCgpST0xFX0FETUlOEAIqTwoITmV4dFN0ZXASGQoVTkVYVF9TVEVQX1VOU1BFQ0lGSUVEEAASEgoOTkVYVF9TVEVQX0NPREUQARIUChBORVhUX1NURVBfU0VUX1VQEAIqjQEKCkFnZW50U3RhdGUSGwoXQUdFTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIYChRBR0VOVF9TVEFURV9OT1RfU0VFThABEhkKFUFHRU5UX1NUQVRFX1JFUE9SVElORxACEhYKEkFHRU5UX1NUQVRFX1NJTEVOVBADEhUKEUFHRU5UX1NUQVRFX1FVSUVUEAQypwUKDUFjY2Vzc1NlcnZpY2USSwoKR2V0U2Vzc2lvbhIdLndhcmRlb24udjEuR2V0U2Vzc2lvblJlcXVlc3QaHi53YXJkZW9uLnYxLkdldFNlc3Npb25SZXNwb25zZRI/CgZTaWduSW4SGS53YXJkZW9uLnYxLlNpZ25JblJlcXVlc3QaGi53YXJkZW9uLnYxLlNpZ25JblJlc3BvbnNlElQKDUNvbmZpcm1TaWduSW4SIC53YXJkZW9uLnYxLkNvbmZpcm1TaWduSW5SZXF1ZXN0GiEud2FyZGVvbi52MS5Db25maXJtU2lnbkluUmVzcG9uc2USWgoPTmV3U2Vjb25kRmFjdG9yEiIud2FyZGVvbi52MS5OZXdTZWNvbmRGYWN0b3JSZXF1ZXN0GiMud2FyZGVvbi52MS5OZXdTZWNvbmRGYWN0b3JSZXNwb25zZRJaCg9TZXRTZWNvbmRGYWN0b3ISIi53YXJkZW9uLnYxLlNldFNlY29uZEZhY3RvclJlcXVlc3QaIy53YXJkZW9uLnYxLlNldFNlY29uZEZhY3RvclJlc3BvbnNlEl0KEE5ld1JlY292ZXJ5Q29kZXMSIy53YXJkZW9uLnYxLk5ld1JlY292ZXJ5Q29kZXNSZXF1ZXN0GiQud2FyZGVvbi52MS5OZXdSZWNvdmVyeUNvZGVzUmVzcG9uc2USQgoHU2lnbk91dBIaLndhcmRlb24udjEuU2lnbk91dFJlcXVlc3QaGy53YXJkZW9uLnYxLlNpZ25PdXRSZXNwb25zZRJXCg5DaGFuZ2VQYXNzd29yZBIhLndhcmRlb24udjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiIud2FyZGVvbi52MS5DaGFuZ2VQYXNzd29yZFJlc3BvbnNlMs4CCgxBZ2VudFNlcnZpY2USSwoKTGlzdEFnZW50cxIdLndhcmRlb24udjEuTGlzdEFnZW50c1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RBZ2VudHNSZXNwb25zZRJFCghBZGRBZ2VudBIbLndhcmRlb24udjEuQWRkQWdlbnRSZXF1ZXN0Ghwud2FyZGVvbi52MS5BZGRBZ2VudFJlc3BvbnNlEloKD1JlcGxhY2VBZ2VudEtleRIiLndhcmRlb24udjEuUmVwbGFjZUFnZW50S2V5UmVxdWVzdBojLndhcmRlb24udjEuUmVwbGFjZUFnZW50S2V5UmVzcG9uc2USTgoLUmVtb3ZlQWdlbnQSHi53YXJkZW9uLnYxLlJlbW92ZUFnZW50UmVxdWVzdBofLndhcmRlb24udjEuUmVtb3ZlQWdlbnRSZXNwb25zZWIGcHJvdG8z");
 
 /**
  * @generated from message wardeon.v1.Session
@@ -30,6 +30,13 @@ export type Session = Message<"wardeon.v1.Session"> & {
    * @generated from field: wardeon.v1.Role role = 2;
    */
   role: Role;
+
+  /**
+   * How many recovery codes the account has left.
+   *
+   * @generated from field: uint32 recovery_codes = 3;
+   */
+  recoveryCodes: number;
 };
 
 /**
@@ -69,6 +76,20 @@ export type GetSessionResponse = Message<"wardeon.v1.GetSessionResponse"> & {
    * @generated from field: bool no_accounts = 2;
    */
   noAccounts: boolean;
+
+  /**
+   * Set when somebody has given their password and not finished signing in.
+   *
+   * @generated from field: wardeon.v1.NextStep next_step = 3;
+   */
+  nextStep: NextStep;
+
+  /**
+   * Who that is.
+   *
+   * @generated from field: string account = 4;
+   */
+  account: string;
 };
 
 /**
@@ -105,9 +126,9 @@ export const SignInRequestSchema: GenMessage<SignInRequest> = /*@__PURE__*/
  */
 export type SignInResponse = Message<"wardeon.v1.SignInResponse"> & {
   /**
-   * @generated from field: wardeon.v1.Session session = 1;
+   * @generated from field: wardeon.v1.NextStep next_step = 1;
    */
-  session?: Session | undefined;
+  nextStep: NextStep;
 };
 
 /**
@@ -116,6 +137,187 @@ export type SignInResponse = Message<"wardeon.v1.SignInResponse"> & {
  */
 export const SignInResponseSchema: GenMessage<SignInResponse> = /*@__PURE__*/
   messageDesc(file_wardeon_v1_access, 4);
+
+/**
+ * @generated from message wardeon.v1.ConfirmSignInRequest
+ */
+export type ConfirmSignInRequest = Message<"wardeon.v1.ConfirmSignInRequest"> & {
+  /**
+   * The 6 digits the app shows, or a recovery code. Spaces and dashes do not
+   * matter.
+   *
+   * @generated from field: string code = 1;
+   */
+  code: string;
+};
+
+/**
+ * Describes the message wardeon.v1.ConfirmSignInRequest.
+ * Use `create(ConfirmSignInRequestSchema)` to create a new message.
+ */
+export const ConfirmSignInRequestSchema: GenMessage<ConfirmSignInRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 5);
+
+/**
+ * @generated from message wardeon.v1.ConfirmSignInResponse
+ */
+export type ConfirmSignInResponse = Message<"wardeon.v1.ConfirmSignInResponse"> & {
+  /**
+   * @generated from field: wardeon.v1.Session session = 1;
+   */
+  session?: Session | undefined;
+};
+
+/**
+ * Describes the message wardeon.v1.ConfirmSignInResponse.
+ * Use `create(ConfirmSignInResponseSchema)` to create a new message.
+ */
+export const ConfirmSignInResponseSchema: GenMessage<ConfirmSignInResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 6);
+
+/**
+ * @generated from message wardeon.v1.NewSecondFactorRequest
+ */
+export type NewSecondFactorRequest = Message<"wardeon.v1.NewSecondFactorRequest"> & {
+};
+
+/**
+ * Describes the message wardeon.v1.NewSecondFactorRequest.
+ * Use `create(NewSecondFactorRequestSchema)` to create a new message.
+ */
+export const NewSecondFactorRequestSchema: GenMessage<NewSecondFactorRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 7);
+
+/**
+ * @generated from message wardeon.v1.NewSecondFactorResponse
+ */
+export type NewSecondFactorResponse = Message<"wardeon.v1.NewSecondFactorResponse"> & {
+  /**
+   * What the app is given: 32 letters and digits (RFC 4648 Base32).
+   *
+   * @generated from field: string secret = 1;
+   */
+  secret: string;
+
+  /**
+   * The same as a link that apps open, for a QR code.
+   *
+   * @generated from field: string uri = 2;
+   */
+  uri: string;
+};
+
+/**
+ * Describes the message wardeon.v1.NewSecondFactorResponse.
+ * Use `create(NewSecondFactorResponseSchema)` to create a new message.
+ */
+export const NewSecondFactorResponseSchema: GenMessage<NewSecondFactorResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 8);
+
+/**
+ * @generated from message wardeon.v1.SetSecondFactorRequest
+ */
+export type SetSecondFactorRequest = Message<"wardeon.v1.SetSecondFactorRequest"> & {
+  /**
+   * The secret of NewSecondFactor.
+   *
+   * @generated from field: string secret = 1;
+   */
+  secret: string;
+
+  /**
+   * The 6 digits the app shows for it.
+   *
+   * @generated from field: string code = 2;
+   */
+  code: string;
+
+  /**
+   * For somebody who is signed in: their password, and a code of the factor
+   * they have now or a recovery code.
+   *
+   * @generated from field: string password = 3;
+   */
+  password: string;
+
+  /**
+   * @generated from field: string current_code = 4;
+   */
+  currentCode: string;
+};
+
+/**
+ * Describes the message wardeon.v1.SetSecondFactorRequest.
+ * Use `create(SetSecondFactorRequestSchema)` to create a new message.
+ */
+export const SetSecondFactorRequestSchema: GenMessage<SetSecondFactorRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 9);
+
+/**
+ * @generated from message wardeon.v1.SetSecondFactorResponse
+ */
+export type SetSecondFactorResponse = Message<"wardeon.v1.SetSecondFactorResponse"> & {
+  /**
+   * @generated from field: wardeon.v1.Session session = 1;
+   */
+  session?: Session | undefined;
+
+  /**
+   * Each signs in once in place of a code, for somebody who lost their phone.
+   * The hub keeps only hashes.
+   *
+   * @generated from field: repeated string recovery_codes = 2;
+   */
+  recoveryCodes: string[];
+};
+
+/**
+ * Describes the message wardeon.v1.SetSecondFactorResponse.
+ * Use `create(SetSecondFactorResponseSchema)` to create a new message.
+ */
+export const SetSecondFactorResponseSchema: GenMessage<SetSecondFactorResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 10);
+
+/**
+ * @generated from message wardeon.v1.NewRecoveryCodesRequest
+ */
+export type NewRecoveryCodesRequest = Message<"wardeon.v1.NewRecoveryCodesRequest"> & {
+  /**
+   * @generated from field: string password = 1;
+   */
+  password: string;
+
+  /**
+   * The 6 digits the app shows, or a recovery code.
+   *
+   * @generated from field: string code = 2;
+   */
+  code: string;
+};
+
+/**
+ * Describes the message wardeon.v1.NewRecoveryCodesRequest.
+ * Use `create(NewRecoveryCodesRequestSchema)` to create a new message.
+ */
+export const NewRecoveryCodesRequestSchema: GenMessage<NewRecoveryCodesRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 11);
+
+/**
+ * @generated from message wardeon.v1.NewRecoveryCodesResponse
+ */
+export type NewRecoveryCodesResponse = Message<"wardeon.v1.NewRecoveryCodesResponse"> & {
+  /**
+   * @generated from field: repeated string recovery_codes = 1;
+   */
+  recoveryCodes: string[];
+};
+
+/**
+ * Describes the message wardeon.v1.NewRecoveryCodesResponse.
+ * Use `create(NewRecoveryCodesResponseSchema)` to create a new message.
+ */
+export const NewRecoveryCodesResponseSchema: GenMessage<NewRecoveryCodesResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_access, 12);
 
 /**
  * @generated from message wardeon.v1.SignOutRequest
@@ -128,7 +330,7 @@ export type SignOutRequest = Message<"wardeon.v1.SignOutRequest"> & {
  * Use `create(SignOutRequestSchema)` to create a new message.
  */
 export const SignOutRequestSchema: GenMessage<SignOutRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 5);
+  messageDesc(file_wardeon_v1_access, 13);
 
 /**
  * @generated from message wardeon.v1.SignOutResponse
@@ -141,7 +343,7 @@ export type SignOutResponse = Message<"wardeon.v1.SignOutResponse"> & {
  * Use `create(SignOutResponseSchema)` to create a new message.
  */
 export const SignOutResponseSchema: GenMessage<SignOutResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 6);
+  messageDesc(file_wardeon_v1_access, 14);
 
 /**
  * @generated from message wardeon.v1.ChangePasswordRequest
@@ -165,7 +367,7 @@ export type ChangePasswordRequest = Message<"wardeon.v1.ChangePasswordRequest"> 
  * Use `create(ChangePasswordRequestSchema)` to create a new message.
  */
 export const ChangePasswordRequestSchema: GenMessage<ChangePasswordRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 7);
+  messageDesc(file_wardeon_v1_access, 15);
 
 /**
  * @generated from message wardeon.v1.ChangePasswordResponse
@@ -178,7 +380,7 @@ export type ChangePasswordResponse = Message<"wardeon.v1.ChangePasswordResponse"
  * Use `create(ChangePasswordResponseSchema)` to create a new message.
  */
 export const ChangePasswordResponseSchema: GenMessage<ChangePasswordResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 8);
+  messageDesc(file_wardeon_v1_access, 16);
 
 /**
  * @generated from message wardeon.v1.Agent
@@ -227,7 +429,7 @@ export type Agent = Message<"wardeon.v1.Agent"> & {
  * Use `create(AgentSchema)` to create a new message.
  */
 export const AgentSchema: GenMessage<Agent> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 9);
+  messageDesc(file_wardeon_v1_access, 17);
 
 /**
  * @generated from message wardeon.v1.ListAgentsRequest
@@ -261,7 +463,7 @@ export type ListAgentsRequest = Message<"wardeon.v1.ListAgentsRequest"> & {
  * Use `create(ListAgentsRequestSchema)` to create a new message.
  */
 export const ListAgentsRequestSchema: GenMessage<ListAgentsRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 10);
+  messageDesc(file_wardeon_v1_access, 18);
 
 /**
  * @generated from message wardeon.v1.ListAgentsResponse
@@ -301,7 +503,7 @@ export type ListAgentsResponse = Message<"wardeon.v1.ListAgentsResponse"> & {
  * Use `create(ListAgentsResponseSchema)` to create a new message.
  */
 export const ListAgentsResponseSchema: GenMessage<ListAgentsResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 11);
+  messageDesc(file_wardeon_v1_access, 19);
 
 /**
  * @generated from message wardeon.v1.AddAgentRequest
@@ -321,7 +523,7 @@ export type AddAgentRequest = Message<"wardeon.v1.AddAgentRequest"> & {
  * Use `create(AddAgentRequestSchema)` to create a new message.
  */
 export const AddAgentRequestSchema: GenMessage<AddAgentRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 12);
+  messageDesc(file_wardeon_v1_access, 20);
 
 /**
  * @generated from message wardeon.v1.AddAgentResponse
@@ -338,7 +540,7 @@ export type AddAgentResponse = Message<"wardeon.v1.AddAgentResponse"> & {
  * Use `create(AddAgentResponseSchema)` to create a new message.
  */
 export const AddAgentResponseSchema: GenMessage<AddAgentResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 13);
+  messageDesc(file_wardeon_v1_access, 21);
 
 /**
  * @generated from message wardeon.v1.ReplaceAgentKeyRequest
@@ -355,7 +557,7 @@ export type ReplaceAgentKeyRequest = Message<"wardeon.v1.ReplaceAgentKeyRequest"
  * Use `create(ReplaceAgentKeyRequestSchema)` to create a new message.
  */
 export const ReplaceAgentKeyRequestSchema: GenMessage<ReplaceAgentKeyRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 14);
+  messageDesc(file_wardeon_v1_access, 22);
 
 /**
  * @generated from message wardeon.v1.ReplaceAgentKeyResponse
@@ -372,7 +574,7 @@ export type ReplaceAgentKeyResponse = Message<"wardeon.v1.ReplaceAgentKeyRespons
  * Use `create(ReplaceAgentKeyResponseSchema)` to create a new message.
  */
 export const ReplaceAgentKeyResponseSchema: GenMessage<ReplaceAgentKeyResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 15);
+  messageDesc(file_wardeon_v1_access, 23);
 
 /**
  * @generated from message wardeon.v1.RemoveAgentRequest
@@ -389,7 +591,7 @@ export type RemoveAgentRequest = Message<"wardeon.v1.RemoveAgentRequest"> & {
  * Use `create(RemoveAgentRequestSchema)` to create a new message.
  */
 export const RemoveAgentRequestSchema: GenMessage<RemoveAgentRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 16);
+  messageDesc(file_wardeon_v1_access, 24);
 
 /**
  * @generated from message wardeon.v1.RemoveAgentResponse
@@ -402,7 +604,7 @@ export type RemoveAgentResponse = Message<"wardeon.v1.RemoveAgentResponse"> & {
  * Use `create(RemoveAgentResponseSchema)` to create a new message.
  */
 export const RemoveAgentResponseSchema: GenMessage<RemoveAgentResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_access, 17);
+  messageDesc(file_wardeon_v1_access, 25);
 
 /**
  * @generated from enum wardeon.v1.Role
@@ -433,6 +635,38 @@ export enum Role {
  */
 export const RoleSchema: GenEnum<Role> = /*@__PURE__*/
   enumDesc(file_wardeon_v1_access, 0);
+
+/**
+ * What somebody who has given their password does next.
+ *
+ * @generated from enum wardeon.v1.NextStep
+ */
+export enum NextStep {
+  /**
+   * @generated from enum value: NEXT_STEP_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Give a code, with ConfirmSignIn.
+   *
+   * @generated from enum value: NEXT_STEP_CODE = 1;
+   */
+  CODE = 1,
+
+  /**
+   * Set up a second factor, with NewSecondFactor and SetSecondFactor.
+   *
+   * @generated from enum value: NEXT_STEP_SET_UP = 2;
+   */
+  SET_UP = 2,
+}
+
+/**
+ * Describes the enum wardeon.v1.NextStep.
+ */
+export const NextStepSchema: GenEnum<NextStep> = /*@__PURE__*/
+  enumDesc(file_wardeon_v1_access, 1);
 
 /**
  * @generated from enum wardeon.v1.AgentState
@@ -478,19 +712,23 @@ export enum AgentState {
  * Describes the enum wardeon.v1.AgentState.
  */
 export const AgentStateSchema: GenEnum<AgentState> = /*@__PURE__*/
-  enumDesc(file_wardeon_v1_access, 1);
+  enumDesc(file_wardeon_v1_access, 2);
 
 /**
- * Signing in to the console. A session is a cookie no script can read
- * (HttpOnly) and no other site can send (SameSite=Strict); it is never in an
- * answer. Accounts are added on the hub's host, with
- * `wardeon-hub account add`.
+ * Signing in to the console, which takes a password and then a second
+ * factor: a code from an app on a phone. Every account must have one, and an
+ * account without sets one up before it can do anything else.
+ *
+ * A session is a cookie no script can read (HttpOnly) and no other site can
+ * send (SameSite=Strict); it is never in an answer. Accounts are added on the
+ * hub's host, with `wardeon-hub account add`.
  *
  * @generated from service wardeon.v1.AccessService
  */
 export const AccessService: GenService<{
   /**
-   * Says who is signed in, if anybody. Needs no session.
+   * Says who is signed in, if anybody, or how somebody who has given their
+   * password goes on. Needs no session.
    *
    * @generated from rpc wardeon.v1.AccessService.GetSession
    */
@@ -500,9 +738,10 @@ export const AccessService: GenService<{
     output: typeof GetSessionResponseSchema;
   },
   /**
-   * Checks a name and a password and sets the cookie. UNAUTHENTICATED if
-   * they do not fit, and RESOURCE_EXHAUSTED, saying for how long to wait,
-   * after too many tries.
+   * Checks a name and a password. If they fit it sets a cookie that is good
+   * for the next step only, within 10 minutes. UNAUTHENTICATED if they do
+   * not, and RESOURCE_EXHAUSTED, saying for how long to wait, after too many
+   * tries.
    *
    * @generated from rpc wardeon.v1.AccessService.SignIn
    */
@@ -512,7 +751,53 @@ export const AccessService: GenService<{
     output: typeof SignInResponseSchema;
   },
   /**
-   * Ends the session and takes the cookie away.
+   * The next step of an account that has a second factor: checks a code and
+   * sets the session's cookie. INVALID_ARGUMENT if the code is wrong,
+   * UNAUTHENTICATED if it is too late and the password is needed again.
+   *
+   * @generated from rpc wardeon.v1.AccessService.ConfirmSignIn
+   */
+  confirmSignIn: {
+    methodKind: "unary";
+    input: typeof ConfirmSignInRequestSchema;
+    output: typeof ConfirmSignInResponseSchema;
+  },
+  /**
+   * Makes a second factor for whoever has given their password or is signed
+   * in. It counts once SetSecondFactor has a code of it.
+   *
+   * @generated from rpc wardeon.v1.AccessService.NewSecondFactor
+   */
+  newSecondFactor: {
+    methodKind: "unary";
+    input: typeof NewSecondFactorRequestSchema;
+    output: typeof NewSecondFactorResponseSchema;
+  },
+  /**
+   * The next step of an account without a second factor, which signs it in,
+   * and how somebody who is signed in takes another one. That ends their
+   * other sessions.
+   *
+   * @generated from rpc wardeon.v1.AccessService.SetSecondFactor
+   */
+  setSecondFactor: {
+    methodKind: "unary";
+    input: typeof SetSecondFactorRequestSchema;
+    output: typeof SetSecondFactorResponseSchema;
+  },
+  /**
+   * Gives whoever is signed in new recovery codes. The old ones stop working.
+   *
+   * @generated from rpc wardeon.v1.AccessService.NewRecoveryCodes
+   */
+  newRecoveryCodes: {
+    methodKind: "unary";
+    input: typeof NewRecoveryCodesRequestSchema;
+    output: typeof NewRecoveryCodesResponseSchema;
+  },
+  /**
+   * Ends the session, or a sign-in that is half done, and takes the cookie
+   * away.
    *
    * @generated from rpc wardeon.v1.AccessService.SignOut
    */

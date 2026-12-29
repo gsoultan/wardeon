@@ -16,15 +16,21 @@ use kinetio_http::Request;
 use kinetio_http::grpc::{Context, Status};
 use wardeon_core::{Event, Limits, Severity, ecs, source};
 
-use crate::access::{KEY_PREFIX, Who, address, cookie, set_cookie};
+use crate::access::{
+    Again, Begun, HALF_AGE, KEY_PREFIX, Next, No, SESSION_AGE, Who, address, cookie, set_cookie,
+    sign_in_first,
+};
 use crate::accounts::{self, Failed, MAX_NAME_BYTES};
 use crate::api::{Api, count, limit};
+use crate::factor;
 use crate::proto::wardeon::v1::{
     AccessService, AddAgentRequest, AddAgentResponse, Agent, AgentService, AgentState,
-    ChangePasswordRequest, ChangePasswordResponse, GetSessionRequest, GetSessionResponse,
-    ListAgentsRequest, ListAgentsResponse, RemoveAgentRequest, RemoveAgentResponse,
-    ReplaceAgentKeyRequest, ReplaceAgentKeyResponse, Role, Session, SignInRequest, SignInResponse,
-    SignOutRequest, SignOutResponse,
+    ChangePasswordRequest, ChangePasswordResponse, ConfirmSignInRequest, ConfirmSignInResponse,
+    GetSessionRequest, GetSessionResponse, ListAgentsRequest, ListAgentsResponse,
+    NewRecoveryCodesRequest, NewRecoveryCodesResponse, NewSecondFactorRequest,
+    NewSecondFactorResponse, NextStep, RemoveAgentRequest, RemoveAgentResponse,
+    ReplaceAgentKeyRequest, ReplaceAgentKeyResponse, Role, Session, SetSecondFactorRequest,
+    SetSecondFactorResponse, SignInRequest, SignInResponse, SignOutRequest, SignOutResponse,
 };
 use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
 use crate::state::now;
@@ -76,13 +82,70 @@ impl Api {
         let access = Arc::clone(&self.access);
         kinetio::spawn_blocking(move || access.change(change))
             .await
-            .map_err(|e| match e {
-                Failed::Asked(why) => Status::invalid_argument(why),
-                Failed::File(e) => {
-                    eprintln!("wardeon-hub: {e}");
-                    Status::internal("the hub could not store this; its log says why")
-                }
+            .map_err(failed)
+    }
+
+    /// Records that `account` did this to how it signs in.
+    async fn own(&self, ctx: &Request<'_>, account: &str, action: &'static str, what: &str) {
+        self.record(Deed {
+            category: "configuration",
+            action,
+            done: true,
+            account: Some(account),
+            from: address(ctx),
+            message: format!("{account} {what}"),
+        })
+        .await;
+    }
+
+    /// Records that `who` is in now.
+    async fn signed_in(&self, ctx: &Request<'_>, who: &Who) {
+        self.record(Deed {
+            category: "authentication",
+            action: "console-login",
+            done: true,
+            account: Some(&who.name),
+            from: address(ctx),
+            message: format!("{} signed in to the console", who.name),
+        })
+        .await;
+    }
+
+    /// What `account` is told who is not let further, which is recorded.
+    async fn refused(&self, ctx: &Request<'_>, account: &str, no: No) -> Status {
+        let (action, what) = match &no {
+            No::Code => ("console-code", "gave a wrong code for the second factor"),
+            No::Used => ("console-code", "gave a code that was used before"),
+            No::Password => (
+                "second-factor-changed",
+                "gave a wrong password to change the second factor",
+            ),
+            No::Late | No::Wait(_) | No::Failed(_) => ("", ""),
+        };
+        if !action.is_empty() {
+            self.record(Deed {
+                category: "authentication",
+                action,
+                done: false,
+                account: Some(account),
+                from: address(ctx),
+                message: format!("{account} {what}"),
             })
+            .await;
+        }
+        match no {
+            No::Late => Status::unauthenticated("it took too long; sign in again"),
+            No::Password => Status::invalid_argument("the password is not right"),
+            No::Code => Status::invalid_argument(
+                "the code is not right; if it is what the app shows, the clock of the phone or \
+                 of the hub's host is wrong",
+            ),
+            No::Used => Status::invalid_argument(
+                "this code was used already, and each is good once; wait for the next one",
+            ),
+            No::Wait(status) => status,
+            No::Failed(e) => failed(e),
+        }
     }
 
     /// Records what an administrator did to an agent.
@@ -101,13 +164,32 @@ impl Api {
     }
 }
 
+/// What is said of a change that could not be made.
+fn failed(e: Failed) -> Status {
+    match e {
+        Failed::Asked(why) => Status::invalid_argument(why),
+        Failed::File(e) => {
+            eprintln!("wardeon-hub: {e}");
+            Status::internal("the hub could not store this; its log says why")
+        }
+    }
+}
+
 fn session(who: Who) -> Session {
     Session {
         account: who.name,
+        recovery_codes: count(who.recovery_codes),
         role: match who.role {
             accounts::Role::Viewer => Role::Viewer,
             accounts::Role::Admin => Role::Admin,
         },
+    }
+}
+
+fn step(next: Next) -> NextStep {
+    match next {
+        Next::Code => NextStep::Code,
+        Next::SetUp => NextStep::SetUp,
     }
 }
 
@@ -122,10 +204,18 @@ impl AccessService for Api {
         ctx: Context<'_>,
         _req: GetSessionRequest,
     ) -> Result<GetSessionResponse, Status> {
-        Ok(GetSessionResponse {
-            session: self.access.session(&ctx).map(session),
+        let mut res = GetSessionResponse {
             no_accounts: !self.access.has_accounts(),
-        })
+            ..GetSessionResponse::default()
+        };
+        match self.access.begun(&ctx) {
+            Some(Begun::In(who)) => res.session = Some(session(who)),
+            Some(Begun::Half(account, next)) => {
+                (res.account, res.next_step) = (account, step(next));
+            }
+            None => {}
+        }
+        Ok(res)
     }
 
     async fn sign_in(
@@ -146,7 +236,7 @@ impl AccessService for Api {
         })
         .await
         .map_err(no_random)?;
-        let Some((who, secret)) = result else {
+        let Some((next, secret)) = result else {
             // People type a password where the name goes, so a name that is
             // not an account's is not repeated.
             let account = known.then_some(account.as_str());
@@ -166,19 +256,141 @@ impl AccessService for Api {
                 "the name or the password is not right",
             ));
         };
-        ctx.add_header("set-cookie", set_cookie(&ctx, self.tls(), Some(&secret)))?;
+        let cookie = set_cookie(&ctx, self.tls(), Some((&secret, HALF_AGE)));
+        ctx.add_header("set-cookie", cookie)?;
         self.record(Deed {
             category: "authentication",
-            action: "console-login",
+            action: "console-password",
             done: true,
-            account: Some(&who.name),
+            account: Some(&account),
             from: address(&ctx),
-            message: format!("{} signed in to the console", who.name),
+            message: format!("{account} gave the right password and is asked for a second factor"),
         })
         .await;
         Ok(SignInResponse {
-            session: Some(session(who)),
+            next_step: step(next),
         })
+    }
+
+    async fn confirm_sign_in(
+        &self,
+        ctx: Context<'_>,
+        req: ConfirmSignInRequest,
+    ) -> Result<ConfirmSignInResponse, Status> {
+        let who = match self.access.begun(&ctx).ok_or_else(sign_in_first)? {
+            // As when two tabs sign in at once.
+            Begun::In(who) => {
+                let session = Some(session(who));
+                return Ok(ConfirmSignInResponse { session });
+            }
+            Begun::Half(account, _) => account,
+        };
+        let (access, from) = (Arc::clone(&self.access), address(&ctx));
+        let secret = cookie(&ctx).unwrap_or_default().to_owned();
+        let done = kinetio::spawn_blocking(move || access.confirm(from, &secret, &req.code)).await;
+        let done = match done {
+            Ok(done) => done,
+            Err(no) => return Err(self.refused(&ctx, &who, no).await),
+        };
+        let cookie = set_cookie(&ctx, self.tls(), Some((&done.secret, SESSION_AGE)));
+        ctx.add_header("set-cookie", cookie)?;
+        if done.recovery {
+            let left = done.who.recovery_codes;
+            let what = format!("used a recovery code to sign in ({left} left)");
+            self.own(&ctx, &who, "recovery-code-used", &what).await;
+        }
+        self.signed_in(&ctx, &done.who).await;
+        Ok(ConfirmSignInResponse {
+            session: Some(session(done.who)),
+        })
+    }
+
+    async fn new_second_factor(
+        &self,
+        ctx: Context<'_>,
+        _req: NewSecondFactorRequest,
+    ) -> Result<NewSecondFactorResponse, Status> {
+        let account = match self.access.begun(&ctx).ok_or_else(sign_in_first)? {
+            Begun::In(who) => who.name,
+            Begun::Half(account, _) => account,
+        };
+        let secret = factor::new_secret().map_err(no_random)?;
+        Ok(NewSecondFactorResponse {
+            secret: factor::base32(&secret),
+            uri: factor::uri(&account, &secret),
+        })
+    }
+
+    async fn set_second_factor(
+        &self,
+        ctx: Context<'_>,
+        req: SetSecondFactorRequest,
+    ) -> Result<SetSecondFactorResponse, Status> {
+        let account = match self.access.begun(&ctx).ok_or_else(sign_in_first)? {
+            Begun::In(who) => who.name,
+            Begun::Half(account, _) => account,
+        };
+        let new = factor::unbase32(&req.secret)
+            .ok_or_else(|| Status::invalid_argument("this is not a secret the hub gave"))?;
+        let (access, from) = (Arc::clone(&self.access), address(&ctx));
+        let secret = cookie(&ctx).unwrap_or_default().to_owned();
+        let done = kinetio::spawn_blocking(move || {
+            let again = Again {
+                password: &req.password,
+                code: &req.current_code,
+            };
+            access.set_factor(from, &secret, (new, &req.code), again)
+        })
+        .await;
+        let done = match done {
+            Ok(done) => done,
+            Err(no) => return Err(self.refused(&ctx, &account, no).await),
+        };
+        if let Some(secret) = &done.secret {
+            let cookie = set_cookie(&ctx, self.tls(), Some((secret, SESSION_AGE)));
+            ctx.add_header("set-cookie", cookie)?;
+            self.own(
+                &ctx,
+                &account,
+                "second-factor-set",
+                "set up a second factor",
+            )
+            .await;
+            self.signed_in(&ctx, &done.who).await;
+        } else {
+            let what = "changed their second factor";
+            self.own(&ctx, &account, "second-factor-changed", what)
+                .await;
+        }
+        Ok(SetSecondFactorResponse {
+            session: Some(session(done.who)),
+            recovery_codes: done.recovery_codes,
+        })
+    }
+
+    async fn new_recovery_codes(
+        &self,
+        ctx: Context<'_>,
+        req: NewRecoveryCodesRequest,
+    ) -> Result<NewRecoveryCodesResponse, Status> {
+        let who = self.access.who(&ctx, accounts::Role::Viewer)?;
+        let (access, from) = (Arc::clone(&self.access), address(&ctx));
+        let secret = cookie(&ctx).unwrap_or_default().to_owned();
+        let done = kinetio::spawn_blocking(move || {
+            let again = Again {
+                password: &req.password,
+                code: &req.code,
+            };
+            access.new_recovery_codes(from, &secret, again)
+        })
+        .await;
+        let recovery_codes = match done {
+            Ok(codes) => codes,
+            Err(no) => return Err(self.refused(&ctx, &who.name, no).await),
+        };
+        let what = "made new recovery codes";
+        self.own(&ctx, &who.name, "recovery-codes-made", what).await;
+        Ok(NewRecoveryCodesResponse { recovery_codes })
     }
 
     async fn sign_out(
