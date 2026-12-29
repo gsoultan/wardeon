@@ -181,6 +181,69 @@ wardeon:
         message: gembit added the agent web-1
         fields: {event.action: agent-added, user.name: gembit}
 ---
+title: Agent went silent
+id: 5f0c1b7e-6d0a-4f0e-9c0b-3a7f3f0d4c21
+status: stable
+level: high
+description: >-
+  An agent that calls every minute has not for three. Its host is down or cut
+  off from the hub, or somebody stopped it to work unseen, and until it calls
+  again nothing on that host is watched. When it does, it sends what the logs
+  say of the time between, and which files changed.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A host that was shut down, or takes long to restart
+  - Trouble on the network between the host and the hub
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-silent
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+    benign:
+      - source: wardeon.hub
+        message: The agent web-1 calls again, after 14 minutes of silence
+        fields: {event.action: agent-back, host.name: web-1}
+      - source: not-wardeon
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+---
+title: Agent calls again
+id: c2a4d1de-0a57-4a35-8f6e-7a1f1f6b2f90
+status: stable
+level: low
+description: >-
+  An agent that went silent is back, and its host is watched again. Look at
+  what it sent of the time between, and at whether the host was meant to be
+  down.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-back
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The agent web-1 calls again, after 14 minutes of silence
+        fields: {event.action: agent-back, host.name: web-1}
+    benign:
+      - source: wardeon.hub
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100
 status: stable

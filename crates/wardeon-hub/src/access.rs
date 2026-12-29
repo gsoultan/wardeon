@@ -12,7 +12,7 @@
 //! in again. Accounts and keys are read again when their file changes, at
 //! most once a second, so what the command line changes counts at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
@@ -20,11 +20,13 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use kinetio::sync::mpsc;
 use kinetio_http::Request;
 use kinetio_http::grpc::{Call, GrpcService, Status};
 
-use crate::accounts::{Account, Book, Failed, Role, Stamp, Store};
+use crate::accounts::{Account, Agent, Book, Failed, Role, Stamp, Store};
 use crate::secret::{Digest, Password, digest, token};
+use crate::silence::Seen;
 
 /// The cookie a session is in.
 const COOKIE: &str = "wardeon_session";
@@ -133,15 +135,6 @@ struct Tries {
     until: Instant,
 }
 
-/// What an agent has done since the hub started.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
-    /// When it last called, in nanoseconds since 1970.
-    pub at: i64,
-    pub events: u64,
-    pub client: String,
-}
-
 struct Live {
     looked: Option<Instant>,
     stamp: Option<Stamp>,
@@ -151,6 +144,8 @@ struct Live {
     sessions: HashMap<Digest, Session>,
     tries: HashMap<IpAddr, Tries>,
     seen: HashMap<String, Seen>,
+    /// Wakes whoever looks after what is seen.
+    tell: Option<mpsc::Sender<()>>,
     /// The address that last called with a key nobody has.
     stranger: Option<IpAddr>,
     /// The file could not be read when it last changed, which is said once.
@@ -196,6 +191,7 @@ impl Access {
                 sessions: HashMap::new(),
                 tries: HashMap::new(),
                 seen: HashMap::new(),
+                tell: None,
                 stranger: None,
                 unreadable: false,
             }),
@@ -404,6 +400,19 @@ impl Access {
         a.and_then(|a| self.begin(a).ok()).unwrap_or_default()
     }
 
+    /// Makes it look as if `agent` had not called for so long that it will be
+    /// missed after `left`, and wakes whoever misses it.
+    #[cfg(test)]
+    pub fn miss(&self, agent: &str, left: Duration) {
+        let live = &mut *self.live();
+        if let Some(s) = live.seen.get_mut(agent) {
+            s.age(left);
+        }
+        if let Some(t) = &live.tell {
+            let _ = t.try_send(());
+        }
+    }
+
     /// Whether `password` is that of the account `name`. Takes about 70 ms.
     pub fn is_password(&self, _: &Attempt, name: &str, password: &str) -> bool {
         let kept = self.live().book.account(name).map(|a| a.password.clone());
@@ -477,7 +486,11 @@ impl Access {
         let key = bearer(req).map(digest);
         let mut live = self.live();
         let Live {
-            keys, book, seen, ..
+            keys,
+            book,
+            seen,
+            tell,
+            ..
         } = &mut *live;
         let agent = key
             .and_then(|k| keys.get(&k))
@@ -496,14 +509,31 @@ impl Access {
             seen.insert(sender.to_owned(), Seen::default());
         }
         if let Some(s) = seen.get_mut(sender) {
-            s.at = crate::state::now();
-            let client = req.header("user-agent").unwrap_or_default();
-            let client = cut(client, MAX_CLIENT_BYTES);
-            if s.client != client {
-                s.client = client.to_owned();
+            let client = cut(
+                req.header("user-agent").unwrap_or_default(),
+                MAX_CLIENT_BYTES,
+            );
+            if s.called(client, crate::state::now(), Instant::now())
+                && let Some(t) = tell
+            {
+                // Full means it is about to look.
+                let _ = t.try_send(());
             }
         }
         Ok(())
+    }
+
+    /// Lets `tell` know when there is something new in what is
+    /// [`seen`](Self::seen).
+    pub fn tell(&self, tell: mpsc::Sender<()>) {
+        self.raw().tell = Some(tell);
+    }
+
+    /// Looks at the agents there are, and at what is seen of those that
+    /// called.
+    pub fn seen<T>(&self, look: impl FnOnce(&[Agent], &mut HashMap<String, Seen>) -> T) -> T {
+        let live = &mut *self.live();
+        look(&live.book.agents, &mut live.seen)
     }
 
     /// `agent` sent this many events, and they are stored.
@@ -538,8 +568,8 @@ impl Access {
 impl Live {
     fn take(&mut self, book: Book, stamp: Option<Stamp>) {
         self.keys = (0..).zip(&book.agents).map(|(i, a)| (a.key, i)).collect();
-        self.seen
-            .retain(|n, _| book.agents.iter().any(|a| a.name == *n));
+        let agents: HashSet<&str> = book.agents.iter().map(|a| a.name.as_str()).collect();
+        self.seen.retain(|n, _| agents.contains(n.as_str()));
         self.sessions.retain(|_, s| {
             book.account(&s.account)
                 .is_some_and(|a| a.password == s.password)
@@ -852,11 +882,7 @@ mod tests {
     fn an_agent_that_was_removed_leaves_nothing_behind() {
         let (_dir, access) = live();
         let seen = |n: &str| {
-            let seen = Seen {
-                events: 7,
-                ..Seen::default()
-            };
-            access.raw().seen.insert(n.to_owned(), seen);
+            access.raw().seen.insert(n.to_owned(), Seen::default());
         };
         seen("web-01");
         seen("web-02");

@@ -22,6 +22,7 @@ mod console;
 mod events;
 mod ingest;
 mod secret;
+mod silence;
 mod state;
 #[cfg(test)]
 mod testing;

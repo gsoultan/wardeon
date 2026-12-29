@@ -7,7 +7,7 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (65 come with it), alerts that show what
+TalusDB, detection with Sigma rules (67 come with it), alerts that show what
 they are based on, and a console for all of it. People sign in, each agent
 has a key of its own, and both can use TLS.
 
@@ -70,6 +70,9 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
 | `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
+
+An agent calls every minute, whether it has something to send or not. One that
+has not for three minutes raises an alert, and so does its return.
 
 Keep the hub on `127.0.0.1` behind Gateon, or give it a certificate: without
 either, passwords and keys cross the network as they are. A proxy that is not

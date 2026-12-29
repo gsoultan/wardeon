@@ -10,12 +10,13 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use kinetio_http::Request;
 use kinetio_http::grpc::{Context, Status};
 use wardeon_core::{Event, Limits, Severity, ecs, source};
 
-use crate::access::{KEY_PREFIX, Seen, Who, address, cookie, set_cookie};
+use crate::access::{KEY_PREFIX, Who, address, cookie, set_cookie};
 use crate::accounts::{self, Failed, MAX_NAME_BYTES};
 use crate::api::{Api, count, limit};
 use crate::proto::wardeon::v1::{
@@ -27,12 +28,6 @@ use crate::proto::wardeon::v1::{
 };
 use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
 use crate::state::now;
-
-/// How the agents of this project introduce themselves. They call every
-/// minute whether they have something to send or not.
-const AGENT: &str = "wardeon-agent/";
-/// Three calls missed.
-const SILENT_AFTER: i64 = 3 * 60 * 1_000_000_000;
 
 /// What somebody did in the console.
 struct Deed<'a> {
@@ -249,19 +244,6 @@ impl AccessService for Api {
     }
 }
 
-/// What an agent last seen like this is doing at `now`.
-fn agent_state(seen: &Seen, now: i64) -> AgentState {
-    if seen.at == 0 {
-        AgentState::NotSeen
-    } else if now.saturating_sub(seen.at) < SILENT_AFTER {
-        AgentState::Reporting
-    } else if seen.client.starts_with(AGENT) {
-        AgentState::Silent
-    } else {
-        AgentState::Quiet
-    }
-}
-
 impl AgentService for Api {
     async fn list_agents(
         &self,
@@ -274,7 +256,7 @@ impl AgentService for Api {
             )));
         }
         let filter = req.filter.to_lowercase();
-        let now = now();
+        let now = Instant::now();
         let mut all: Vec<Agent> = self
             .access
             .agents()
@@ -283,7 +265,7 @@ impl AgentService for Api {
             .map(|(name, added, seen)| Agent {
                 name,
                 added_unix_nanos: added.saturating_mul(1_000_000_000),
-                state: agent_state(&seen, now),
+                state: seen.state(now),
                 last_seen_unix_nanos: seen.at,
                 events: seen.events,
                 client: seen.client,
@@ -344,29 +326,5 @@ impl AgentService for Api {
         let what = format!("removed the agent {}", req.name);
         self.agent_changed(&ctx, "agent-removed", what).await;
         Ok(RemoveAgentResponse {})
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_an_agent_that_should_call_is_silent() {
-        let now = 1_000 * 1_000_000_000;
-        let seen = |ago: i64, client: &str| Seen {
-            at: now - ago * 1_000_000_000,
-            events: 0,
-            client: client.into(),
-        };
-        for (s, want) in [
-            (Seen::default(), AgentState::NotSeen),
-            (seen(5, ""), AgentState::Reporting),
-            (seen(179, "wardeon-agent/0.0.1"), AgentState::Reporting),
-            (seen(181, "wardeon-agent/0.0.1"), AgentState::Silent),
-            (seen(181, "connect-go/1.19"), AgentState::Quiet),
-        ] {
-            assert_eq!(agent_state(&s, now), want, "{s:?}");
-        }
     }
 }

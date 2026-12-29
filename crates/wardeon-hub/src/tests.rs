@@ -47,6 +47,7 @@ struct Running {
     stopped: std::sync::mpsc::Receiver<bool>,
     /// The administrator's session.
     session: String,
+    access: Arc<Access>,
 }
 
 impl Running {
@@ -69,8 +70,9 @@ impl Running {
         let access = Arc::new(Access::open(dir.path()).unwrap());
         let session = access.let_in("gembit");
         let (tx, stopped) = std::sync::mpsc::channel();
+        let known = Arc::clone(&access);
         std::thread::spawn(move || {
-            let ended = settings.and_then(|c| run(c, access, s));
+            let ended = settings.and_then(|c| run(c, known, s));
             if let Err(e) = &ended {
                 eprintln!("the hub ended: {e}");
             }
@@ -87,7 +89,36 @@ impl Running {
             shutdown,
             stopped,
             session,
+            access,
         }
+    }
+
+    /// Lets `agent` call with nothing to send, as each does every minute.
+    fn beat(&self, agent: &str) {
+        let mut b = Batch::new();
+        b.clear(agent);
+        let who = format!("{}user-agent: wardeon-agent/9\r\n", bearer(agent));
+        let res = self.post_as(&who, PUSH, "proto", &b.encode_to_vec());
+        assert!(answer::<pb::PushResponse>(&res).is_ok());
+    }
+
+    /// What the hub said of the agents' calls, oldest first, once it said
+    /// `n` things or after five seconds.
+    fn said(&self, n: usize) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut all = self.search("event.category=host source=wardeon.hub", 20);
+            all.sort_by_key(|e| e.id);
+            if all.len() >= n || Instant::now() > deadline {
+                return all.into_iter().map(|e| e.message).collect();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn agent_state(&self, name: &str) -> Option<pb::AgentState> {
+        let all: pb::ListAgentsResponse = self.call(AGENTS, b"").unwrap();
+        all.agents.iter().find(|a| a.name == name).map(|a| a.state)
     }
 
     /// Sends one HTTP/1.1 request and returns the whole response.
@@ -793,6 +824,87 @@ fn an_agent_with_nothing_to_send_still_says_it_is_there() {
     assert_eq!(state("web-01"), Some(pb::AgentState::NotSeen));
     let s = hub.status();
     assert_eq!((s.batches_received, s.events_stored), (0, 0));
+}
+
+#[test]
+fn an_agent_that_goes_silent_raises_an_alert_and_so_does_its_return() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    hub.beat("web-01");
+    hub.beat("web-02");
+    hub.access.miss("web-01", Duration::from_millis(300));
+    assert_eq!(hub.said(0).len(), 0, "too early");
+    let gone = "The agent web-01 has not called for 3 minutes";
+    assert_eq!(hub.said(1), [gone]);
+    assert_eq!(hub.agent_state("web-01"), Some(pb::AgentState::Silent));
+    assert_eq!(hub.agent_state("web-02"), Some(pb::AgentState::Reporting));
+    let alerts = hub.alerts();
+    let about = |a: &pb::Alert| a.about.iter().map(|f| f.value.clone()).collect::<Vec<_>>();
+    let a = alerts.first().unwrap();
+    assert_eq!(
+        (&*a.title, about(a)),
+        ("Agent went silent", vec!["web-01".to_owned()])
+    );
+
+    hub.beat("web-01");
+    let back = "The agent web-01 calls again, after 3 minutes of silence";
+    assert_eq!(hub.said(2), [gone, back]);
+    assert_eq!(hub.agent_state("web-01"), Some(pb::AgentState::Reporting));
+    assert_eq!(hub.alerts().len(), 2);
+    // An agent that was removed is not missed.
+    hub.access.change(|b| b.remove_agent("web-02")).unwrap();
+    hub.access.miss("web-02", Duration::ZERO);
+    hub.access.miss("web-01", Duration::ZERO);
+    let last = hub.said(3);
+    assert_eq!(last.len(), 3);
+    assert!(last.iter().all(|m| m.contains("web-01")), "{last:?}");
+}
+
+#[test]
+fn an_agent_stopped_while_the_hub_was_down_is_missed_all_the_same() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    for agent in ["web-01", "web-02"] {
+        hub.beat(agent);
+    }
+    hub.access.miss("web-02", Duration::ZERO);
+    assert_eq!(hub.said(1).len(), 1);
+    // Whom to miss is written down once that is told.
+    let calls = dir.path().join("calls");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let kept = || std::fs::read_to_string(&calls).unwrap_or_default();
+    while !kept().contains("web-02 silent") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(kept().contains("web-01 calls\n"), "{}", kept());
+    // And not again for every look at who called.
+    let file = std::fs::File::open(&calls).unwrap();
+    for _ in 0..5 {
+        hub.access.miss("nobody", Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let same = |a: &std::fs::Metadata, b: &std::fs::Metadata| {
+        a.modified().unwrap() == b.modified().unwrap() && a.len() == b.len()
+    };
+    let now = std::fs::metadata(&calls).unwrap();
+    assert!(
+        same(&file.metadata().unwrap(), &now),
+        "it was written again"
+    );
+    assert!(hub.stop(Duration::from_secs(8)));
+
+    let hub = Running::start(&dir);
+    assert_eq!(hub.agent_state("web-01"), Some(pb::AgentState::NotSeen));
+    assert_eq!(hub.agent_state("web-02"), Some(pb::AgentState::Silent));
+    hub.access.miss("web-01", Duration::ZERO);
+    let said = hub.said(2);
+    let gone = "The agent web-01 has not called since the hub started";
+    assert_eq!(said.get(1).map(String::as_str), Some(gone), "{said:?}");
+    // The other was told before; now it is back.
+    hub.beat("web-02");
+    let said = hub.said(3);
+    let back = "The agent web-02 calls again, after 3 minutes of silence";
+    assert_eq!(said.get(2).map(String::as_str), Some(back), "{said:?}");
 }
 
 /// Certificates made for these tests and trusted nowhere.

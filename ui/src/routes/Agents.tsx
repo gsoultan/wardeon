@@ -76,7 +76,7 @@ export default function Agents() {
         )
       ) : (
         <>
-          <Text size="sm" c="dimmed">{count(last.total, 'agent')}. An agent calls every minute, even with nothing to send. Calls and events are counted from when the hub started.</Text>
+          <Text size="sm" c="dimmed">{count(last.total, 'agent')}. An agent calls every minute, even with nothing to send, and one that has not for 3 minutes raises an alert. Events are counted from when the hub started.</Text>
           <AgentTable agents={list.data.pages.flatMap((p) => p.agents)} act={mayChange ? setTask : undefined} />
           {list.hasNextPage && (
             <Group>
@@ -114,7 +114,7 @@ function AgentTable({ agents: rows, act }: { agents: readonly Agent[]; act: ((t:
                 {a.state === AgentState.QUIET && <Text size="sm" c="dimmed">It calls only when it has something to send.</Text>}
               </Table.Td>
               <Table.Td>
-                {a.lastSeenUnixNanos === 0n ? <Text size="sm" c="dimmed">not yet</Text> : <Text size="sm" title={time(a.lastSeenUnixNanos)}>{ago(a.lastSeenUnixNanos)}</Text>}
+                {a.lastSeenUnixNanos === 0n ? <Text size="sm" c="dimmed">{a.state === AgentState.SILENT ? 'not since the hub started' : 'not yet'}</Text> : <Text size="sm" title={time(a.lastSeenUnixNanos)}>{ago(a.lastSeenUnixNanos)}</Text>}
               </Table.Td>
               <Table.Td><Text size="sm">{a.events.toLocaleString()}</Text></Table.Td>
               <Table.Td><Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>{a.client === '' ? '—' : a.client}</Text></Table.Td>

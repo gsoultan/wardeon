@@ -344,23 +344,12 @@ impl Store {
         change: impl FnOnce(&mut Book) -> Result<T, String>,
     ) -> Result<T, Failed> {
         std::fs::create_dir_all(&self.dir).map_err(|e| self.named(&e))?;
-        let owner = std::fs::metadata(&self.dir).map_err(|e| self.named(&e))?;
-        let lock = private(&self.dir.join(LOCK), &owner).map_err(|e| self.named(&e))?;
+        let lock = private(&self.dir.join(LOCK), &self.dir).map_err(|e| self.named(&e))?;
         // Held until it is dropped, or this process ends however it does.
         lock.lock().map_err(|e| self.named(&e))?;
         let mut book = self.read()?;
         let done = change(&mut book).map_err(Failed::Asked)?;
-        let new = self.dir.join("access.new");
-        // What a crash left would keep its owner and mode.
-        let _ = std::fs::remove_file(&new);
-        let written = private(&new, &owner).and_then(|mut f| {
-            f.write_all(book.text().as_bytes())?;
-            f.sync_all()?;
-            std::fs::rename(&new, self.path())?;
-            // So that the new name survives a power cut too.
-            File::open(&self.dir)?.sync_all()
-        });
-        written.map_err(|e| self.named(&e))?;
+        replace(&self.dir, FILE, &book.text()).map_err(|e| self.named(&e))?;
         Ok(done)
     }
 
@@ -371,6 +360,23 @@ impl Store {
     fn message(&self, e: &dyn std::fmt::Display) -> String {
         format!("{}: {e}", self.path().display())
     }
+}
+
+/// Replaces the file `name` in `dir` by one that says `text`, whole or not
+/// at all. Only the owner of `dir` can read it.
+///
+/// # Errors
+/// If it cannot be written. Then it is as it was.
+pub fn replace(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+    let new = dir.join(format!("{name}.new"));
+    // What a crash left would keep its owner and mode.
+    let _ = std::fs::remove_file(&new);
+    let mut f = private(&new, dir)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&new, dir.join(name))?;
+    // So that the new name survives a power cut too.
+    File::open(dir)?.sync_all()
 }
 
 #[cfg(unix)]
@@ -387,8 +393,9 @@ fn inode(_: &std::fs::Metadata) -> u64 {
 /// whoever `folder` belongs to: an administrator runs the command line as
 /// root, and the hub, which does not run as root, must still read it.
 #[cfg(unix)]
-fn private(path: &Path, folder: &std::fs::Metadata) -> io::Result<File> {
+fn private(path: &Path, folder: &Path) -> io::Result<File> {
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, fchown};
+    let folder = std::fs::metadata(folder)?;
     let mut o = OpenOptions::new();
     let f = o.create(true).truncate(false).write(true);
     let f = f.mode(0o600).open(path)?;
@@ -400,7 +407,7 @@ fn private(path: &Path, folder: &std::fs::Metadata) -> io::Result<File> {
 }
 
 #[cfg(not(unix))]
-fn private(path: &Path, _: &std::fs::Metadata) -> io::Result<File> {
+fn private(path: &Path, _: &Path) -> io::Result<File> {
     let mut o = OpenOptions::new();
     o.create(true).truncate(false).write(true).open(path)
 }

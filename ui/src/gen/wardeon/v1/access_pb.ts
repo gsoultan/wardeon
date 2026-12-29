@@ -200,7 +200,8 @@ export type Agent = Message<"wardeon.v1.Agent"> & {
   state: AgentState;
 
   /**
-   * When it last called; 0 if it has not since the hub started.
+   * When it last called; 0 if the hub does not know, because it has not
+   * since the hub started.
    *
    * @generated from field: int64 last_seen_unix_nanos = 4;
    */
@@ -443,7 +444,8 @@ export enum AgentState {
   UNSPECIFIED = 0,
 
   /**
-   * It has not called since the hub started.
+   * It has not called since the hub started, at most 3 minutes ago if it is
+   * one that should have.
    *
    * @generated from enum value: AGENT_STATE_NOT_SEEN = 1;
    */
@@ -458,7 +460,7 @@ export enum AgentState {
 
   /**
    * A Wardeon agent that has not. It calls every minute even with nothing
-   * to send, so it is stopped or cut off.
+   * to send, so it is stopped or cut off. The hub raises an alert about it.
    *
    * @generated from enum value: AGENT_STATE_SILENT = 3;
    */
