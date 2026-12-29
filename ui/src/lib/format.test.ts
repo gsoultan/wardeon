@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from 'bun:test'
-import { bytes, count, searchFor, since } from './format'
+import { ago, bytes, count, searchFor, since } from './format'
+
+test('how long ago is said in the largest unit that fits', () => {
+  const now = 1_000_000_000_000
+  const said = (s: number) => ago(BigInt(now - s * 1000) * 1_000_000n, now)
+  expect([0, 59, 60, 150, 3600, 86_399, 200_000].map(said)).toEqual([
+    'less than a minute ago', 'less than a minute ago', '1 minute ago', '2 minutes ago', '1 hour ago', '23 hours ago', '2 days ago',
+  ])
+  // The hub's clock may be ahead of this one.
+  expect(said(-30)).toBe('less than a minute ago')
+})
 
 test('a search for a clicked value cannot be anything but that value', () => {
   expect(searchFor('source.ip', '203.0.113.7')).toBe('source.ip = "203.0.113.7"')

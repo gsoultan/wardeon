@@ -56,9 +56,9 @@ the hub from 128 MiB resident at full speed to 80 MiB.
 
 ## Consequences
 
-- TalusDB is not on crates.io, so it is pinned to a commit. That commit is
-  TalusDB PR 25, which fixes a crash found here: more field names than a
+- TalusDB is not on crates.io, so it is pinned to a commit. It must be one
+  with TalusDB PR 25, which fixes a crash found here: more field names than a
   block holds stopped the database for good.
 - Its compression (zstd) builds C code, so building the hub needs a C
-  compiler. The agent stays pure Rust.
+  compiler. (Since ADR 0006 the agent needs one too.)
 - Text in a search matches capitals as written.

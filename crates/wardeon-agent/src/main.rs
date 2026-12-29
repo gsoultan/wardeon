@@ -19,11 +19,13 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod files;
 mod journald;
 mod state;
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,8 @@ use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
+use kinetio_http::tls::ClientConfig;
+use wardeon_core::service::{self, BAD_SETTINGS};
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -55,9 +59,17 @@ const GATHER: Duration = Duration::from_millis(10);
 /// batches in between, and when the agent stops.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 
+/// How long an agent that stops waits for the changes to files that the hub
+/// has taken to be saved, or they are told again when it starts.
+const LAST_SAVE: Duration = Duration::from_secs(1);
+
 /// A batch never grows past this, well under the hub's 1 MiB limit; sources
 /// wait while the next batch is full.
 pub(crate) const MAX_BATCH_BYTES: usize = 768 * 1024;
+
+/// An agent with nothing to send says that it is there this often. The hub
+/// calls one silent that has not for three times as long.
+const BEAT: Duration = Duration::from_secs(60);
 
 /// Waits between retries when the hub does not take a batch.
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -77,6 +89,8 @@ pub(crate) struct Pending {
     files: Vec<Option<Position>>,
     /// The journal cursor after the last entry in `batch`.
     pub(crate) cursor: String,
+    /// How many integrity events there have been, with those in `batch`.
+    pub(crate) integrity: u64,
 }
 
 /// Shared between the shipping loop and the journal thread.
@@ -86,6 +100,12 @@ pub(crate) struct Shared {
     /// room can go on.
     pub(crate) room: Condvar,
     pub(crate) stop: AtomicBool,
+    /// How many integrity events the hub has taken.
+    pub(crate) integrity_taken: AtomicU64,
+    /// Says that it has taken more.
+    taken: Sender<()>,
+    /// Whether there is a change to files that is not saved yet.
+    pub(crate) integrity_unsaved: AtomicBool,
     /// Wakes the shipping loop: there is something in `pending`, or it is
     /// time to stop. One unread wake is enough, so a full channel is fine.
     pub(crate) wake: Sender<()>,
@@ -97,24 +117,44 @@ pub(crate) fn lock(m: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn main() -> io::Result<()> {
+fn main() -> ExitCode {
     if std::env::args().any(|a| a == "--version") {
         println!("wardeon-agent {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
-    let config = Config::from_env()?;
+    let ready = Config::from_env().and_then(|c| Ok((connect(&c)?, c)));
+    let (ended, code) = match ready {
+        Ok((channel, config)) => (start(channel, config), ExitCode::FAILURE),
+        Err(e) => (Err(e), ExitCode::from(BAD_SETTINGS)),
+    };
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wardeon-agent: {e}");
+            code
+        }
+    }
+}
+
+/// Runs the agent until a signal stops it.
+fn start(channel: Channel, config: Config) -> io::Result<()> {
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener and not a thread that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;
     let (wake, woken) = mpsc::channel(1);
+    let (taken, taking) = mpsc::channel(1);
     let shared = Arc::new(Shared {
         pending: Mutex::new(Pending {
             batch: Batch::new(),
             files: vec![None; config.files.len()],
             cursor: String::new(),
+            integrity: 0,
         }),
         room: Condvar::new(),
         stop: AtomicBool::new(false),
+        integrity_taken: AtomicU64::new(0),
+        taken,
+        integrity_unsaved: AtomicBool::new(false),
         wake,
     });
     let stop = Arc::clone(&shared);
@@ -133,11 +173,16 @@ fn main() -> io::Result<()> {
         })?;
     let state = State::load(config.state.as_deref());
     eprintln!(
-        "wardeon-agent {} shipping {} file(s){} to {} as {}",
+        "wardeon-agent {} shipping {} file(s){}{} to {} as {}",
         env!("CARGO_PKG_VERSION"),
         config.files.len(),
         if config.journald {
             " and the journal"
+        } else {
+            ""
+        },
+        if config.integrity.is_some() {
+            " and changes to files that matter"
         } else {
             ""
         },
@@ -147,19 +192,52 @@ fn main() -> io::Result<()> {
     if config.journald {
         journald::spawn(Arc::clone(&shared), &config, state.cursor())?;
     }
-    kinetio::try_block_on(run(shared, woken, config, state))?
+    if let Some(scope) = &config.integrity {
+        files::spawn(Arc::clone(&shared), &config, scope.clone(), taking)?;
+    }
+    // The hub may be away: the agent is up all the same, and waits for it.
+    if let Err(e) = service::ready() {
+        eprintln!("wardeon-agent: cannot tell systemd that the agent is up: {e}");
+    }
+    kinetio::try_block_on(run(channel, shared, woken, config, state))?
+}
+
+/// The way to the hub, not yet open.
+fn connect(config: &Config) -> io::Result<Channel> {
+    let named = |e: &dyn std::fmt::Display, what: &str| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("{what}: {e}"))
+    };
+    let tls = match &config.ca {
+        _ if config.hub.starts_with("http://") => None,
+        Some(path) => {
+            let file = path.display().to_string();
+            let pem = std::fs::read_to_string(path).map_err(|e| named(&e, &file))?;
+            Some(ClientConfig::with_roots_pem(&pem).map_err(|e| named(&e, &file))?)
+        }
+        None => Some(ClientConfig::system().map_err(|e| {
+            named(
+                &e,
+                "no certificates to check the hub's with; set WARDEON_AGENT_CA",
+            )
+        })?),
+    };
+    let agent = concat!("wardeon-agent/", env!("CARGO_PKG_VERSION"));
+    Channel::lazy(&config.hub, tls)
+        .with_timeout(Duration::from_secs(10))
+        .max_message_size(1024 * 1024)
+        .with_metadata("user-agent", agent)
+        .and_then(|c| c.with_metadata("authorization", &format!("Bearer {}", config.key)))
+        .map_err(|e| named(&e.message(), "WARDEON_AGENT_KEY"))
 }
 
 /// Reads sources and ships batches until stopped.
 async fn run(
+    channel: Channel,
     shared: Arc<Shared>,
     mut woken: Receiver<()>,
     config: Config,
     mut state: State,
 ) -> io::Result<()> {
-    let channel = Channel::lazy(&config.hub, None)
-        .with_timeout(Duration::from_secs(10))
-        .max_message_size(1024 * 1024);
     let mut files: Vec<Followed> = config
         .files
         .iter()
@@ -182,8 +260,13 @@ async fn run(
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);
     let mut inflight = Batch::new();
+    inflight.clear(&config.name);
+    // At once the first time, so a wrong key is known at the start and not
+    // when something happens.
+    let mut beat_at = Instant::now();
     let mut inflight_files: Vec<Option<Position>> = vec![None; files.len()];
     let mut inflight_cursor = String::new();
+    let mut inflight_integrity = 0;
     let mut retry_at: Option<Instant> = None;
     let mut backoff = RETRY_MIN;
     let mut save_at: Option<Instant> = None;
@@ -209,24 +292,39 @@ async fn run(
                 p.batch.clear(&config.name);
                 inflight_files.clone_from(&p.files);
                 inflight_cursor.clone_from(&p.cursor);
+                inflight_integrity = p.integrity;
                 drop(p);
                 shared.room.notify_all();
             }
         }
-        let may_send = retry_at.is_none_or(|t| Instant::now() >= t);
-        if !inflight.is_empty() && may_send {
+        let now = Instant::now();
+        let due = !inflight.is_empty() || (now >= beat_at && !stopping);
+        if due && retry_at.is_none_or(|t| now >= t) {
             sent_at = Some(Instant::now());
             match channel
                 .unary::<Batch, PushResponse>("/wardeon.v1.IngestService/Push", &inflight)
                 .await
             {
                 Ok(res) if res.accepted == inflight.len() => {
-                    state.took(&config.files, &inflight_files, &inflight_cursor);
-                    save_at.get_or_insert(Instant::now() + SAVE_AFTER);
-                    inflight.clear(&config.name);
-                    retry_at = None;
+                    if retry_at.take().is_some() {
+                        eprintln!("wardeon-agent: the hub takes events again");
+                    }
                     backoff = RETRY_MIN;
-                    continue;
+                    beat_at = Instant::now() + BEAT;
+                    if inflight.is_empty() {
+                        sent_at = None;
+                    } else {
+                        state.took(&config.files, &inflight_files, &inflight_cursor);
+                        let before = shared
+                            .integrity_taken
+                            .swap(inflight_integrity, Ordering::Release);
+                        if before != inflight_integrity {
+                            let _ = shared.taken.try_send(());
+                        }
+                        save_at.get_or_insert(Instant::now() + SAVE_AFTER);
+                        inflight.clear(&config.name);
+                        continue;
+                    }
                 }
                 Ok(res) => {
                     eprintln!(
@@ -240,7 +338,8 @@ async fn run(
                 Err(status) => {
                     if retry_at.is_none() {
                         eprintln!(
-                            "wardeon-agent: the hub did not take a batch ({}); retrying",
+                            "wardeon-agent: {} takes no events: {}; trying again",
+                            config.hub,
                             status.message()
                         );
                     }
@@ -254,6 +353,16 @@ async fn run(
             // from the saved positions next time.
             if save_at.is_some() {
                 state.save();
+            }
+            // Only what the hub has taken is saved.
+            let sent = lock(&shared.pending).integrity;
+            let taken = shared.integrity_taken.load(Ordering::Acquire) == sent;
+            let until = Instant::now() + LAST_SAVE;
+            while taken
+                && shared.integrity_unsaved.load(Ordering::Acquire)
+                && Instant::now() < until
+            {
+                kinetio::time::sleep(Duration::from_millis(5)).await;
             }
             return Ok(());
         }
@@ -274,9 +383,7 @@ async fn run(
             until = until.min(Instant::now() + idle);
             idle = (idle * 2).min(IDLE_MAX);
         }
-        if let Some(t) = retry_at {
-            until = until.min(t);
-        }
+        until = until.min(retry_at.unwrap_or(beat_at));
         // With no room, a change is no reason to wake: only the hub is.
         let full = watch.any();
         let changed = async {

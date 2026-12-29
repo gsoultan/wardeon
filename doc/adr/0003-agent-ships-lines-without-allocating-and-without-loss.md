@@ -63,7 +63,7 @@ when the hub restarts.
 
 ## Consequences
 
-- The watcher is in kinetio PR 29 and not in a release yet, so the workspace
+- The watcher is on kinetio's main and not in a release yet, so the workspace
   patches kinetio to that commit. Once it is released the patch goes.
 - On systems without inotify the agent looks every 100 ms.
 - JSON clients cannot push; they read through `HubService` instead.

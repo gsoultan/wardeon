@@ -6,8 +6,10 @@
 //! rather than being replaced quietly.
 
 use std::io;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
+use wardeon_agent::integrity::Scope;
 use wardeon_agent::tail::Start;
 
 /// Most files one agent follows. Each costs one 64 KiB buffer and two
@@ -18,21 +20,98 @@ pub const MAX_FILES: usize = 256;
 const DEFAULT_MAX_LINE: usize = 16 * 1024;
 const MAX_MAX_LINE: usize = 1024 * 1024;
 
+/// More than any key the hub gives.
+const MAX_KEY_BYTES: usize = 256;
+
 pub struct Config {
     /// The hub, as `http://host:port`.
     pub hub: String,
     /// The name this host's events carry.
     pub name: String,
+    /// What the hub knows this agent by.
+    pub key: String,
+    /// Certificates to trust instead of the system's, in PEM.
+    pub ca: Option<PathBuf>,
     pub files: Vec<PathBuf>,
     pub journald: bool,
     pub start: Start,
     pub max_line: usize,
     /// Where positions are saved; `None` to save nothing.
     pub state: Option<PathBuf>,
+    /// The files whose integrity is checked; `None` to check none.
+    pub integrity: Option<Scope>,
+    /// Where what they were like is saved; `None` to save nothing.
+    pub baseline: Option<PathBuf>,
 }
+
+/// What is checked unless the settings say otherwise: how the host is set
+/// up, the programs it runs, how it starts, and the ways to stay on it that
+/// attackers use most. A part that is `*` is any one name.
+pub const INTEGRITY_PATHS: &str = "/etc,/usr/bin,/usr/sbin,/usr/local/bin,/usr/local/sbin,/bin,\
+/sbin,/boot,/usr/lib/systemd/system,/root/.ssh,/home/*/.ssh,/var/spool/cron";
+
+/// What is in those and changes by itself.
+pub const INTEGRITY_SKIP: &str =
+    "/etc/adjtime,/etc/mtab,/etc/cups/subscriptions.conf,/boot/grub/grubenv";
+
+/// Most paths to check or to skip.
+const MAX_PATHS: usize = 64;
 
 fn bad(name: &str, why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("{name}: {why}"))
+}
+
+/// A setting that is on or off, or not set.
+fn on_off(name: &str, get: &impl Fn(&str) -> Option<String>) -> io::Result<Option<bool>> {
+    match get(name).as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("on" | "true" | "1") => Ok(Some(true)),
+        Some("off" | "false" | "0") => Ok(Some(false)),
+        Some(v) => Err(bad(name, format!("must be on or off, got {v:?}"))),
+    }
+}
+
+/// Whether the hub at `url` is on this host.
+fn loopback(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // `user@host`: what is before the @ is not where it goes.
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
+/// A setting that is a list of absolute paths.
+fn paths(
+    name: &str,
+    default: &str,
+    max: usize,
+    get: &impl Fn(&str) -> Option<String>,
+) -> io::Result<Vec<PathBuf>> {
+    let listed = get(name);
+    let parts = listed.as_deref().unwrap_or(default).split(',');
+    let paths: Vec<PathBuf> = parts
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if paths.len() > max {
+        return Err(bad(name, format!("at most {max}, got {}", paths.len())));
+    }
+    if let Some(p) = paths.iter().find(|p| !p.is_absolute()) {
+        let why = format!("paths must be absolute, got {}", p.display());
+        return Err(bad(name, why));
+    }
+    if let Some(p) = paths.iter().find(|p| p.iter().any(|c| c == "..")) {
+        return Err(bad(
+            name,
+            format!("paths must not go up, got {}", p.display()),
+        ));
+    }
+    Ok(paths)
 }
 
 impl Config {
@@ -50,41 +129,55 @@ impl Config {
                 format!("must start with http:// or https://, got {hub:?}"),
             ));
         }
+        let insecure = on_off("WARDEON_AGENT_INSECURE_HTTP", &get)?.unwrap_or(false);
+        if hub.starts_with("http://") && !loopback(&hub) && !insecure {
+            return Err(bad(
+                "WARDEON_AGENT_HUB",
+                format!(
+                    "{hub} is another machine without TLS, so anybody between here and there \
+                     could read this host's logs and its key; use https://, or set \
+                     WARDEON_AGENT_INSECURE_HTTP=on if the network itself is private and encrypted"
+                ),
+            ));
+        }
+        let key = get("WARDEON_AGENT_KEY").unwrap_or_default();
+        let key = key.trim().to_owned();
+        if key.is_empty() || key.len() > MAX_KEY_BYTES || !key.bytes().all(|b| b.is_ascii_graphic())
+        {
+            // The value itself is not repeated: it may be most of a key.
+            return Err(bad(
+                "WARDEON_AGENT_KEY",
+                "must be the key the hub gave this agent; get one on the console's Agents page, \
+                 or with `wardeon-hub agent add NAME` on the hub's host"
+                    .into(),
+            ));
+        }
+        let ca = get("WARDEON_AGENT_CA")
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| PathBuf::from(v.trim()));
         let name = get("WARDEON_AGENT_NAME")
             .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let files: Vec<PathBuf> = get("WARDEON_AGENT_FILES")
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .collect();
-        if files.len() > MAX_FILES {
-            return Err(bad(
-                "WARDEON_AGENT_FILES",
-                format!("at most {MAX_FILES} files, got {}", files.len()),
-            ));
-        }
-        if let Some(p) = files.iter().find(|p| !p.is_absolute()) {
-            return Err(bad(
-                "WARDEON_AGENT_FILES",
-                format!("paths must be absolute, got {}", p.display()),
-            ));
-        }
-        let journald = match get("WARDEON_AGENT_JOURNALD").as_deref().map(str::trim) {
-            None | Some("") => std::path::Path::new("/run/systemd/journal").exists(),
-            Some("on" | "true" | "1") => true,
-            Some("off" | "false" | "0") => false,
-            Some(v) => {
-                return Err(bad(
-                    "WARDEON_AGENT_JOURNALD",
-                    format!("must be on or off, got {v:?}"),
-                ));
-            }
+        let files = paths("WARDEON_AGENT_FILES", "", MAX_FILES, &get)?;
+        let integrity = Scope {
+            paths: paths(
+                "WARDEON_AGENT_INTEGRITY_PATHS",
+                INTEGRITY_PATHS,
+                MAX_PATHS,
+                &get,
+            )?,
+            skip: paths(
+                "WARDEON_AGENT_INTEGRITY_SKIP",
+                INTEGRITY_SKIP,
+                MAX_PATHS,
+                &get,
+            )?,
         };
+        let checks = on_off("WARDEON_AGENT_INTEGRITY", &get)?.unwrap_or(true);
+        let journald = on_off("WARDEON_AGENT_JOURNALD", &get)?
+            .unwrap_or_else(|| std::path::Path::new("/run/systemd/journal").exists());
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
             None | Some("" | "end") => Start::End,
             Some("beginning") => Start::Beginning,
@@ -112,14 +205,19 @@ impl Config {
             Some(v) => Some(PathBuf::from(v.trim())),
             None => Some(PathBuf::from("/var/lib/wardeon-agent/positions")),
         };
+        let baseline = state.as_ref().map(|p| p.with_file_name("baseline"));
         Ok(Config {
             hub,
             name,
+            key,
+            ca,
             files,
             journald,
             start,
             max_line,
             state,
+            integrity: checks.then_some(integrity),
+            baseline,
         })
     }
 }
@@ -131,6 +229,7 @@ mod tests {
     fn with(pairs: &[(&str, &str)]) -> io::Result<Config> {
         let owned: Vec<(String, String)> = pairs
             .iter()
+            .chain(&[("WARDEON_AGENT_KEY", "wardeon_agent_1")])
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         Config::from(move |k| owned.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
@@ -157,12 +256,67 @@ mod tests {
     }
 
     #[test]
+    fn integrity_is_checked_unless_turned_off_and_paths_must_make_sense() {
+        let scope = |pairs| with(pairs).map(|c| c.integrity);
+        let default = scope(&[]).ok().flatten().unwrap_or_default();
+        assert!(default.paths.contains(&"/home/*/.ssh".into()));
+        assert!(default.skip.contains(&"/etc/mtab".into()));
+        assert_eq!(default.paths.len(), 12);
+        let off = scope(&[("WARDEON_AGENT_INTEGRITY", "off")]);
+        assert!(off.is_ok_and(|s| s.is_none()));
+        let one = scope(&[("WARDEON_AGENT_INTEGRITY_PATHS", " /srv/www ")]);
+        let one = one.ok().flatten().unwrap_or_default();
+        assert_eq!(one.paths, [PathBuf::from("/srv/www")]);
+        for wrong in ["etc", "/srv/../etc"] {
+            for name in ["PATHS", "SKIP"] {
+                let name = format!("WARDEON_AGENT_INTEGRITY_{name}");
+                let e = with(&[(&name, wrong)]).err().map(|e| e.to_string());
+                assert!(e.is_some_and(|e| e.contains(&name)), "{name} {wrong}");
+            }
+        }
+    }
+
+    /// Whoever can read the key can send events as this host.
+    #[test]
+    fn the_key_does_not_cross_a_network_in_the_clear() {
+        for near in [
+            "http://127.0.0.1:7880",
+            "http://127.8.8.8",
+            "http://localhost:7880/",
+            "http://[::1]:7880",
+            "https://hub.example.com",
+        ] {
+            assert!(with(&[("WARDEON_AGENT_HUB", near)]).is_ok(), "{near}");
+        }
+        for far in [
+            "http://hub.example.com:7880",
+            "http://10.0.0.5:7880",
+            "http://localhost.example.com",
+            "http://127.0.0.1@evil.example:80",
+            "http://127.0.0.1:80@evil.example",
+            "http://evil.example?@localhost",
+            "http://evil.example#@localhost",
+            "http://[2001:db8::1]:7880",
+            "http://",
+        ] {
+            let e = with(&[("WARDEON_AGENT_HUB", far)]).err();
+            let e = e.map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains("without TLS"), "{far}: {e}");
+            let on = ("WARDEON_AGENT_INSECURE_HTTP", "on");
+            assert!(with(&[("WARDEON_AGENT_HUB", far), on]).is_ok(), "{far}");
+        }
+    }
+
+    #[test]
     fn unusable_values_stop_the_agent() {
         for (k, v) in [
             ("WARDEON_AGENT_HUB", "127.0.0.1:7880"),
             ("WARDEON_AGENT_JOURNALD", "maybe"),
             ("WARDEON_AGENT_START", "middle"),
             ("WARDEON_AGENT_MAX_LINE", "10"),
+            ("WARDEON_AGENT_KEY", ""),
+            ("WARDEON_AGENT_KEY", "two words"),
+            ("WARDEON_AGENT_INSECURE_HTTP", "perhaps"),
         ] {
             assert!(with(&[(k, v)]).is_err(), "{k}={v} was accepted");
         }

@@ -545,6 +545,17 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             });
             return Ok(tests);
         }
+        "wardeon" => {
+            tests.push(match service.as_str() {
+                "hub" => source_is(&["wardeon.hub"]),
+                "integrity" => source_is(&["wardeon.integrity"]),
+                _ => {
+                    let text = "for Wardeon's own events the service is `hub` or `integrity`";
+                    return err(l.line, text);
+                }
+            });
+            return Ok(tests);
+        }
         other => {
             return err(
                 l.line,

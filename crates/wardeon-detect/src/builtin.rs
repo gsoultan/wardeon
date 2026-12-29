@@ -19,9 +19,11 @@ const FILES: &[(&str, &str)] = files![
     "accounts.yml",
     "commands.yml",
     "gateon.yml",
+    "integrity.yml",
     "privilege.yml",
     "ssh.yml",
     "system.yml",
+    "wardeon.yml",
     "web.yml",
 ];
 
@@ -49,7 +51,7 @@ mod tests {
             .map(|i| (&i.title, &i.state, i.attack_tests, i.benign_tests))
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
-        assert!(set.infos().len() >= 38);
+        assert!(set.infos().len() >= 65);
         let loud: Vec<_> = set
             .infos()
             .iter()
@@ -72,7 +74,7 @@ mod tests {
             .filter(|i| !i.raises && i.level > wardeon_core::Severity::Info)
             .map(|i| i.title.as_str())
             .collect();
-        assert_eq!(quiet, ["SSH login failed"]);
+        assert_eq!(quiet, ["SSH login failed", "Sign-in to the console failed"]);
     }
 
     #[test]

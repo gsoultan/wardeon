@@ -2,17 +2,24 @@
 // SPDX-License-Identifier: MIT
 
 //! Once warm, reading a line from a file or the journal and adding it to a
-//! batch allocates nothing. Counted with a global
-//! allocator, which is the only unsafe code in the workspace and exists
-//! only in this test.
+//! batch allocates nothing, and neither does finding out how a file changed
+//! and saying so. Counted with a global allocator, which is the only unsafe
+//! code in the workspace and exists only in this test.
 
-#![allow(unsafe_code, missing_docs, clippy::unwrap_used)]
+#![allow(
+    unsafe_code,
+    missing_docs,
+    clippy::unwrap_used,
+    clippy::indexing_slicing
+)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
+use wardeon_agent::integrity::{Checker, Host, Scope};
 use wardeon_agent::journal::Reader;
 use wardeon_agent::tail::{Start, Tail};
 use wardeon_agent::watch::Watch;
@@ -154,4 +161,46 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     });
     assert_eq!(n, 0, "reading the journal allocated {n} times");
     assert_eq!(entries, 105 * 90);
+}
+
+/// Puts what a [`Checker`] says into a batch.
+struct Told(Batch, usize);
+
+impl Host for Told {
+    fn watch(&mut self, _: &Path) {}
+    fn send(&mut self, event: &Event) {
+        self.0.push(event);
+        self.1 += 1;
+    }
+    fn rest(&mut self) {}
+}
+
+#[test]
+fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
+    let dir = std::env::temp_dir().join(format!("wardeon-alloc-files-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let files = ["passwd", "group"].map(|f| dir.join(f));
+    for f in &files {
+        std::fs::write(f, "root").unwrap();
+    }
+    let scope = Scope {
+        paths: vec![dir.clone()],
+        skip: vec![PathBuf::from("/etc/mtab")],
+    };
+    let mut checker = Checker::new("web-01", scope, None).unwrap();
+    let mut told = Told(Batch::new(), 0);
+    checker.scan(&mut told);
+    told.1 = 0;
+    let n = allocs(|i| {
+        ON.set(false);
+        std::fs::write(&files[0], b"x".repeat(i * 1000)).unwrap();
+        ON.set(true);
+        told.0.clear("web-01");
+        for f in &files {
+            checker.check(f, &mut told);
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(n, 0, "looking at files allocated {n} times");
+    assert_eq!(told.1, 105);
 }

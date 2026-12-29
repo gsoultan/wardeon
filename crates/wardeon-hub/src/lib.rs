@@ -11,11 +11,17 @@
 
 #![forbid(unsafe_code)]
 
+mod access;
+mod access_api;
+mod accounts;
 mod alerts;
 mod api;
+mod cli;
 mod config;
+mod console;
 mod events;
 mod ingest;
+mod secret;
 mod state;
 #[cfg(test)]
 mod testing;
@@ -23,16 +29,23 @@ mod testing;
 mod tests;
 
 use std::io;
+use std::net::ToSocketAddrs as _;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use kinetio_http::grpc::Routes;
+use kinetio_http::tls::ServerConfig;
 use kinetio_http::{Config, Request, Router, Server, Shutdown, routing::get};
 
+use access::{Access, Guard};
 use api::Api;
-pub use config::Settings;
-use proto::wardeon::v1::{DetectionServiceServer, HubServiceServer};
+pub use cli::{HELP, run as command};
+pub use config::{Settings, TlsFiles};
+use proto::wardeon::v1::{
+    AccessServiceServer, AgentServiceServer, DetectionServiceServer, HubServiceServer,
+};
 use state::Shared;
 
 /// The code `build.rs` generates from `proto/`. Generated, so the
@@ -76,6 +89,12 @@ fn config() -> Config {
 /// If a folder or the address cannot be used, or a store failed while the
 /// hub ran.
 pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
+    let access = Arc::new(Access::open(&settings.data)?);
+    run(settings, access, shutdown)
+}
+
+/// The hub in `settings`, for those `access` knows.
+fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Result<()> {
     // TalusDB reads and compacts on this pool. One thread, so a long search
     // or a compaction leaves the other core to the gateway. Fails only if
     // the pool is already set, as in the second of two tests.
@@ -84,11 +103,26 @@ pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
         .build_global();
     let (listen, workers) = (settings.listen.clone(), settings.workers);
     let shared = Arc::new(Shared::open(settings, state::now())?);
-    let server = Server::bind(&listen)?
+    let mut server = Server::bind(&listen)?
         .workers(workers)
         .config(config())
         .with_shutdown(shutdown.clone());
-    let (ingest, taker) = ingest::start(Arc::clone(&shared), shutdown)?;
+    if let Some(t) = &shared.settings.tls {
+        server = server.with_tls(Arc::new(tls(t)?));
+    } else if !loopback(&listen) {
+        eprintln!(
+            "wardeon-hub: listening on {listen} without TLS, so passwords and keys cross the \
+             network as they are; set WARDEON_HUB_TLS_CERT and WARDEON_HUB_TLS_KEY, or keep the \
+             hub on 127.0.0.1 behind Gateon"
+        );
+    }
+    if !console::is_built_in() {
+        eprintln!("wardeon-hub: this build has no console in it; it serves the API only");
+    }
+    if !access.has_accounts() {
+        eprintln!("wardeon-hub: nobody can sign in yet; run `wardeon-hub account add NAME`");
+    }
+    let (ingest, taker) = ingest::start(Arc::clone(&shared), Arc::clone(&access), shutdown)?;
     eprintln!(
         "wardeon-hub {} listening on {listen} with {workers} worker(s), {} rules and {} events in {}",
         env!("CARGO_PKG_VERSION"),
@@ -96,16 +130,24 @@ pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
         shared.events.stats().file_rows + shared.events.stats().memory_rows,
         shared.settings.data.display(),
     );
-    let api = Api::new(Arc::clone(&shared));
-    let served = server.serve(move |_core| {
+    let api = Api::new(Arc::clone(&shared), Arc::clone(&access), ingest.clone());
+    let served = server.serve(move |core| {
+        // Called once the core listens.
+        if core == 0
+            && let Err(e) = wardeon_core::service::ready()
+        {
+            eprintln!("wardeon-hub: cannot tell systemd that the hub is up: {e}");
+        }
         let plain = Router::new()
             .route("/healthz", get(healthz))
-            .route("/version", get(version));
+            .fallback(console::serve);
         Routes::new()
             .max_message_size(MAX_MESSAGE_BYTES)
-            .add_service(HubServiceServer(api.clone()))
-            .add_service(DetectionServiceServer(api.clone()))
-            .add_service(ingest.clone())
+            .add_service(Guard::new(HubServiceServer(api.clone()), &access))
+            .add_service(Guard::new(DetectionServiceServer(api.clone()), &access))
+            .add_service(Guard::new(AgentServiceServer(api.clone()), &access))
+            .add_service(Guard::new(AccessServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain)
     });
     taker.stop();
@@ -116,10 +158,32 @@ pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
     Ok(())
 }
 
-async fn healthz(_req: Request<'_>) -> &'static str {
-    "ok"
+/// The certificate and key to serve with, naming the file if one is no
+/// good.
+fn tls(files: &TlsFiles) -> io::Result<ServerConfig> {
+    let read = |p: &Path| {
+        std::fs::read_to_string(p)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))
+    };
+    let (cert, key) = (read(&files.cert)?, read(&files.key)?);
+    ServerConfig::from_pem(&cert, &key)
+        .and_then(|c| c.alpn(&[b"h2", b"http/1.1"]))
+        .map_err(|e| {
+            let (cert, key) = (files.cert.display(), files.key.display());
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("cannot serve with {cert} and {key}: {e}"),
+            )
+        })
 }
 
-async fn version(_req: Request<'_>) -> &'static str {
-    env!("CARGO_PKG_VERSION")
+/// Whether only this host can reach `listen`.
+fn loopback(listen: &str) -> bool {
+    listen
+        .to_socket_addrs()
+        .is_ok_and(|mut a| a.all(|a| a.ip().is_loopback()))
+}
+
+async fn healthz(_req: Request<'_>) -> &'static str {
+    "ok"
 }

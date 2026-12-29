@@ -1,0 +1,291 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! `wardeon-hub account` and `wardeon-hub agent`: who may use the hub, from
+//! a shell on its host.
+//!
+//! This is how the first account is made. There is no page that lets
+//! whoever finds a new hub first take it over: making an account needs the
+//! right to write in the hub's folder. A running hub notices within a
+//! second.
+
+use std::io::{self, BufRead, Write};
+
+use crate::access::KEY_PREFIX;
+use crate::accounts::{Account, Agent, Failed, Role, Store};
+use crate::config::Settings;
+use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
+use crate::state;
+
+/// What `wardeon-hub --help` says.
+pub const HELP: &str = "\
+wardeon-hub                              run the hub
+wardeon-hub account add NAME [--viewer]  add an account for the console, and print its password
+wardeon-hub account password NAME        give an account another password, and print it
+wardeon-hub account remove NAME
+wardeon-hub account list
+wardeon-hub agent add NAME               add an agent or a gateway, and print its key
+wardeon-hub agent key NAME               give an agent another key, and print it
+wardeon-hub agent remove NAME
+wardeon-hub agent list
+wardeon-hub --version
+
+An account may see and change everything, or with --viewer only see it.
+With --password-stdin, `account add` and `account password` read the password from the first line
+of standard input instead of making one.
+
+The hub's settings are environment variables; see the README. WARDEON_HUB_DATA names the folder
+all of this is kept in, /var/lib/wardeon if unset.
+";
+
+fn wrong(why: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, why.into())
+}
+
+/// Runs the command in `args`, which follow the program's name. Prints only
+/// what was asked for on `out`, so a script can take it, and the rest on
+/// `aside`.
+///
+/// # Errors
+/// If there is no such command, it makes no sense, or the file cannot be
+/// changed.
+pub fn run(
+    args: &[&str],
+    settings: &Settings,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    aside: &mut dyn Write,
+) -> io::Result<()> {
+    let store = Store::new(&settings.data);
+    let change = |f: &mut dyn FnMut(&mut crate::accounts::Book) -> Result<(), String>| {
+        store.change(f).map_err(|e| match e {
+            Failed::Asked(why) => wrong(why),
+            Failed::File(e) => e,
+        })
+    };
+    let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
+    let has = |f: &str| flags.contains(&f);
+    let allowed: &[&str] = match words.as_slice() {
+        ["account", "add", _] => &["--viewer", "--password-stdin"],
+        ["account", "password", _] => &["--password-stdin"],
+        _ => &[],
+    };
+    if let Some(f) = flags.iter().find(|f| !allowed.contains(f)) {
+        return Err(wrong(format!("{f} does not go here\n\n{HELP}")));
+    }
+    let added = state::now() / 1_000_000_000;
+    match words.as_slice() {
+        ["account", "add", name] => {
+            let (text, made) = password(has("--password-stdin"), input)?;
+            let role = if has("--viewer") {
+                Role::Viewer
+            } else {
+                Role::Admin
+            };
+            let password = Password::new(&text)?;
+            change(&mut |b| {
+                b.add_account(Account {
+                    name: (*name).to_owned(),
+                    role,
+                    password: password.clone(),
+                    added,
+                })
+            })?;
+            say(out, aside, &text, made, &format!("{name} is added"))
+        }
+        ["account", "password", name] => {
+            let (text, made) = password(has("--password-stdin"), input)?;
+            let password = Password::new(&text)?;
+            change(&mut |b| b.set_password(name, password.clone()))?;
+            let what = format!("{name} has another password, and is signed out everywhere");
+            say(out, aside, &text, made, &what)
+        }
+        ["account", "remove", name] => {
+            change(&mut |b| b.remove_account(name))?;
+            writeln!(aside, "{name} is removed and signed out")
+        }
+        ["account", "list"] => {
+            for a in store.read()?.accounts {
+                writeln!(out, "{} {}", a.name, a.role.word())?;
+            }
+            Ok(())
+        }
+        ["agent", "add", name] => {
+            let key = secret::token(KEY_PREFIX)?;
+            change(&mut |b| {
+                b.add_agent(Agent {
+                    name: (*name).to_owned(),
+                    key: secret::digest(&key),
+                    added,
+                })
+            })?;
+            writeln!(
+                aside,
+                "{name} is added. This is its key, which is not shown again:"
+            )?;
+            writeln!(out, "{key}")
+        }
+        ["agent", "key", name] => {
+            let key = secret::token(KEY_PREFIX)?;
+            change(&mut |b| b.set_key(name, secret::digest(&key)))?;
+            writeln!(
+                aside,
+                "The old key of {name} no longer works. This is the new one, which is not shown \
+                 again:"
+            )?;
+            writeln!(out, "{key}")
+        }
+        ["agent", "remove", name] => {
+            change(&mut |b| b.remove_agent(name))?;
+            writeln!(aside, "{name} is removed; its key no longer works")
+        }
+        ["agent", "list"] => {
+            for a in store.read()?.agents {
+                writeln!(out, "{}", a.name)?;
+            }
+            Ok(())
+        }
+        _ => Err(wrong(format!("there is no such command\n\n{HELP}"))),
+    }
+}
+
+/// The password on standard input, or a new one. Says whether it was made
+/// here.
+fn password(given: bool, input: &mut dyn BufRead) -> io::Result<(String, bool)> {
+    if !given {
+        return Ok((secret::new_password()?, true));
+    }
+    let mut line = String::new();
+    // Bounded: one byte more than the longest, and the end of the line.
+    io::Read::take(input, MAX_PASSWORD_BYTES as u64 + 2).read_line(&mut line)?;
+    let text = line.trim_end_matches(['\r', '\n']);
+    if text.chars().count() < MIN_PASSWORD_CHARS || text.len() > MAX_PASSWORD_BYTES {
+        return Err(wrong(format!(
+            "a password is at least {MIN_PASSWORD_CHARS} characters, such as a few words, and at \
+             most {MAX_PASSWORD_BYTES} bytes"
+        )));
+    }
+    Ok((text.to_owned(), false))
+}
+
+fn say(
+    out: &mut dyn Write,
+    aside: &mut dyn Write,
+    password: &str,
+    made: bool,
+    what: &str,
+) -> io::Result<()> {
+    if !made {
+        return writeln!(aside, "{what}");
+    }
+    writeln!(
+        aside,
+        "{what}. This is the password, which is not shown again; the console can change it:"
+    )?;
+    writeln!(out, "{password}")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::accounts::Book;
+    use crate::testing::Dir;
+
+    struct Shell(Dir, Settings);
+
+    impl Shell {
+        fn new() -> Shell {
+            let dir = Dir::new();
+            let data = dir.path().display().to_string();
+            let s = Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| data.clone()));
+            Shell(dir, s.unwrap())
+        }
+
+        /// What a command printed, or the first line of why it did not work.
+        fn run(&self, line: &str, input: &str) -> Result<String, String> {
+            let args: Vec<_> = line.split(' ').collect();
+            let mut out = Vec::new();
+            run(
+                &args,
+                &self.1,
+                &mut input.as_bytes(),
+                &mut out,
+                &mut io::sink(),
+            )
+            .map(|()| String::from_utf8(out).unwrap().trim_end().to_owned())
+            .map_err(|e| e.to_string().lines().next().unwrap_or_default().to_owned())
+        }
+
+        fn book(&self) -> Book {
+            Store::new(self.0.path()).read().unwrap()
+        }
+    }
+
+    #[test]
+    fn an_account_gets_the_password_that_is_printed() {
+        let sh = Shell::new();
+        let password = sh.run("account add gembit", "").unwrap();
+        sh.run(
+            "account add eve --viewer --password-stdin",
+            "fifteen letters\n",
+        )
+        .unwrap();
+        let book = sh.book();
+        let [g, e] = ["gembit", "eve"].map(|n| book.account(n).unwrap());
+        assert!(g.password.is(&password) && g.role == Role::Admin);
+        assert!(e.password.is("fifteen letters") && e.role == Role::Viewer);
+        assert_eq!(
+            sh.run("account list", "").unwrap(),
+            "gembit admin\neve viewer"
+        );
+        let new = sh.run("account password gembit", "").unwrap();
+        assert!(sh.book().account("gembit").unwrap().password.is(&new));
+        sh.run("account remove gembit", "").unwrap();
+        assert_eq!(sh.run("account list", "").unwrap(), "eve viewer");
+    }
+
+    #[test]
+    fn an_agent_gets_the_key_that_is_printed() {
+        let sh = Shell::new();
+        let key = sh.run("agent add web-1", "").unwrap();
+        assert!(key.starts_with("wardeon_agent_"));
+        let of = |b: Book| b.agents.first().map(|a| a.key);
+        assert_eq!(of(sh.book()), Some(secret::digest(&key)));
+        let new = sh.run("agent key web-1", "").unwrap();
+        assert_ne!(key, new);
+        assert_eq!(of(sh.book()), Some(secret::digest(&new)));
+        assert_eq!(sh.run("agent list", "").unwrap(), "web-1");
+        sh.run("agent remove web-1", "").unwrap();
+        assert_eq!(sh.run("agent list", "").unwrap(), "");
+    }
+
+    #[test]
+    fn what_makes_no_sense_changes_nothing_and_says_why() {
+        let sh = Shell::new();
+        for (line, input, why) in [
+            ("account", "", "no such command"),
+            ("serve", "", "no such command"),
+            ("agent add", "", "no such command"),
+            ("agent add a b", "", "no such command"),
+            ("agent add web-1 --viewer", "", "does not go here"),
+            ("account add x --admin", "", "does not go here"),
+            ("agent add wardeon-hub", "", "own name"),
+            ("agent key web-1", "", "no agent"),
+            ("account password x", "", "no account"),
+            ("account add x --password-stdin", "", "at least 15"),
+            (
+                "account add x --password-stdin",
+                "too short\n",
+                "at least 15",
+            ),
+        ] {
+            let e = sh.run(line, input).unwrap_err();
+            assert!(e.contains(why), "{line}: {e}");
+        }
+        let long = "x".repeat(5000);
+        let e = sh.run("account add x --password-stdin", &long);
+        assert!(e.unwrap_err().contains("at most 256"));
+        assert_eq!(sh.book(), Book::default());
+    }
+}

@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The library rustls does its cryptography with, so nothing is added to the
+# build: hashes, the password function and random numbers (ADR 0006).
+aws-lc-rs.workspace = true
 kinetio.workspace = true
 kinetio-http.workspace = true
 looma.workspace = true
@@ -19,4 +22,6 @@ wardeon-detect = { path = "../wardeon-detect" }
 workspace = true
 
 [build-dependencies]
+# Compresses the console once, here, and not for each browser.
+kinetio-http-compress = "0.2.5"
 kinetio-http-build = "0.2.5"

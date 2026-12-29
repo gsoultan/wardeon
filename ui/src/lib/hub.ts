@@ -7,6 +7,7 @@
 
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { AccessService, AgentService } from '../gen/wardeon/v1/access_pb'
 import { DetectionService } from '../gen/wardeon/v1/detection_pb'
 import { HubService } from '../gen/wardeon/v1/hub_pb'
 import { ApiError } from './api'
@@ -24,6 +25,8 @@ const transport = createConnectTransport({
   fetch: sameOriginFetch,
 })
 
+export const access = createClient(AccessService, transport)
+export const agents = createClient(AgentService, transport)
 export const hub = createClient(HubService, transport)
 export const detection = createClient(DetectionService, transport)
 
@@ -61,6 +64,7 @@ export async function call<T>(run: () => Promise<T>, worded: readonly Code[] = [
   } catch (err) {
     if (err instanceof ConnectError && err.code === Code.Canceled) throw err
     const { code, rawMessage } = ConnectError.from(err)
-    throw new ApiError(worded.includes(code) ? sentence(rawMessage) : messageFor(code))
+    if (worded.includes(code)) throw new ApiError(sentence(rawMessage))
+    throw new ApiError(messageFor(code), code === Code.Unauthenticated)
   }
 }

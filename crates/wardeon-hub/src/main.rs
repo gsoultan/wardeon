@@ -1,23 +1,59 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! The `wardeon-hub` process: settings from the environment, and stopping
-//! on a signal. Everything else is the library.
+//! The `wardeon-hub` process: settings from the environment, commands, and
+//! stopping on a signal. Everything else is the library.
 
 #![forbid(unsafe_code)]
 
 use std::io;
+use std::process::ExitCode;
 
 use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::Shutdown;
-use wardeon_hub::{Settings, serve};
+use wardeon_core::service::BAD_SETTINGS;
+use wardeon_hub::{HELP, Settings, command, serve};
 
-fn main() -> io::Result<()> {
-    if std::env::args().any(|a| a == "--version") {
-        println!("wardeon-hub {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+fn main() -> ExitCode {
+    let settings = Settings::read(|name| std::env::var(name).ok());
+    let wrong = settings.is_err();
+    match run(settings) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wardeon-hub: {e}");
+            if wrong {
+                ExitCode::from(BAD_SETTINGS)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
     }
-    let settings = Settings::read(|name| std::env::var(name).ok())?;
+}
+
+fn run(settings: io::Result<Settings>) -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] => {}
+        ["--version"] => {
+            println!("wardeon-hub {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        ["--help" | "-h" | "help"] => {
+            print!("{HELP}");
+            return Ok(());
+        }
+        args => {
+            return command(
+                args,
+                &settings?,
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+                &mut io::stderr().lock(),
+            );
+        }
+    }
+    let settings = settings?;
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener below and not a worker that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;

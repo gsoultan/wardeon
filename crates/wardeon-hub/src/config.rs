@@ -27,6 +27,15 @@ const DISK_MIB: RangeInclusive<u64> = 64..=16 * 1024 * 1024;
 const DEFAULT_KEEP_DAYS: u64 = 90;
 const KEEP_DAYS: RangeInclusive<u64> = 1..=3650;
 
+/// What the hub speaks TLS with, both in PEM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsFiles {
+    /// The hub's certificate, then those between it and a root.
+    pub cert: PathBuf,
+    /// Its private key.
+    pub key: PathBuf,
+}
+
 /// How the hub runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -43,6 +52,9 @@ pub struct Settings {
     pub keep: Duration,
     /// `WARDEON_HUB_RULES`: a folder of the operator's own Sigma rules.
     pub rules: Option<PathBuf>,
+    /// `WARDEON_HUB_TLS_CERT` and `WARDEON_HUB_TLS_KEY`: with both, the hub
+    /// speaks TLS and nothing else.
+    pub tls: Option<TlsFiles>,
 }
 
 impl Settings {
@@ -72,13 +84,30 @@ impl Settings {
         let workers = number("WARDEON_HUB_WORKERS", DEFAULT_WORKERS, WORKERS)?;
         let mib = number("WARDEON_HUB_DISK_MIB", DEFAULT_DISK_MIB, DISK_MIB)?;
         let days = number("WARDEON_HUB_KEEP_DAYS", DEFAULT_KEEP_DAYS, KEEP_DAYS)?;
+        let file = |name: &str| var(name).filter(|v| !v.trim().is_empty());
+        let tls = match (file("WARDEON_HUB_TLS_CERT"), file("WARDEON_HUB_TLS_KEY")) {
+            (None, None) => None,
+            (Some(cert), Some(key)) => Some(TlsFiles {
+                cert: cert.into(),
+                key: key.into(),
+            }),
+            // Serving without TLS instead would send every password in the
+            // clear to somebody who asked for the opposite.
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "WARDEON_HUB_TLS_CERT and WARDEON_HUB_TLS_KEY go together: set both or neither",
+                ));
+            }
+        };
         Ok(Settings {
             listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
             workers: usize::try_from(workers).unwrap_or(1),
             data: var("WARDEON_HUB_DATA").map_or_else(|| DEFAULT_DATA.into(), PathBuf::from),
             disk_bytes: mib * 1024 * 1024,
             keep: Duration::from_secs(days * 24 * 3600),
-            rules: var("WARDEON_HUB_RULES").map(PathBuf::from),
+            rules: file("WARDEON_HUB_RULES").map(PathBuf::from),
+            tls,
         })
     }
 }
@@ -114,6 +143,17 @@ mod tests {
                 .ok(),
             Some(64 << 20)
         );
+    }
+
+    #[test]
+    fn half_of_tls_is_an_error_and_not_no_tls() {
+        for one in ["WARDEON_HUB_TLS_CERT", "WARDEON_HUB_TLS_KEY"] {
+            let e = with(one, "/etc/x.pem").err().map(|e| e.to_string());
+            assert!(e.is_some_and(|e| e.contains("both or neither")), "{one}");
+            assert_eq!(with(one, "").map(|s| s.tls).ok(), Some(None));
+        }
+        let both = Settings::read(|n| n.contains("TLS").then(|| "/etc/x.pem".to_owned()));
+        assert!(both.is_ok_and(|s| s.tls.is_some()));
     }
 
     #[test]

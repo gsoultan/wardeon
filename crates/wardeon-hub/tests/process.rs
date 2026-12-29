@@ -8,8 +8,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -17,21 +17,35 @@ use kinetio_http::protobuf::Message as _;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
+use ports::free_address;
+
+mod ports;
+
 struct Hub {
     child: Child,
     addr: String,
     data: PathBuf,
+    /// The headers of the agent web-01 and of someone signed in.
+    who: String,
+}
+
+/// Runs a command of the hub's and gives what it printed.
+fn command(data: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"))
+        .args(args)
+        .env("WARDEON_HUB_DATA", data)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 
 impl Hub {
     fn start(name: &str) -> Hub {
         let data = std::env::temp_dir().join(format!("wardeon-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .unwrap()
-            .port();
-        let addr = format!("127.0.0.1:{port}");
+        let key = command(&data, &["agent", "add", "web-01"]);
+        let addr = free_address();
         let child = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"))
             .env("WARDEON_HUB_LISTEN", &addr)
             .env("WARDEON_HUB_DATA", &data)
@@ -39,13 +53,42 @@ impl Hub {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let hub = Hub { child, addr, data };
+        let mut hub = Hub {
+            child,
+            addr,
+            data,
+            who: format!("authorization: Bearer {key}\r\n"),
+        };
         let deadline = Instant::now() + Duration::from_secs(10);
         while TcpStream::connect(&hub.addr).is_err() {
             assert!(Instant::now() < deadline, "the hub did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
+        // Added while the hub runs: it notices.
+        let password = command(&hub.data, &["account", "add", "gembit"]);
+        std::thread::sleep(Duration::from_millis(1100));
+        let body = format!(r#"{{"account":"gembit","password":"{password}"}}"#);
+        let mut answer = Vec::new();
+        let path = "/wardeon.v1.AccessService/SignIn";
+        post(
+            &mut hub.connect(),
+            "",
+            path,
+            "json",
+            body.as_bytes(),
+            &mut answer,
+        );
+        let answer = String::from_utf8(answer).unwrap();
+        let set = answer.lines().find_map(|l| l.strip_prefix("set-cookie: "));
+        let cookie = set.unwrap().split(';').next().unwrap();
+        hub.who += &format!("cookie: {cookie}\r\n");
         hub
+    }
+
+    /// Sends one request on a connection that stays open, and reads the
+    /// answer.
+    fn call(&self, c: &mut TcpStream, path: &str, body: &[u8], answer: &mut Vec<u8>) {
+        post(c, &self.who, path, "proto", body, answer);
     }
 
     /// Its resident memory in KiB.
@@ -86,10 +129,9 @@ impl Drop for Hub {
     }
 }
 
-/// Sends one request on a connection that stays open, and reads the answer.
-fn call(c: &mut TcpStream, path: &str, body: &[u8], answer: &mut Vec<u8>) {
+fn post(c: &mut TcpStream, who: &str, path: &str, kind: &str, body: &[u8], answer: &mut Vec<u8>) {
     let head = format!(
-        "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/proto\r\n\
+        "POST {path} HTTP/1.1\r\nhost: x\r\n{who}content-type: application/{kind}\r\n\
          content-length: {}\r\n\r\n",
         body.len()
     );
@@ -152,7 +194,7 @@ fn memory_stays_flat_across_thousands_of_calls() {
             if i.is_multiple_of(50) {
                 c = hub.connect();
             }
-            call(&mut c, "/wardeon.v1.HubService/GetStatus", b"", &mut answer);
+            hub.call(&mut c, "/wardeon.v1.HubService/GetStatus", b"", &mut answer);
         }
         hub.rss()
     };
@@ -178,7 +220,7 @@ fn memory_and_disk_stay_bounded_while_events_pour_in() {
             batch(&mut b, &mut e, sent, EVENTS);
             sent += EVENTS;
             let body = b.encode_to_vec();
-            call(&mut c, "/wardeon.v1.IngestService/Push", &body, &mut answer);
+            hub.call(&mut c, "/wardeon.v1.IngestService/Push", &body, &mut answer);
             if i.is_multiple_of(10) {
                 most = hub.rss().max(most);
             }
@@ -216,4 +258,39 @@ fn a_stop_signal_ends_the_hub_without_an_error() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(ended.success(), "{ended}");
+}
+
+/// What systemd is told, and what it hears in return when a setting cannot
+/// work: a code it does not start the hub again for.
+#[test]
+fn systemd_hears_when_the_hub_is_up_and_that_a_wrong_setting_is_for_good() {
+    let dir = std::env::temp_dir().join(format!("wardeon-notify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let on = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
+    on.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let addr = free_address();
+    let hub = |workers: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-hub"));
+        c.env("WARDEON_HUB_LISTEN", &addr)
+            .env("WARDEON_HUB_DATA", dir.join("data"))
+            .env("WARDEON_HUB_WORKERS", workers)
+            .env("NOTIFY_SOCKET", dir.join("notify"));
+        c
+    };
+    let wrong = hub("many").output().unwrap();
+    assert_eq!(wrong.status.code(), Some(78));
+    let said = String::from_utf8(wrong.stderr).unwrap();
+    assert!(said.contains("WARDEON_HUB_WORKERS"), "{said}");
+
+    let mut child = hub("2").stderr(Stdio::null()).spawn().unwrap();
+    let mut buf = [0; 64];
+    let heard = on.recv(&mut buf).map(|n| buf.get(..n));
+    // It listens by then: no second try.
+    let up = TcpStream::connect(&addr);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(heard.unwrap(), Some(&b"READY=1"[..]));
+    up.unwrap();
 }

@@ -21,7 +21,7 @@ use kinetio_http::Shutdown;
 use kinetio_http::protobuf::Message as _;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
-use wardeon_hub::{Settings, serve};
+use wardeon_hub::{Settings, command, serve};
 
 struct Counting;
 
@@ -46,7 +46,7 @@ static A: Counting = Counting;
 
 /// A request that pushes `events` failed logins, each line `pad` longer
 /// than it need be.
-fn request(events: i64, pad: usize) -> Vec<u8> {
+fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
@@ -67,7 +67,9 @@ fn request(events: i64, pad: usize) -> Vec<u8> {
     let body = b.encode_to_vec();
     let mut req = format!(
         "POST /wardeon.v1.IngestService/Push HTTP/1.1\r\nhost: x\r\n\
+         authorization: Bearer {}\r\nuser-agent: wardeon-agent/0.0.1\r\n\
          content-type: application/proto\r\ncontent-length: {}\r\n\r\n",
+        key.trim_end(),
         body.len()
     )
     .into_bytes();
@@ -89,6 +91,16 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
         _ => None,
     })
     .unwrap();
+    let (mut key, args) = (Vec::new(), ["agent", "add", "web-01"]);
+    command(
+        &args,
+        &settings,
+        &mut std::io::empty(),
+        &mut key,
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    let key = String::from_utf8(key).unwrap();
     let stop = Shutdown::new();
     let hub = std::thread::spawn({
         let stop = stop.clone();
@@ -105,7 +117,7 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     c.set_nodelay(true).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 
-    let (few, many) = (request(8, 8000), request(500, 40));
+    let (few, many) = (request(&key, 8, 8000), request(&key, 500, 40));
     assert!(few.len().abs_diff(many.len()) < 8000);
     let mut answer = [0; 4096];
     // The fewest that one push allocated in many: now and then a table

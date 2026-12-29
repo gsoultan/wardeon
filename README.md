@@ -6,10 +6,10 @@ checks, active response, compliance) that runs in full on a 2 core / 2 GB
 host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
-journal, storage and search in TalusDB, detection with Sigma rules (38 come
-with it), alerts that show what they are based on, and a console for all of
-it. There is no sign-in yet, so keep the hub on loopback or a private
-network.
+journal and tell when a file that matters changes, storage and search in
+TalusDB, detection with Sigma rules (65 come with it), alerts that show what
+they are based on, and a console for all of it. People sign in, each agent
+has a key of its own, and both can use TLS.
 
 ## Parts
 
@@ -18,7 +18,7 @@ network.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host: ships its log files and its journal. File integrity, inventory and responses are to come |
+| `wardeon-agent` | Runs on each monitored host: ships its log files, its journal and what changes about files that matter. Inventory and responses are to come |
 
 The rules are in [rules](rules), each with the events that test it. The
 console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
@@ -32,11 +32,33 @@ console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
     cargo clippy --workspace --all-targets -- -D warnings
     cd ui && bun install && bun run build && bun test
 
-The hub needs a C compiler, for TalusDB's compression.
+Both need a C compiler: the hub for TalusDB's compression, and both for the
+cryptography of TLS.
+
+The hub serves the console if it is built in, and only the API if not:
+
+    WARDEON_CONSOLE=ui/dist cargo build --release -p wardeon-hub
+
+## Install
+
+`packaging/deb.sh` builds everything into two packages for Debian and Ubuntu,
+in `target/debian`. They need the C library of the machine they are built on
+or a later one, so build them on the oldest system they are for.
+
+    sudo dpkg -i wardeon-hub_*.deb wardeon-agent_*.deb
+    sudo wardeon-hub account add gembit
+
+The second command prints a password; there is no account to begin with. Sign
+in at `http://127.0.0.1:7880`, or through Gateon. Then add each host on the
+Agents page: it shows the lines for `/etc/wardeon/agent.env` on that host,
+once. After `sudo systemctl restart wardeon-agent` it is reporting.
+
+`wardeon-hub --help` lists what else can be done from a shell.
 
 ## Settings
 
-A value that makes no sense stops the program and names the setting.
+Installed from a package, they are in `/etc/wardeon/hub.env` and
+`/etc/wardeon/agent.env`. A value that makes no sense stops the program and names the setting.
 
 | Hub | Default | |
 | :--- | :--- | :--- |
@@ -46,16 +68,29 @@ A value that makes no sense stops the program and names the setting.
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
 | `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own. One with the id of a built-in rule takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
+| `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
+| `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
+
+Keep the hub on `127.0.0.1` behind Gateon, or give it a certificate: without
+either, passwords and keys cross the network as they are. A proxy that is not
+on the hub's host is not believed about who it speaks for, so failed sign-ins
+through it count for all its clients together.
 
 | Agent | Default | |
 | :--- | :--- | :--- |
 | `WARDEON_AGENT_HUB` | `http://127.0.0.1:7880` | The hub |
-| `WARDEON_AGENT_NAME` | the host's name | The name its events carry |
+| `WARDEON_AGENT_KEY` | none | The key the hub gave this agent. It does not start without one |
+| `WARDEON_AGENT_NAME` | the host's name | The name its events carry; the one the key was made for |
+| `WARDEON_AGENT_CA` | the system's | Certificates to check an `https://` hub with, in PEM, if the hub's is your own |
+| `WARDEON_AGENT_INSECURE_HTTP` | `off` | Whether it may send its key to another machine without TLS |
 | `WARDEON_AGENT_FILES` | none | Log files to follow: absolute paths with commas between them, at most 256 |
 | `WARDEON_AGENT_JOURNALD` | on where systemd runs | Whether to read the journal |
+| `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
+| `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
+| `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
-| `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off` |
+| `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
 
 ## License
 

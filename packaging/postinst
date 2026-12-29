@@ -1,0 +1,40 @@
+#!/bin/sh
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+set -e
+
+case "$1" in
+configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
+*) exit 0 ;;
+esac
+
+systemd-sysusers @NAME@.conf
+deb-systemd-helper unmask @NAME@.service >/dev/null || true
+if deb-systemd-helper --quiet was-enabled @NAME@.service; then
+    deb-systemd-helper enable @NAME@.service >/dev/null || true
+else
+    # The operator turned it off; it stays off.
+    deb-systemd-helper update-state @NAME@.service >/dev/null || true
+fi
+
+told=@ALWAYS@
+if @READY@; then
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload || true
+        # A setting that is wrong must not leave the package half installed:
+        # systemd has said what is wrong, and dpkg can go on.
+        if [ -n "$2" ]; then
+            deb-systemd-invoke try-restart @NAME@.service || true
+        else
+            deb-systemd-invoke start @NAME@.service || true
+        fi
+    fi
+else
+    told=no
+fi
+if [ -z "$2" ] && [ "$told" = no ]; then
+    cat <<'END'
+@FIRST@
+END
+fi

@@ -18,9 +18,11 @@ const search = createRoute({
     s.q === undefined || typeof s.q === 'object' ? {} : { q: String(s.q) },
   component: lazyRouteComponent(() => import('./routes/Search')),
 })
+const files = createRoute({ getParentRoute: () => root, path: '/files', component: lazyRouteComponent(() => import('./routes/Files')) })
+const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
 const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, rules]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, agents, rules]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

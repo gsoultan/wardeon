@@ -11,22 +11,22 @@ repository = "https://github.com/gsoultan/wardeon"
 
 [workspace.dependencies]
 # The runtime and the HTTP stack are the project's own (ADR 0001): no tokio,
-# hyper or serde. kinetio-http without features is cleartext only; TLS is
-# turned on where a listener faces the network.
+# hyper or serde. TLS is rustls with aws-lc-rs.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 kinetio = { version = "0.3.5", default-features = false }
-kinetio-http = { version = "0.2.5", default-features = false }
+kinetio-http = { version = "0.2.5", default-features = false, features = ["tls"] }
 # Also the project's own, not on crates.io yet, so pinned to a commit
 # (ADR 0004 and 0005). talus is TalusDB; it is without its `tls` feature,
 # which only ships logs to a TalusDB hub. looma is its thread pool.
 kinex = { git = "https://github.com/gsoultan/kinex", rev = "e690309d6ecc50af3a004b08be5a162d3ef81700" }
 looma = "0.3"
-talus = { git = "https://github.com/gsoultan/talusdb", rev = "91236e16f9c33d123ddb9daa8151b4fcfce80d91", default-features = false }
+talus = { git = "https://github.com/gsoultan/talusdb", rev = "aa8736981345443f4928b4196a183d33cfbb9867", default-features = false }
 
-# File change notifications (kinetio PR 29) for the agent, until they are in a
+# File change notifications for the agent, on kinetio main until they are in a
 # release. A patch rather than a git dependency, so kinetio-http uses the
 # same runtime.
 [patch.crates-io]
-kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "6609007ee4d6c587dcac307bf5e744cf4e816aa3" }
+kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "22f2f6d1839b88e9026d9dcbfa74ac3341987e9b" }
 
 [workspace.lints.rust]
 # Forbidden in every library and binary by `#![forbid(unsafe_code)]` at its

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! What the console and API clients ask: `HubService` and
-//! `DetectionService`.
+//! What the console and API clients ask about events, alerts and rules:
+//! `HubService` and `DetectionService`.
 //!
 //! Every read of a store runs on a thread of its own, so a slow disk or a
 //! long search never holds up the threads that serve requests. How many run
@@ -16,8 +16,10 @@ use kinetio_http::grpc::{Context, Status};
 use wardeon_detect::correlate::EventRef;
 use wardeon_detect::ruleset::{Info, State};
 
+use crate::access::Access;
 use crate::alerts::{self, List};
 use crate::events::{self, MAX_QUERY_BYTES, Search, SearchError, severity};
+use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
     DetectionService, GetAlertRequest, GetAlertResponse, GetStatusRequest, GetStatusResponse,
     HubService, ListAlertsRequest, ListAlertsResponse, ListRulesRequest, ListRulesResponse, Rule,
@@ -32,10 +34,13 @@ const MAX_FILTER_BYTES: usize = 256;
 /// How long one search looks before it returns what it has.
 const SEARCH_TIME: Duration = Duration::from_secs(3);
 
-/// Both services: one per core that serves.
+/// Everything the console asks for: one per core that serves.
 #[derive(Clone)]
 pub struct Api {
     shared: Arc<Shared>,
+    pub(crate) access: Arc<Access>,
+    /// Takes what the hub itself has to report.
+    pub(crate) ingest: Ingest,
 }
 
 /// One read under way, counted until it is over, even if whoever asked has
@@ -57,8 +62,17 @@ impl Drop for Reading {
 
 impl Api {
     /// The services in front of `shared`.
-    pub fn new(shared: Arc<Shared>) -> Api {
-        Api { shared }
+    pub fn new(shared: Arc<Shared>, access: Arc<Access>, ingest: Ingest) -> Api {
+        Api {
+            shared,
+            access,
+            ingest,
+        }
+    }
+
+    /// Whether the hub itself speaks TLS.
+    pub(crate) fn tls(&self) -> bool {
+        self.shared.settings.tls.is_some()
     }
 
     async fn read<T: Send + 'static>(
@@ -81,12 +95,12 @@ impl Api {
 }
 
 /// `asked`, or `default` when it is unset, and at most `most`.
-fn limit(asked: u32, default: u32, most: u32) -> usize {
+pub(crate) fn limit(asked: u32, default: u32, most: u32) -> usize {
     let n = if asked == 0 { default } else { asked.min(most) };
     usize::try_from(n).unwrap_or(0)
 }
 
-fn count(n: usize) -> u32 {
+pub(crate) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 

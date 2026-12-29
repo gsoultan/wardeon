@@ -23,17 +23,21 @@ use kinetio_http::Shutdown;
 use kinetio_http::grpc::{Call, GrpcService, Status};
 use talus::{Durability, WriteBatch};
 use wardeon_core::wire::{Batch, decode_event};
-use wardeon_core::{Event, Limits, ecs};
+use wardeon_core::{Event, Limits, ecs, source};
 use wardeon_detect::correlate::EventRef;
 use wardeon_detect::decode::decode;
 use wardeon_detect::engine::Scratch;
 use wardeon_detect::ruleset::Memory;
 
+use crate::access::Access;
+use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
 use crate::events;
 use crate::proto::wardeon::v1::PushResponse;
 use crate::state::{Shared, now};
 
+/// How long an event of the hub's own may take to store.
+const NOTE: Duration = Duration::from_secs(2);
 /// Batches waiting for the thread. Each is at most a message.
 const QUEUE: usize = 16;
 /// Batches taken together.
@@ -47,8 +51,6 @@ const MAX_HITS: usize = 64 * 1024;
 const ROWS_BYTES: usize = 2 << 20;
 /// Buffers of rows kept between batches.
 const KEEP_ROWS: usize = 4;
-/// A sender's name, in bytes.
-const MAX_SENDER_BYTES: usize = 128;
 /// How far ahead of the hub's clock an event may be. Past it the sender's
 /// clock is wrong or lies, and an event from next year would outlive every
 /// other: it is filed under the time it came, with the time it gave kept
@@ -83,6 +85,7 @@ enum Refused {
 pub struct Ingest {
     queue: mpsc::Sender<Msg>,
     shared: Arc<Shared>,
+    access: Arc<Access>,
 }
 
 /// The thread that takes events.
@@ -96,7 +99,11 @@ pub struct Taker {
 ///
 /// # Errors
 /// If the thread cannot be started.
-pub fn start(shared: Arc<Shared>, shutdown: Shutdown) -> std::io::Result<(Ingest, Taker)> {
+pub fn start(
+    shared: Arc<Shared>,
+    access: Arc<Access>,
+    shutdown: Shutdown,
+) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let taker = Work::new(Arc::clone(&shared), shutdown);
     // No spinning: an idle hub uses no CPU.
@@ -110,6 +117,7 @@ pub fn start(shared: Arc<Shared>, shutdown: Shutdown) -> std::io::Result<(Ingest
     let ingest = Ingest {
         queue: queue.clone(),
         shared,
+        access,
     };
     Ok((ingest, Taker { queue, thread }))
 }
@@ -141,6 +149,21 @@ impl Ingest {
             ))),
         }
     }
+
+    /// Takes an event of the hub's own. Waits for it to be stored, but not
+    /// for long: whoever caused it is waiting for an answer.
+    pub async fn note(&self, event: &Event) {
+        let mut batch = Batch::new();
+        batch.clear(HUB);
+        batch.push(event);
+        let stored = kinetio::time::timeout(NOTE, self.push(batch)).await;
+        let why = match stored {
+            Ok(Ok(_)) => return,
+            Ok(Err(e)) => e.message().to_owned(),
+            Err(_) => "the store is slow".to_owned(),
+        };
+        eprintln!("wardeon-hub: not stored ({why}): {}", event.message());
+    }
 }
 
 impl GrpcService for Ingest {
@@ -149,8 +172,20 @@ impl GrpcService for Ingest {
     async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
         match method {
             "Push" => {
-                call.unary(async |batch: Batch| self.push(batch).await)
-                    .await
+                let req = call.request();
+                self.access.agent(&req)?;
+                call.unary(async |batch: Batch| {
+                    self.access.sender(&req, batch.sender())?;
+                    // Sent every minute by an agent with nothing to say.
+                    if batch.is_empty() {
+                        return Ok(PushResponse::default());
+                    }
+                    let sender = batch.sender().to_owned();
+                    let taken = self.push(batch).await?;
+                    self.access.took(&sender, u64::from(taken.accepted));
+                    Ok(taken)
+                })
+                .await
             }
             _ => Err(Status::unimplemented("unknown method")),
         }
@@ -514,7 +549,7 @@ impl Work {
 /// Who sent `batch`.
 fn sender(batch: &Batch) -> &str {
     let s = batch.sender();
-    let mut end = s.len().min(MAX_SENDER_BYTES);
+    let mut end = s.len().min(MAX_NAME_BYTES);
     while !s.is_char_boundary(end) {
         end -= 1;
     }
@@ -530,7 +565,14 @@ fn prepare(
     now: i64,
 ) -> Result<(u32, Option<i64>), Refused> {
     let cut = decode_event(raw, event).map_err(|_| Refused::Bad("malformed event"))?;
+    let ours = source::is_ours(event.source());
     decode(event);
+    // A log line may say in its header that it is from the hub or from an
+    // agent's own checks. Whoever can write to the log wrote that.
+    let from = event.source();
+    if source::is_ours(from) && (!ours || (from != source::INTEGRITY && sender != HUB)) {
+        event.set_source(source::FORGED);
+    }
     if event.field(ecs::HOST_NAME).is_none() {
         event.push_field(ecs::HOST_NAME, sender);
     }
