@@ -14,6 +14,8 @@ aws-lc-rs.workspace = true
 kinetio.workspace = true
 kinetio-http.workspace = true
 looma.workspace = true
+mailo-mime.workspace = true
+mailo-smtp.workspace = true
 talus.workspace = true
 wardeon-core = { path = "../wardeon-core" }
 wardeon-detect = { path = "../wardeon-detect" }

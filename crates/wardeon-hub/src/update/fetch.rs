@@ -3,18 +3,15 @@
 
 //! Getting a release from where they are published.
 //!
-//! This is the one time the hub calls somebody else than those who call it.
 //! It sends its version and nothing more. What comes back is believed for its
 //! signature alone, so a mirror may be on plain HTTP.
-//!
-//! It happens once a day at most, so it has a runtime and a client of its own
-//! that are gone afterwards, with the memory that the certificates to check a
-//! server with take.
 
 use std::time::Duration;
 
-use kinetio_http::client::{Client, Proxies};
+use kinetio_http::client::Client;
 use wardeon_update::{File, Keys, MAX_RELEASE_BYTES, RELEASE, SIGNATURE, Signed};
+
+use crate::outside;
 
 /// How long one file may take.
 const SMALL: Duration = Duration::from_secs(20);
@@ -66,27 +63,19 @@ pub fn file(from: &str, file: &File) -> Result<Vec<u8>, Problem> {
 }
 
 fn on_a_runtime<T>(what: impl Future<Output = Result<T, Problem>>) -> Result<T, Problem> {
-    let runtime = kinetio::Builder::new().spin(Duration::ZERO).workers(1);
-    match runtime.build() {
-        Ok(rt) => rt.block_on(what),
-        Err(e) => Err(Problem::Away(format!("cannot call anybody: {e}"))),
-    }
+    let no = |e| Err(Problem::Away(format!("cannot call anybody: {e}")));
+    outside::on_a_runtime(what).unwrap_or_else(no)
 }
 
 fn client(timeout: Duration, most: usize) -> Result<Client, Problem> {
-    let odd = |e| Problem::Away(format!("the proxy in the environment: {e}"));
-    Ok(Client::builder()
-        .timeout(timeout)
-        .max_response_size(most)
-        .proxies(Proxies::from_env().map_err(odd)?)
-        .build())
+    outside::client(timeout, most).map_err(Problem::Away)
 }
 
 async fn get(client: &Client, url: &str) -> Result<Vec<u8>, Problem> {
     let mut url = url.to_owned();
     for _ in 0..=MAX_REDIRECTS {
         let away = |why: &dyn std::fmt::Display| Problem::Away(format!("{}: {why}", short(&url)));
-        let agent = format!("wardeon-hub/{}", wardeon_core::VERSION);
+        let agent = outside::agent();
         let asked = client.get(&url).header("user-agent", &agent).send();
         let res = asked.await.map_err(|e| away(&e))?;
         match res.status().as_u16() {

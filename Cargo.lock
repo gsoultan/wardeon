@@ -358,6 +358,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-addr"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+dependencies = [
+ "mailo-codec",
+]
+
+[[package]]
+name = "mailo-codec"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+
+[[package]]
+name = "mailo-mime"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+dependencies = [
+ "aws-lc-rs",
+ "mailo-addr",
+ "mailo-codec",
+ "mailo-time",
+]
+
+[[package]]
+name = "mailo-sasl"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+
+[[package]]
+name = "mailo-smtp"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-sasl",
+]
+
+[[package]]
+name = "mailo-time"
+version = "0.1.2"
+source = "git+https://github.com/gsoultan/mailo?rev=ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3#ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3"
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -713,6 +758,8 @@ dependencies = [
  "kinetio-http-build",
  "kinetio-http-compress",
  "looma",
+ "mailo-mime",
+ "mailo-smtp",
  "talus",
  "wardeon-core",
  "wardeon-detect",

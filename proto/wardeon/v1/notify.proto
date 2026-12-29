@@ -1,0 +1,139 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// Telling people and programs of new alerts (ADR 0013). For administrators:
+// a channel says where what the hub knows is sent.
+service NotificationService {
+  // The channels, in the order they were added, and how each is doing.
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // Adds a channel, or changes the one with the same id. Where a channel led
+  // before is told that it no longer does.
+  rpc SetChannel(SetChannelRequest) returns (SetChannelResponse);
+  rpc DeleteChannel(DeleteChannelRequest) returns (DeleteChannelResponse);
+  // Sends a message through a channel that says it is a test, and waits for
+  // it to be taken. FAILED_PRECONDITION says why it was not.
+  rpc TestChannel(TestChannelRequest) returns (TestChannelResponse);
+  // The chats a bot was written to or added to in the last day, which is how
+  // to find the number of one. FAILED_PRECONDITION says what Telegram said.
+  rpc ListTelegramChats(ListTelegramChatsRequest) returns (ListTelegramChatsResponse);
+}
+
+// Where alerts are told, and which.
+message Channel {
+  // 0 for a new one.
+  uint64 id = 1;
+  string name = 2;
+  bool enabled = 3;
+  // Only alerts at least this severe.
+  Severity min_severity = 4;
+  // The console's address, for links to an alert, such as
+  // https://wardeon.example.com; without one a message has no links.
+  string console_url = 5;
+  oneof to {
+    TelegramChannel telegram = 6;
+    EmailChannel email = 7;
+    WebhookChannel webhook = 8;
+  }
+}
+
+message TelegramChannel {
+  // The bot's token. Never returned; empty keeps the one there is.
+  string token = 1;
+  // The chat's number, or the name of a public one with an @ in front.
+  string chat_id = 2;
+}
+
+enum MailSecurity {
+  MAIL_SECURITY_UNSPECIFIED = 0;
+  // TLS from the start, as on port 465.
+  MAIL_SECURITY_TLS = 1;
+  // TLS after a greeting, as on port 587. Without it nothing is sent.
+  MAIL_SECURITY_STARTTLS = 2;
+  // None. Only for a server that asks for no password.
+  MAIL_SECURITY_NONE = 3;
+}
+
+message EmailChannel {
+  string host = 1;
+  uint32 port = 2;
+  MailSecurity security = 3;
+  // Both empty for a server that asks for none.
+  string user = 4;
+  // Never returned; empty keeps the one there is, for the same user of the
+  // same server.
+  string password = 5;
+  string from = 6;
+  repeated string to = 7;
+}
+
+// Each alert is sent by itself, signed as standardwebhooks.com says.
+message WebhookChannel {
+  // Where to. Never returned, since such an address often is a key; empty
+  // keeps the one there is.
+  string url = 1;
+  // The start of url, up to its path. Set by the hub.
+  string origin = 2;
+}
+
+message ChannelStatus {
+  Channel channel = 1;
+  // When it last took an alert; 0 if it never did.
+  int64 sent_unix_nanos = 2;
+  // What went wrong with the latest message, if anything did.
+  string problem = 3;
+  // When the hub tries again; 0 if nothing waits.
+  int64 retry_unix_nanos = 4;
+}
+
+message ListChannelsRequest {}
+
+message ListChannelsResponse {
+  repeated ChannelStatus channels = 1;
+  // How many more there are that this version cannot read, as after going
+  // back to an earlier one. They are kept and not used.
+  uint32 unreadable = 2;
+}
+
+message SetChannelRequest {
+  Channel channel = 1;
+}
+
+message SetChannelResponse {
+  uint64 id = 1;
+  // For a webhook that is new or leads elsewhere now: what its receiver
+  // checks signatures with. Not shown again.
+  string signing_secret = 2;
+}
+
+message DeleteChannelRequest {
+  uint64 id = 1;
+}
+
+message DeleteChannelResponse {}
+
+message TestChannelRequest {
+  uint64 id = 1;
+}
+
+message TestChannelResponse {}
+
+message ListTelegramChatsRequest {
+  // The bot's token, or empty for that of the channel.
+  string token = 1;
+  uint64 channel_id = 2;
+}
+
+message TelegramChat {
+  string id = 1;
+  string title = 2;
+}
+
+message ListTelegramChatsResponse {
+  repeated TelegramChat chats = 1;
+}

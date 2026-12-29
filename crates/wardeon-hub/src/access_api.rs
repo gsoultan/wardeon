@@ -148,6 +148,12 @@ impl Api {
         }
     }
 
+    /// Who is calling, for a sentence.
+    pub(crate) fn who(&self, req: &Request<'_>) -> String {
+        let who = self.access.session(req).map(|w| w.name);
+        who.unwrap_or_else(|| "someone".to_owned())
+    }
+
     /// Records what an administrator changed.
     pub(crate) async fn changed(&self, req: &Request<'_>, action: &'static str, message: String) {
         let who = self.access.session(req).map(|w| w.name);
@@ -165,7 +171,7 @@ impl Api {
 }
 
 /// What is said of a change that could not be made.
-fn failed(e: Failed) -> Status {
+pub(crate) fn failed(e: Failed) -> Status {
     match e {
         Failed::Asked(why) => Status::invalid_argument(why),
         Failed::File(e) => {

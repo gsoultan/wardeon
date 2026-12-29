@@ -35,6 +35,12 @@ export function count(n: number | bigint, one: string, many = `${one}s`): string
   return `${n.toLocaleString()} ${n === 1 || n === 1n ? one : many}`
 }
 
+/** What the hub says about a failure, as a sentence. */
+export function sentence(text: string): string {
+  const words = text.replace(/ \(os error \d+\)/, '')
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}${/[.!?]$/.test(words) ? '' : '.'}`
+}
+
 /** Bytes in the largest unit that leaves a whole number to read. */
 export function bytes(n: bigint): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']

@@ -28,6 +28,7 @@ use crate::{MAX_MESSAGE_BYTES, config, run, state};
 use ports::free_address;
 use wardeon_update::testing::Signer;
 
+mod notify;
 #[path = "../tests/ports/mod.rs"]
 mod ports;
 mod updates;
@@ -902,6 +903,11 @@ fn a_viewer_sees_everything_and_changes_nothing() {
             "InstallUpdate",
             "UpdateAgents",
             "StopUpdatingAgents",
+            "ListChannels",
+            "SetChannel",
+            "DeleteChannel",
+            "TestChannel",
+            "ListTelegramChats",
         ];
         let changes = changes.contains(&method.as_str());
         assert_eq!(denied, changes, "{path}: {res}");

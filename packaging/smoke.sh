@@ -5,8 +5,8 @@
 # Installs the packages in the folder $1 on this machine, which must run
 # systemd and have no Wardeon yet, as somebody following the first steps
 # would; checks that a line written to the journal and a new file in /etc can
-# be found in the hub; and removes them. Run it as root, on a machine that may
-# be thrown away.
+# be found in the hub, and that somebody is told of an alert; and removes
+# them. Run it as root, on a machine that may be thrown away.
 set -euo pipefail
 
 hub=http://127.0.0.1:7880
@@ -72,8 +72,27 @@ done
 [ "${found:-}" ] || fail "what is written to the journal does not reach the hub"
 
 says 30 "Began to check" || fail "no file is checked"
+# A program that is told of alerts.
+told=$(mktemp)
+python3 -c 'import http.server, sys
+class Told(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        said = self.rfile.read(int(self.headers["content-length"]))
+        open(sys.argv[1], "ab").write(said + b"\n")
+        self.send_response(204)
+        self.end_headers()
+http.server.HTTPServer(("127.0.0.1", 7999), Told).serve_forever()' "$told" 2>/dev/null &
+trap 'kill %1; rm -f "$jar" "$told"' EXIT
+curl -s --retry 20 --retry-delay 1 --retry-connrefused -m 2 -d . http://127.0.0.1:7999/ || fail "the listener does not start"
+call NotificationService/SetChannel '{"channel":{"name":"smoke","enabled":true,"minSeverity":"SEVERITY_MEDIUM",
+    "webhook":{"url":"http://127.0.0.1:7999/"}}}' | grep -q whsec_ || fail "cannot say where alerts go"
 echo '0 0 1 1 * root true' >/etc/cron.d/wardeon-smoke
 says 10 "/etc/cron.d/wardeon-smoke was created" || fail "a new schedule for cron goes unnoticed"
+for _ in $(seq 10); do
+    grep -q /etc/cron.d/wardeon-smoke "$told" && sent=yes && break
+    sleep 1
+done
+[ "${sent:-}" ] || fail "nobody is told of the alert"
 rm /etc/cron.d/wardeon-smoke
 
 # An upgrade: the same package again.

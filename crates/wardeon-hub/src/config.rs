@@ -43,6 +43,8 @@ const CONNECTIONS_EACH: RangeInclusive<u64> = 10..=100_000;
 /// The newest release and its files, whatever its number.
 const DEFAULT_UPDATES_FROM: &str = "https://github.com/gsoultan/wardeon/releases/latest/download";
 
+const DEFAULT_TELEGRAM: &str = "https://api.telegram.org";
+
 /// What the hub speaks TLS with, both in PEM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsFiles {
@@ -86,6 +88,9 @@ pub struct Settings {
     pub update_dir: Option<PathBuf>,
     /// `WARDEON_UPDATE_REPORT`: where that service says what came of it.
     pub update_report: PathBuf,
+    /// `WARDEON_HUB_TELEGRAM`: where Telegram's bot API answers, for those
+    /// who run a server of their own for it.
+    pub telegram: String,
 }
 
 impl Settings {
@@ -146,17 +151,15 @@ impl Settings {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
             }
         };
-        let from = file("WARDEON_HUB_UPDATES_FROM");
-        let updates_from = from.as_deref().map_or(DEFAULT_UPDATES_FROM, str::trim);
-        if !["https://", "http://"]
-            .iter()
-            .any(|s| updates_from.starts_with(s))
-        {
-            let why = format!(
-                "WARDEON_HUB_UPDATES_FROM must begin with https:// or http://, got {updates_from:?}"
-            );
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
-        }
+        let address = |name: &str, default: &str| {
+            let v = file(name).unwrap_or_else(|| default.to_owned());
+            let v = v.trim().trim_end_matches('/');
+            if ["https://", "http://"].iter().any(|s| v.starts_with(s)) {
+                return Ok(v.to_owned());
+            }
+            let why = format!("{name} must begin with https:// or http://, got {v:?}");
+            Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+        };
         Ok(Settings {
             listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
             workers: usize::try_from(workers).unwrap_or(1),
@@ -168,10 +171,11 @@ impl Settings {
             connections: usize::try_from(all).unwrap_or(usize::MAX),
             connections_each: usize::try_from(each).unwrap_or(usize::MAX),
             updates,
-            updates_from: updates_from.trim_end_matches('/').to_owned(),
+            updates_from: address("WARDEON_HUB_UPDATES_FROM", DEFAULT_UPDATES_FROM)?,
             update_dir: file(command::FOLDER).map(PathBuf::from),
             update_report: file("WARDEON_UPDATE_REPORT")
                 .map_or_else(|| command::report_of(update::HUB), PathBuf::from),
+            telegram: address("WARDEON_HUB_TELEGRAM", DEFAULT_TELEGRAM)?,
         })
     }
 }
@@ -220,6 +224,19 @@ mod tests {
         }
         let both = Settings::read(|n| n.contains("TLS").then(|| "/etc/x.pem".to_owned()));
         assert!(both.is_ok_and(|s| s.tls.is_some()));
+    }
+
+    #[test]
+    fn an_address_is_one_on_the_web() {
+        const NAME: &str = "WARDEON_HUB_TELEGRAM";
+        let telegram = |v| with(NAME, v).map(|s| s.telegram);
+        assert_eq!(telegram("").ok().as_deref(), Some(DEFAULT_TELEGRAM));
+        let own = telegram(" http://127.0.0.1:8081/ ").ok();
+        assert_eq!(own.as_deref(), Some("http://127.0.0.1:8081"));
+        for bad in ["api.telegram.org", "file:///etc", "/"] {
+            let e = telegram(bad).err().map(|e| e.to_string());
+            assert!(e.is_some_and(|e| e.contains(NAME)), "{bad}");
+        }
     }
 
     #[test]

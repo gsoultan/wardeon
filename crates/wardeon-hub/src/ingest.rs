@@ -34,6 +34,7 @@ use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
 use crate::door::Door;
 use crate::events;
+use crate::notify::{Notices, Teller};
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
 use crate::state::{Shared, now};
@@ -89,9 +90,10 @@ enum Refused {
 #[derive(Clone)]
 pub struct Ingest {
     queue: mpsc::Sender<Msg>,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     access: Arc<Access>,
     pub(crate) updates: Arc<Updates>,
+    pub(crate) notices: Arc<Notices>,
 }
 
 /// The thread that takes events.
@@ -101,11 +103,12 @@ pub struct Taker {
 }
 
 /// Starts the thread, which also looks after the agents that should call,
-/// tells whom `door` refused, and keeps the hub up to date. If the store
-/// breaks it triggers `shutdown`: opening the store again is what repairs it.
+/// tells whom `door` refused, sends new alerts to where they are told, and
+/// keeps the hub up to date. If the store breaks it triggers `shutdown`:
+/// opening the store again is what repairs it.
 ///
 /// # Errors
-/// If the thread cannot be started.
+/// If the thread cannot be started, or where alerts are told cannot be read.
 pub fn start(
     shared: Arc<Shared>,
     access: Arc<Access>,
@@ -114,14 +117,17 @@ pub fn start(
     shutdown: Shutdown,
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
-    let taker = Work::new(Arc::clone(&shared), shutdown);
+    let (notices, woken) = Notices::open(&shared.settings)?;
+    let taker = Work::new(Arc::clone(&shared), Arc::clone(&notices), shutdown);
     let (updates, asked) = Updates::new(&shared.settings, keys);
     let ingest = Ingest {
         queue: queue.clone(),
         shared,
         access,
         updates: Arc::clone(&updates),
+        notices,
     };
+    let teller = Teller::new(woken, ingest.clone());
     let keeper = Keeper::new(updates, asked, ingest.clone());
     let data = &ingest.shared.settings.data;
     let watch = Watch::new(data, Arc::clone(&ingest.access), ingest.clone());
@@ -136,6 +142,7 @@ pub fn start(
                 drop(kinetio::spawn(watch.run()));
                 drop(kinetio::spawn(door.run(tell)));
                 drop(kinetio::spawn(keeper.run()));
+                drop(kinetio::spawn(teller.run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -164,6 +171,7 @@ impl Ingest {
         Ingest {
             queue: mpsc::channel(1).0,
             updates: Updates::new(&settings, Keys::default()).0,
+            notices: Notices::open(&settings).unwrap().0,
             shared: Arc::new(Shared::open(settings, now()).unwrap()),
             access: Arc::clone(access),
         }
@@ -272,6 +280,7 @@ struct Hit {
 /// an event costs no allocation once they have grown.
 struct Work {
     shared: Arc<Shared>,
+    notices: Arc<Notices>,
     shutdown: Shutdown,
     event: Event,
     text: String,
@@ -284,15 +293,18 @@ struct Work {
     rows: Vec<WriteBatch>,
     used: usize,
     versions: Versions,
+    /// Whether alerts are open that could not be stored.
+    unsaved: bool,
     last_id: u64,
     looked: Instant,
 }
 
 impl Work {
-    fn new(shared: Arc<Shared>, shutdown: Shutdown) -> Work {
+    fn new(shared: Arc<Shared>, notices: Arc<Notices>, shutdown: Shutdown) -> Work {
         Work {
             memory: shared.rules.memory(),
             shared,
+            notices,
             shutdown,
             event: Event::new(0, "", Limits::DEFAULT),
             text: String::new(),
@@ -303,6 +315,7 @@ impl Work {
             rows: Vec::new(),
             used: 0,
             versions: Versions::default(),
+            unsaved: false,
             last_id: 0,
             looked: Instant::now(),
         }
@@ -573,9 +586,23 @@ impl Work {
     }
 
     fn write_alerts(&mut self) {
-        if let Err(e) = self.versions.write(&self.shared.alerts) {
-            alerts::lock(&self.shared.open).unsaved();
-            self.broken(&e, "alerts");
+        let shared = Arc::clone(&self.shared);
+        // Whoever is told of alerts goes on after the last one stored, so one
+        // that was not is stored no later than the next.
+        if self.unsaved
+            && let Err(e) = alerts::lock(&shared.open).save_all(&mut self.versions)
+        {
+            eprintln!("wardeon-hub: an alert could not be stored: {e}");
+        }
+        let result = self.versions.write(&shared.alerts);
+        self.unsaved = result.is_err();
+        let mut open = alerts::lock(&shared.open);
+        match result {
+            Ok(()) => self.notices.opened(open.opened()),
+            Err(e) => {
+                open.unsaved();
+                self.broken(&e, "alerts");
+            }
         }
     }
 
@@ -649,6 +676,7 @@ fn prepare(
 mod tests {
     use super::*;
     use crate::config::Settings;
+    use crate::proto::wardeon::v1::Severity;
     use crate::testing::Dir;
     use std::io::ErrorKind;
 
@@ -656,7 +684,8 @@ mod tests {
         let settings =
             Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.path().display().to_string()));
         let shared = Shared::open(settings.unwrap(), now()).unwrap();
-        Work::new(Arc::new(shared), Shutdown::new())
+        let (notices, _) = Notices::open(&shared.settings).unwrap();
+        Work::new(Arc::new(shared), notices, Shutdown::new())
     }
 
     fn job(events: u32) -> (Job, oneshot::Receiver<Result<PushResponse, Refused>>) {
@@ -688,6 +717,41 @@ mod tests {
         w.broken(&talus::Error::Io(ErrorKind::Other), "events");
         assert!(w.shutdown.is_shutdown());
         assert!(w.shared.counts.broken.load(Relaxed));
+    }
+
+    #[test]
+    fn an_alert_that_was_not_stored_is_stored_with_the_next() {
+        let dir = Dir::new();
+        let mut w = work(&dir);
+        let mut guess = |ip: &str, unsaved: bool| {
+            let mut batch = Batch::new();
+            batch.clear("web-1");
+            for _ in 0..12 {
+                let mut e = Event::new(now(), "sshd", Limits::DEFAULT);
+                e.set_message(&format!(
+                    "Failed password for root from {ip} port 52222 ssh2"
+                ));
+                batch.push(&e);
+            }
+            let (reply, _answer) = oneshot::channel();
+            w.jobs.push(Job { batch, reply });
+            if unsaved {
+                // As after a write that failed.
+                w.unsaved = true;
+                alerts::lock(&w.shared.open).unsaved();
+            }
+            w.take(now());
+            assert!(!w.unsaved);
+            let (any, pick) = (Severity::Info, alerts::Pick::First(9));
+            let stored = alerts::since(&w.shared.alerts, 0, any, now(), pick).unwrap();
+            let counts = stored.alerts.iter().map(|a| a.count);
+            counts.collect::<Vec<_>>()
+        };
+        // An alert is stored when it opens, and again once its count has
+        // doubled or it could not be.
+        assert_eq!(guess("203.0.113.1", false), [10]);
+        assert_eq!(guess("203.0.113.2", false), [10, 10]);
+        assert_eq!(guess("203.0.113.3", true), [12, 12, 12]);
     }
 
     #[test]

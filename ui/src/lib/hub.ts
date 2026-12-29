@@ -10,8 +10,10 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import { AccessService, AgentService } from '../gen/wardeon/v1/access_pb'
 import { DetectionService } from '../gen/wardeon/v1/detection_pb'
 import { HubService } from '../gen/wardeon/v1/hub_pb'
+import { NotificationService } from '../gen/wardeon/v1/notify_pb'
 import { UpdateService } from '../gen/wardeon/v1/update_pb'
 import { ApiError } from './api'
+import { sentence } from './format'
 
 /** `fetch` that always sends the session cookie and only to this origin. */
 function sameOrigin(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -30,6 +32,7 @@ export const access = createClient(AccessService, transport)
 export const agents = createClient(AgentService, transport)
 export const hub = createClient(HubService, transport)
 export const detection = createClient(DetectionService, transport)
+export const channels = createClient(NotificationService, transport)
 export const updates = createClient(UpdateService, transport)
 
 /** A message fit for an analyst, never the raw code or server text. */
@@ -49,10 +52,6 @@ function messageFor(code: Code): string {
     default:
       return 'The request could not be completed.'
   }
-}
-
-function sentence(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
 }
 
 /**

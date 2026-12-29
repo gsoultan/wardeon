@@ -23,6 +23,9 @@ mod door;
 mod events;
 mod factor;
 mod ingest;
+mod notify;
+mod notify_api;
+mod outside;
 mod secret;
 mod silence;
 mod state;
@@ -51,7 +54,7 @@ pub use config::{Settings, TlsFiles};
 use door::Door;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, HubServiceServer,
-    PackageServiceServer, UpdateServiceServer,
+    NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -172,6 +175,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(AccessServiceServer(api.clone()), &access))
             .add_service(Guard::new(UpdateServiceServer(api.clone()), &access))
             .add_service(Guard::new(PackageServiceServer(api.clone()), &access))
+            .add_service(Guard::new(NotificationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain)
     });

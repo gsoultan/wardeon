@@ -20,6 +20,10 @@ kinetio-http = { version = "0.2.5", default-features = false, features = ["tls"]
 # which only ships logs to a TalusDB hub. looma is its thread pool.
 kinex = { git = "https://github.com/gsoultan/kinex", rev = "e690309d6ecc50af3a004b08be5a162d3ef81700" }
 looma = "0.3"
+# Mail (ADR 0013): the conversation with a mail server, and how a mail is
+# written. Not on crates.io yet either.
+mailo-mime = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
+mailo-smtp = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
 talus = { git = "https://github.com/gsoultan/talusdb", rev = "aa8736981345443f4928b4196a183d33cfbb9867", default-features = false }
 
 # File change notifications for the agent, on kinetio main until they are in a
@@ -31,6 +35,7 @@ kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "fbffeac17d740178
 kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
 kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
 kinetio-http-compress = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
+kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
 kinetio-http-protobuf = { git = "https://github.com/gsoultan/kinetio-http", rev = "9269d7e9ab0e5c783257150215b260dcc5aca13c" }
 
 [workspace.lints.rust]
