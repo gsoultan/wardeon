@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { AppShell, Burger, Group, NavLink, SegmentedControl, Title } from '@mantine/core'
+import { Alert, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconActivity, IconAlertTriangle, IconDashboard, IconListCheck, IconSearch, IconShieldHalf } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconDashboard, IconListCheck, IconSearch, IconServer2, IconShieldHalf } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { lazy, Suspense } from 'react'
+import { AccountMenu } from '../components/AccountMenu'
+import type { Session } from '../gen/wardeon/v1/access_pb'
+import { sessionQuery } from '../queryClient'
 import { TIME_RANGES, useUi, type TimeRange } from '../store/ui'
 
 const NAV = [
@@ -12,10 +17,33 @@ const NAV = [
   { to: '/alerts', label: 'Alerts', icon: IconAlertTriangle },
   { to: '/events', label: 'Live events', icon: IconActivity },
   { to: '/search', label: 'Search', icon: IconSearch },
+  { to: '/agents', label: 'Agents', icon: IconServer2 },
   { to: '/rules', label: 'Rules', icon: IconListCheck },
 ] as const
 
+const SignIn = lazy(() => import('./SignIn'))
+
+/** Every page for who is signed in, and the sign-in page for who is not. */
 export function Shell() {
+  const session = useQuery(sessionQuery)
+  const waiting = <Center mih="100dvh"><Group gap="xs"><Loader size="sm" /><Text>Loading…</Text></Group></Center>
+
+  if (session.isPending) return waiting
+  if (session.isError) {
+    return (
+      <Center component="main" mih="100dvh" p="md">
+        <Stack gap="md" maw={420}>
+          <Alert color="red" title="Wardeon cannot be opened">{session.error.message}</Alert>
+          <Button loading={session.isFetching} onClick={() => void session.refetch()}>Try again</Button>
+        </Stack>
+      </Center>
+    )
+  }
+  if (session.data.session === undefined) return <Suspense fallback={waiting}><SignIn noAccounts={session.data.noAccounts} /></Suspense>
+  return <Pages session={session.data.session} />
+}
+
+function Pages({ session }: { session: Session }) {
   const [opened, { toggle, close }] = useDisclosure()
   const path = useRouterState({ select: (s) => s.location.pathname })
   const timeRange = useUi((s) => s.timeRange)
@@ -34,13 +62,16 @@ export function Shell() {
             <IconShieldHalf size={24} color="var(--color-accent)" aria-hidden />
             <Title order={3}>Wardeon</Title>
           </Group>
-          <SegmentedControl
-            aria-label="Time range"
-            size="xs"
-            value={timeRange}
-            onChange={(v) => setTimeRange(v as TimeRange)}
-            data={TIME_RANGES.map((r) => ({ value: r, label: r }))}
-          />
+          <Group gap="xs" wrap="nowrap">
+            <SegmentedControl
+              aria-label="Time range"
+              size="xs"
+              value={timeRange}
+              onChange={(v) => setTimeRange(v as TimeRange)}
+              data={TIME_RANGES.map((r) => ({ value: r, label: r }))}
+            />
+            <AccountMenu session={session} />
+          </Group>
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="sm">

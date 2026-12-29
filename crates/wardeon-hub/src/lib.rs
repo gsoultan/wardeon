@@ -18,6 +18,7 @@ mod alerts;
 mod api;
 mod cli;
 mod config;
+mod console;
 mod events;
 mod ingest;
 mod secret;
@@ -115,6 +116,9 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
              hub on 127.0.0.1 behind Gateon"
         );
     }
+    if !console::is_built_in() {
+        eprintln!("wardeon-hub: this build has no console in it; it serves the API only");
+    }
     if !access.has_accounts() {
         eprintln!("wardeon-hub: nobody can sign in yet; run `wardeon-hub account add NAME`");
     }
@@ -128,7 +132,9 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
     );
     let api = Api::new(Arc::clone(&shared), Arc::clone(&access), ingest.clone());
     let served = server.serve(move |_core| {
-        let plain = Router::new().route("/healthz", get(healthz));
+        let plain = Router::new()
+            .route("/healthz", get(healthz))
+            .fallback(console::serve);
         Routes::new()
             .max_message_size(MAX_MESSAGE_BYTES)
             .add_service(Guard::new(HubServiceServer(api.clone()), &access))

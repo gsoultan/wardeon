@@ -721,6 +721,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "kinetio-http-build",
+ "kinetio-http-compress",
  "looma",
  "talus",
  "wardeon-core",

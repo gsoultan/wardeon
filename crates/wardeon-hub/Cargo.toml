@@ -22,4 +22,6 @@ wardeon-detect = { path = "../wardeon-detect" }
 workspace = true
 
 [build-dependencies]
+# Compresses the console once, here, and not for each browser.
+kinetio-http-compress = "0.2.5"
 kinetio-http-build = "0.2.5"

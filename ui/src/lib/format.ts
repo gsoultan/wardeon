@@ -21,6 +21,15 @@ export function time(nanos: bigint): string {
   return new Date(Number(nanos / 1_000_000n)).toLocaleString()
 }
 
+/** How long ago a time from the hub was, in words. */
+export function ago(nanos: bigint, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Number(nanos / 1_000_000n)) / 1000))
+  if (s < 60) return 'less than a minute ago'
+  if (s < 3600) return `${count(Math.floor(s / 60), 'minute')} ago`
+  if (s < 86_400) return `${count(Math.floor(s / 3600), 'hour')} ago`
+  return `${count(Math.floor(s / 86_400), 'day')} ago`
+}
+
 /** `n things`, or `1 thing`. */
 export function count(n: number | bigint, one: string, many = `${one}s`): string {
   return `${n.toLocaleString()} ${n === 1 || n === 1n ? one : many}`

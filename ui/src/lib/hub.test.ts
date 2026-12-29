@@ -15,7 +15,13 @@ test('a failed call shows a worded message, never the server text', async () => 
 
 test('a lost session asks the analyst to sign in again', async () => {
   const err = await call(() => Promise.reject(new ConnectError('x', Code.Unauthenticated))).catch((e: unknown) => e)
-  expect((err as Error).message).toBe('Your session has ended. Sign in again.')
+  expect((err as ApiError).message).toBe('Your session has ended. Sign in again.')
+  expect((err as ApiError).signedOut).toBe(true)
+  // A wrong password is not the end of a session.
+  const wrong = () => Promise.reject(new ConnectError('the name or the password is not right', Code.Unauthenticated))
+  const said = await call(wrong, [Code.Unauthenticated]).catch((e: unknown) => e)
+  expect((said as ApiError).message).toBe('The name or the password is not right.')
+  expect((said as ApiError).signedOut).toBe(false)
 })
 
 test('a cancelled call stays a cancellation, so TanStack Query ignores it', async () => {
