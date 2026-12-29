@@ -46,8 +46,8 @@ struct Ingest(Sender<(Instant, String)>);
 
 /// What the hub says of an agent with nothing to send: who it is.
 fn beat(name: &str) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version})")
+    let (version, arch) = (wardeon_core::VERSION, wardeon_update::arch());
+    format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version} (linux {arch}))")
 }
 
 impl GrpcService for Ingest {

@@ -17,6 +17,10 @@ looma.workspace = true
 talus.workspace = true
 wardeon-core = { path = "../wardeon-core" }
 wardeon-detect = { path = "../wardeon-detect" }
+wardeon-update = { path = "../wardeon-update" }
+
+[dev-dependencies]
+wardeon-update = { path = "../wardeon-update", features = ["testing"] }
 
 [lints]
 workspace = true

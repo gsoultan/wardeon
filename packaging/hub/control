@@ -1,4 +1,5 @@
 Depends: ${shlibs}, systemd
+Recommends: ca-certificates
 Section: admin
 Description: Wardeon hub, a SIEM that fits beside what it watches
  Takes events from Wardeon agents and Gateon, runs detection rules on each,

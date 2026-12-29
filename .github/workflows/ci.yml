@@ -45,7 +45,13 @@ jobs:
   packages:
     # The oldest system the packages are for: they ask for the C library of
     # the machine that builds them, or a later one.
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: ubuntu-22.04, arch: amd64 }
+          - { system: ubuntu-22.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.system }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -59,7 +65,21 @@ jobs:
       # For trying a change on a real host. A release has its own.
       - uses: actions/upload-artifact@v4
         with:
-          name: packages
+          name: packages-${{ matrix.arch }}
           path: target/debian/*.deb
           if-no-files-found: error
           retention-days: 14
+
+  updates:
+    # From one version to the next and back, with a key made for the test.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ui/package.json
+      - run: packaging/update-make.sh "$RUNNER_TEMP/updates"
+      - name: Update the hub and an agent, undo a broken version, refuse a forged one
+        run: sudo packaging/update-smoke.sh "$RUNNER_TEMP/updates"

@@ -37,6 +37,9 @@ use crate::events;
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
 use crate::state::{Shared, now};
+use crate::update::rollout::Told;
+use crate::update::{Keeper, Updates, of_agent};
+use wardeon_update::Keys;
 
 /// How long an event of the hub's own may take to store.
 const NOTE: Duration = Duration::from_secs(2);
@@ -88,6 +91,7 @@ pub struct Ingest {
     queue: mpsc::Sender<Msg>,
     shared: Arc<Shared>,
     access: Arc<Access>,
+    pub(crate) updates: Arc<Updates>,
 }
 
 /// The thread that takes events.
@@ -96,9 +100,9 @@ pub struct Taker {
     thread: std::thread::JoinHandle<()>,
 }
 
-/// Starts the thread, which also looks after the agents that should call and
-/// tells whom `door` refused. If the store breaks it triggers `shutdown`:
-/// opening the store again is what repairs it.
+/// Starts the thread, which also looks after the agents that should call,
+/// tells whom `door` refused, and keeps the hub up to date. If the store
+/// breaks it triggers `shutdown`: opening the store again is what repairs it.
 ///
 /// # Errors
 /// If the thread cannot be started.
@@ -106,15 +110,19 @@ pub fn start(
     shared: Arc<Shared>,
     access: Arc<Access>,
     door: Door,
+    keys: Keys,
     shutdown: Shutdown,
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let taker = Work::new(Arc::clone(&shared), shutdown);
+    let (updates, asked) = Updates::new(&shared.settings, keys);
     let ingest = Ingest {
         queue: queue.clone(),
         shared,
         access,
+        updates: Arc::clone(&updates),
     };
+    let keeper = Keeper::new(updates, asked, ingest.clone());
     let data = &ingest.shared.settings.data;
     let watch = Watch::new(data, Arc::clone(&ingest.access), ingest.clone());
     let tell = ingest.clone();
@@ -127,6 +135,7 @@ pub fn start(
                 // They end with the runtime, once the last batch is taken.
                 drop(kinetio::spawn(watch.run()));
                 drop(kinetio::spawn(door.run(tell)));
+                drop(kinetio::spawn(keeper.run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -154,6 +163,7 @@ impl Ingest {
             crate::Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.clone())).unwrap();
         Ingest {
             queue: mpsc::channel(1).0,
+            updates: Updates::new(&settings, Keys::default()).0,
             shared: Arc::new(Shared::open(settings, now()).unwrap()),
             access: Arc::clone(access),
         }
@@ -192,6 +202,20 @@ impl Ingest {
         eprintln!("wardeon-hub: not stored ({why}): {}", event.message());
         false
     }
+
+    /// Records which agents were updated and which could not be.
+    pub async fn tell(&self, of: &[Told]) {
+        for t in of {
+            self.note(&of_agent(t, self.updates.own())).await;
+        }
+    }
+
+    /// Whether the agent that sent `batch` is to update itself.
+    async fn asks(&self, batch: &Batch, client: &str) -> bool {
+        let (update, told) = self.updates.called(batch.sender(), client);
+        self.tell(&told).await;
+        update
+    }
 }
 
 impl GrpcService for Ingest {
@@ -204,14 +228,21 @@ impl GrpcService for Ingest {
                 self.access.agent(&req)?;
                 call.unary(async |batch: Batch| {
                     self.access.sender(&req, batch.sender())?;
+                    let client = req.header("user-agent").unwrap_or_default();
+                    let update = self.asks(&batch, client).await;
                     // Sent every minute by an agent with nothing to say.
                     if batch.is_empty() {
-                        return Ok(PushResponse::default());
+                        let (accepted, trimmed) = (0, 0);
+                        return Ok(PushResponse {
+                            accepted,
+                            trimmed,
+                            update,
+                        });
                     }
                     let sender = batch.sender().to_owned();
                     let taken = self.push(batch).await?;
                     self.access.took(&sender, u64::from(taken.accepted));
-                    Ok(taken)
+                    Ok(PushResponse { update, ..taken })
                 })
                 .await
             }
@@ -417,6 +448,7 @@ impl Work {
         Ok(PushResponse {
             accepted: batch.len(),
             trimmed,
+            update: false,
         })
     }
 

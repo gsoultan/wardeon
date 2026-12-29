@@ -66,4 +66,6 @@ message PushResponse {
   uint32 accepted = 1;
   // Of those, how many the hub had to cut or trim to its limits.
   uint32 trimmed = 2;
+  // True when an agent may update itself now: it asks PackageService.
+  bool update = 3;
 }

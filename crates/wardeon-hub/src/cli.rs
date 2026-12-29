@@ -29,6 +29,8 @@ wardeon-hub agent add NAME               add an agent or a gateway, and print it
 wardeon-hub agent key NAME               give an agent another key, and print it
 wardeon-hub agent remove NAME
 wardeon-hub agent list
+wardeon-hub update                       as root: install the newest release
+wardeon-hub update --undo                as root: put back the version before the last update
 wardeon-hub --version
 
 An account may see and change everything, or with --viewer only see it. It sets up a second factor,

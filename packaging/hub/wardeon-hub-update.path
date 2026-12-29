@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+[Unit]
+Description=Wardeon hub: waits for a new version that it has fetched
+Documentation=https://github.com/gsoultan/wardeon
+
+[Path]
+PathChanged=/var/lib/wardeon/update/ask
+
+[Install]
+WantedBy=paths.target

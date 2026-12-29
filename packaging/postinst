@@ -10,18 +10,24 @@ configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
 esac
 
 systemd-sysusers @NAME@.conf
-deb-systemd-helper unmask @NAME@.service >/dev/null || true
-if deb-systemd-helper --quiet was-enabled @NAME@.service; then
-    deb-systemd-helper enable @NAME@.service >/dev/null || true
-else
-    # The operator turned it off; it stays off.
-    deb-systemd-helper update-state @NAME@.service >/dev/null || true
+for unit in @NAME@.service @NAME@-update.path; do
+    deb-systemd-helper unmask "$unit" >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled "$unit"; then
+        deb-systemd-helper enable "$unit" >/dev/null || true
+    else
+        # The operator turned it off; it stays off.
+        deb-systemd-helper update-state "$unit" >/dev/null || true
+    fi
+done
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload || true
+    # Not again while it installs this very package.
+    deb-systemd-invoke start @NAME@-update.path || true
 fi
 
 told=@ALWAYS@
 if @READY@; then
     if [ -d /run/systemd/system ]; then
-        systemctl --system daemon-reload || true
         # A setting that is wrong must not leave the package half installed:
         # systemd has said what is wrong, and dpkg can go on.
         if [ -n "$2" ]; then

@@ -1,0 +1,174 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+// Keeping Wardeon itself up to date (ADR 0012). A release is signed, and
+// neither the hub nor an agent installs one that is not, whoever asks.
+service UpdateService {
+  // What version everything is of, what is out, and what is being done.
+  rpc GetUpdates(GetUpdatesRequest) returns (GetUpdatesResponse);
+  // Looks for a release now. It takes a moment: GetUpdates tells when it is
+  // done, and what came of it.
+  rpc CheckForUpdates(CheckForUpdatesRequest) returns (CheckForUpdatesResponse);
+  // Updates the hub. It is away for a few seconds, everybody signs in again,
+  // and agents send later what they could not meanwhile.
+  // FAILED_PRECONDITION if this hub cannot update itself or the version is
+  // not the one that is out.
+  rpc InstallUpdate(InstallUpdateRequest) returns (InstallUpdateResponse);
+  // Brings every agent to the hub's version: one first, then more at a time,
+  // and no further once too many fail. It also goes on after that.
+  rpc UpdateAgents(UpdateAgentsRequest) returns (UpdateAgentsResponse);
+  // Lets no further agent begin.
+  rpc StopUpdatingAgents(StopUpdatingAgentsRequest) returns (StopUpdatingAgentsResponse);
+}
+
+// Where an agent gets its new version. For agents, with their key.
+service PackageService {
+  // An agent asks once PushResponse.update tells it to.
+  rpc GetOffer(GetOfferRequest) returns (GetOfferResponse);
+  // Gives a part of the agent's package.
+  rpc ReadPackage(ReadPackageRequest) returns (ReadPackageResponse);
+}
+
+enum UpdateMode {
+  UPDATE_MODE_UNSPECIFIED = 0;
+  // It never looks by itself.
+  UPDATE_MODE_OFF = 1;
+  // It looks once a day and tells.
+  UPDATE_MODE_TELL = 2;
+  // It looks once a day and installs what it finds.
+  UPDATE_MODE_INSTALL = 3;
+}
+
+// What the hub is doing about its own update.
+enum UpdateStage {
+  UPDATE_STAGE_UNSPECIFIED = 0;
+  UPDATE_STAGE_IDLE = 1;
+  UPDATE_STAGE_CHECKING = 2;
+  UPDATE_STAGE_FETCHING = 3;
+  // The hub stops and starts again within a minute.
+  UPDATE_STAGE_INSTALLING = 4;
+}
+
+enum UpdateOutcome {
+  UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // The new version runs.
+  UPDATE_OUTCOME_DONE = 1;
+  // It did not work, and the version before is back.
+  UPDATE_OUTCOME_UNDONE = 2;
+  // Nothing was changed.
+  UPDATE_OUTCOME_REFUSED = 3;
+  // It did not work, and the version before could not be put back.
+  UPDATE_OUTCOME_BROKEN = 4;
+}
+
+// The last update of the hub.
+message LastUpdate {
+  UpdateOutcome outcome = 1;
+  string from = 2;
+  string to = 3;
+  int64 time_unix_nanos = 4;
+  // Why it did not work, in words.
+  string why = 5;
+}
+
+message FailedAgent {
+  string name = 1;
+  string why = 2;
+}
+
+// How far the agents are, among those the hub has heard from since it
+// started.
+message AgentsUpdate {
+  // Of the hub's version or later.
+  uint32 current = 1;
+  // Of an earlier one, and able to update.
+  uint32 older = 2;
+  // Of an earlier one, and not installed from a package.
+  uint32 by_hand = 3;
+  // Doing it now.
+  uint32 under_way = 4;
+  // True while agents are asked to, one after another.
+  bool going = 5;
+  // Why it stopped before it was done, if it did.
+  string stopped = 6;
+  // Those that could not. At most 100 are listed.
+  repeated FailedAgent failed = 7;
+}
+
+message GetUpdatesRequest {}
+
+message GetUpdatesResponse {
+  // The hub's version, such as "0.1.0".
+  string version = 1;
+  UpdateMode mode = 2;
+  UpdateStage stage = 3;
+  // Why this hub cannot update itself; empty if it can.
+  string cannot = 4;
+  // The newest release that is out; empty while the hub has not found one.
+  string latest = 5;
+  // True when it is later than the hub's.
+  bool newer = 6;
+  // When the hub last looked; 0 if it has not since it started.
+  int64 checked_unix_nanos = 7;
+  // What went wrong with that, or with the update asked for last.
+  string problem = 8;
+  // Unset before the first one.
+  LastUpdate last = 9;
+  AgentsUpdate agents = 10;
+}
+
+message CheckForUpdatesRequest {}
+
+message CheckForUpdatesResponse {}
+
+message InstallUpdateRequest {
+  // The release to install: GetUpdatesResponse.latest, so that nobody gets
+  // another one than they have read of.
+  string version = 1;
+  // Whether the agents follow once the hub is updated.
+  bool agents = 2;
+}
+
+message InstallUpdateResponse {}
+
+message UpdateAgentsRequest {}
+
+message UpdateAgentsResponse {}
+
+message StopUpdatingAgentsRequest {}
+
+message StopUpdatingAgentsResponse {}
+
+message GetOfferRequest {
+  // The agent's name.
+  string sender = 1;
+  // The last attempt the agent made, and why it failed, if it did.
+  uint64 attempt = 2;
+  string problem = 3;
+}
+
+message GetOfferResponse {
+  // What the agent gives back in GetOfferRequest.attempt; 0 if there is
+  // nothing for it.
+  uint64 attempt = 1;
+  // The release: wardeon-release.txt and wardeon-release.sig. The agent
+  // checks the signature itself.
+  bytes release = 2;
+  bytes signature = 3;
+}
+
+message ReadPackageRequest {
+  string sender = 1;
+  // A file of the release.
+  string name = 2;
+  uint64 offset = 3;
+}
+
+message ReadPackageResponse {
+  // At most 256 KiB; empty at the end.
+  bytes data = 1;
+}

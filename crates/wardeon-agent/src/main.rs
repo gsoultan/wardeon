@@ -24,6 +24,7 @@ mod journald;
 mod state;
 
 use std::io;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -41,7 +42,9 @@ use wardeon_core::{Event, Limits};
 use config::Config;
 use state::State;
 use wardeon_agent::tail::{Position, Tail};
+use wardeon_agent::update::{self, AGENT, Updates};
 use wardeon_agent::watch::{LOOK_EVERY, Watch};
+use wardeon_update::{Keys, Version, arch, command};
 
 /// Files the system cannot watch (no more watches to be had on this host) are
 /// looked at instead: again at once after any activity, then less and less
@@ -80,6 +83,9 @@ const RETRY_MAX: Duration = Duration::from_secs(30);
 struct PushResponse {
     #[proto(1)]
     accepted: u32,
+    /// Whether the hub has a new version for this agent.
+    #[proto(3)]
+    update: bool,
 }
 
 /// What sources have read and the hub has not yet been sent.
@@ -118,9 +124,24 @@ pub(crate) fn lock(m: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
 }
 
 fn main() -> ExitCode {
-    if std::env::args().any(|a| a == "--version") {
-        println!("wardeon-agent {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] => {}
+        ["--version"] => {
+            println!("wardeon-agent {}", wardeon_core::VERSION);
+            return ExitCode::SUCCESS;
+        }
+        ["update", "--undo"] => return said(command::apply(AGENT, None)),
+        // Run by the service that installs what the agent fetched.
+        ["apply-update"] => {
+            let dir = std::env::var_os(command::FOLDER).unwrap_or_default();
+            return said(command::apply(AGENT, Some(Path::new(&dir))));
+        }
+        _ => {
+            eprint!("{HELP}");
+            return ExitCode::from(BAD_SETTINGS);
+        }
     }
     let ready = Config::from_env().and_then(|c| Ok((connect(&c)?, c)));
     let (ended, code) = match ready {
@@ -134,6 +155,38 @@ fn main() -> ExitCode {
             code
         }
     }
+}
+
+const HELP: &str = "\
+wardeon-agent                 ships this host's logs, set up by WARDEON_AGENT_* variables
+wardeon-agent update --undo   as root: puts back the version before the last update
+wardeon-agent --version
+";
+
+/// Tells whoever ran a command what came of it.
+fn said(what: io::Result<String>) -> ExitCode {
+    match what {
+        Ok(done) => {
+            println!("{done}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("wardeon-agent: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// How this agent updates itself, if it can.
+fn updates(config: &Config) -> Option<update::Settings> {
+    let keys = Keys::built_in();
+    Some(update::Settings {
+        name: config.name.clone(),
+        own: Version::parse(wardeon_core::VERSION).filter(|_| !keys.is_empty())?,
+        dir: config.updates.clone()?,
+        report: config.report.clone(),
+        keys,
+    })
 }
 
 /// Runs the agent until a signal stops it.
@@ -174,7 +227,7 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
     let state = State::load(config.state.as_deref());
     eprintln!(
         "wardeon-agent {} shipping {} file(s){}{} to {} as {}",
-        env!("CARGO_PKG_VERSION"),
+        wardeon_core::VERSION,
         config.files.len(),
         if config.journald {
             " and the journal"
@@ -221,11 +274,17 @@ fn connect(config: &Config) -> io::Result<Channel> {
             )
         })?),
     };
-    let agent = concat!("wardeon-agent/", env!("CARGO_PKG_VERSION"));
+    // The hub reads from this whether to offer a new version.
+    let kind = updates(config).map_or("", |_| " deb");
+    let agent = format!(
+        "wardeon-agent/{} (linux {}{kind})",
+        wardeon_core::VERSION,
+        arch()
+    );
     Channel::lazy(&config.hub, tls)
         .with_timeout(Duration::from_secs(10))
         .max_message_size(1024 * 1024)
-        .with_metadata("user-agent", agent)
+        .with_metadata("user-agent", &agent)
         .and_then(|c| c.with_metadata("authorization", &format!("Bearer {}", config.key)))
         .map_err(|e| named(&e.message(), "WARDEON_AGENT_KEY"))
 }
@@ -256,6 +315,7 @@ async fn run(
             IDLE_MAX.as_millis()
         );
     }
+    let updates = updates(&config).map(|u| Updates::new(channel.clone(), u));
     let mut look_at = Instant::now() + LOOK_EVERY;
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);
@@ -306,6 +366,9 @@ async fn run(
                 .await
             {
                 Ok(res) if res.accepted == inflight.len() => {
+                    if let Some(u) = updates.as_ref().filter(|_| res.update) {
+                        u.begin();
+                    }
                     if retry_at.take().is_some() {
                         eprintln!("wardeon-agent: the hub takes events again");
                     }

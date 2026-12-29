@@ -7,9 +7,10 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (76 come with it), alerts that show what
+TalusDB, detection with Sigma rules (80 come with it), alerts that show what
 they are based on, and a console for all of it. People sign in, each agent
-has a key of its own, and both can use TLS.
+has a key of its own, and both can use TLS. The hub and the agents update
+themselves from signed releases.
 
 ## Parts
 
@@ -19,6 +20,7 @@ has a key of its own, and both can use TLS.
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
 | `wardeon-agent` | Runs on each monitored host: ships its log files, its journal and what changes about files that matter. Inventory and responses are to come |
+| `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
 
 The rules are in [rules](rules), each with the events that test it. The
 console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
@@ -64,6 +66,30 @@ recovery codes sets up a new second factor after
 
 `wardeon-hub --help` lists what else can be done from a shell.
 
+## Updates
+
+The hub looks for a new version once a day and raises an alert when one is
+out. The Updates page installs it, and then brings the agents to the same
+version, one first and more once that went well. A version that does not work
+on a host is undone there. From a shell on the hub's host:
+
+    sudo wardeon-hub update
+    sudo wardeon-hub update --undo
+
+and `sudo wardeon-agent update --undo` on that of an agent. Nothing is
+installed that was not signed with the key in
+[release-keys.txt](crates/wardeon-update/release-keys.txt), wherever it came
+from. [ADR 0012](doc/adr/0012-wardeon-updates-itself-from-signed-releases.md)
+says how it works.
+
+To publish a version, set it in `Cargo.toml`, merge that, and push the tag
+`v` and the version. The first time, make the key and keep its file safe:
+
+    cargo run -p wardeon-update --bin wardeon-release -- new-key FILE
+
+Add the line it prints to `release-keys.txt`, and make what is in the file the
+secret `WARDEON_RELEASE_KEY` of the environment `release` on GitHub.
+
 ## Settings
 
 Installed from a package, they are in `/etc/wardeon/hub.env` and
@@ -81,6 +107,8 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |
 | `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
+| `WARDEON_HUB_UPDATES` | `tell` | `tell` looks for a new version once a day and raises an alert, `install` also installs it, on the agents too, and `off` never looks |
+| `WARDEON_HUB_UPDATES_FROM` | the releases on GitHub | Where it looks: a folder on a web server with the files of a release |
 
 An agent calls every minute, whether it has something to send or not. One that
 has not for three minutes raises an alert, and so does its return.

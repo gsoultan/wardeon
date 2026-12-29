@@ -1,0 +1,67 @@
+name: Release
+
+# Publishes what a tag such as v0.1.0 points at (ADR 0012). Every hub that
+# looks for updates finds it from then on.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  packages:
+    strategy:
+      matrix:
+        include:
+          - { system: ubuntu-22.04, arch: amd64 }
+          - { system: ubuntu-22.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ui/package.json
+      - run: packaging/deb.sh
+      - run: sudo packaging/smoke.sh target/debian
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: target/debian/*.deb
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    # Its secret is the private key. Nothing else runs here.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked -p wardeon-update --bin wardeon-release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: release
+      - name: Sign
+        env:
+          WARDEON_RELEASE_KEY: ${{ secrets.WARDEON_RELEASE_KEY }}
+        run: target/debug/wardeon-release sign release "${GITHUB_REF_NAME#v}"
+      - name: Publish all files at once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --generate-notes --title "Wardeon ${GITHUB_REF_NAME#v}"
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

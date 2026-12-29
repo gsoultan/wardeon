@@ -1,0 +1,11 @@
+# The public keys that releases of Wardeon are signed with (ADR 0012), one a
+# line, in hex. A program believes a release that one of these has signed and
+# no other. Make a key with
+#
+#     cargo run -p wardeon-update --bin wardeon-release -- new-key FILE
+#
+# add the line it prints here, and keep the file out of the repository. To
+# change keys, add the new one, publish a release signed with the old one, and
+# take the old one out in the release after that.
+#
+# While there is none here, Wardeon does not update itself.

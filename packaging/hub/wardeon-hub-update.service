@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# The hub cannot change its own program, and should not: this does it. It
+# believes nothing but the signature of a release (ADR 0012).
+[Unit]
+Description=Wardeon hub: installs a new version, or puts the old one back
+Documentation=https://github.com/gsoultan/wardeon
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wardeon-hub apply-update
+Environment=WARDEON_UPDATE_DIR=/var/lib/wardeon/update
+# What came of it, for everybody to read, and the version before, for root.
+StateDirectory=wardeon-update
+StateDirectoryMode=0755
+# It may wait five minutes for another package manager.
+TimeoutStartSec=15min
+
+# It runs dpkg as root, which leaves little to forbid.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+ProtectHome=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native

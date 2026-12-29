@@ -148,8 +148,8 @@ impl Api {
         }
     }
 
-    /// Records what an administrator did to an agent.
-    async fn agent_changed(&self, req: &Request<'_>, action: &'static str, message: String) {
+    /// Records what an administrator changed.
+    pub(crate) async fn changed(&self, req: &Request<'_>, action: &'static str, message: String) {
         let who = self.access.session(req).map(|w| w.name);
         let who = who.as_deref();
         self.record(Deed {
@@ -510,7 +510,7 @@ impl AgentService for Api {
             added: now() / 1_000_000_000,
         };
         self.change(move |b| b.add_agent(agent)).await?;
-        self.agent_changed(&ctx, "agent-added", format!("added the agent {}", req.name))
+        self.changed(&ctx, "agent-added", format!("added the agent {}", req.name))
             .await;
         Ok(AddAgentResponse { key })
     }
@@ -524,7 +524,7 @@ impl AgentService for Api {
         let (name, new) = (req.name.clone(), secret::digest(&key));
         self.change(move |b| b.set_key(&name, new)).await?;
         let what = format!("replaced the key of the agent {}", req.name);
-        self.agent_changed(&ctx, "agent-key-replaced", what).await;
+        self.changed(&ctx, "agent-key-replaced", what).await;
         Ok(ReplaceAgentKeyResponse { key })
     }
 
@@ -536,7 +536,7 @@ impl AgentService for Api {
         let name = req.name.clone();
         self.change(move |b| b.remove_agent(&name)).await?;
         let what = format!("removed the agent {}", req.name);
-        self.agent_changed(&ctx, "agent-removed", what).await;
+        self.changed(&ctx, "agent-removed", what).await;
         Ok(RemoveAgentResponse {})
     }
 }

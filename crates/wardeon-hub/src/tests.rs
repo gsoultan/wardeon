@@ -26,9 +26,11 @@ use crate::proto::wardeon::v1 as pb;
 use crate::testing::{Dir, PASSWORD, RECOVERY, code, key, people};
 use crate::{MAX_MESSAGE_BYTES, config, run, state};
 use ports::free_address;
+use wardeon_update::testing::Signer;
 
 #[path = "../tests/ports/mod.rs"]
 mod ports;
+mod updates;
 
 const SIGN_IN: &str = "/wardeon.v1.AccessService/SignIn";
 const CONFIRM: &str = "/wardeon.v1.AccessService/ConfirmSignIn";
@@ -75,8 +77,9 @@ impl Running {
         let session = access.let_in("gembit");
         let (tx, stopped) = std::sync::mpsc::channel();
         let known = Arc::clone(&access);
+        let keys = Signer::new(1).keys();
         std::thread::spawn(move || {
-            let ended = settings.and_then(|c| run(c, known, s));
+            let ended = settings.and_then(|c| run(c, known, keys, s));
             if let Err(e) = &ended {
                 eprintln!("the hub ended: {e}");
             }
@@ -891,7 +894,16 @@ fn a_viewer_sees_everything_and_changes_nothing() {
         let path = format!("/{service}/{method}");
         let res = text(&hub.post_as(&eve, &path, "json", b"{}"));
         let denied = res.contains("permission_denied");
-        let changes = ["AddAgent", "ReplaceAgentKey", "RemoveAgent"].contains(&method.as_str());
+        let changes = [
+            "AddAgent",
+            "ReplaceAgentKey",
+            "RemoveAgent",
+            "CheckForUpdates",
+            "InstallUpdate",
+            "UpdateAgents",
+            "StopUpdatingAgents",
+        ];
+        let changes = changes.contains(&method.as_str());
         assert_eq!(denied, changes, "{path}: {res}");
     }
     assert_eq!(
