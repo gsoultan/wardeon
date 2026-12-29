@@ -282,6 +282,7 @@ impl Alerts {
             .filter(|a| {
                 rank(a.severity) >= rank(q.min_severity)
                     && (q.before == 0 || a.updated_unix_nanos < q.before)
+                    && a.updated_unix_nanos >= q.after
             })
             .collect();
         found.sort_unstable_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
@@ -400,6 +401,9 @@ fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) {
             id: r.id,
         });
     }
+    // A rule that goes on after its alert closed names events it had counted
+    // for that one; an alert never says fewer than it shows.
+    a.count = a.count.max(a.events.len() as u64);
 }
 
 /// Versions of alerts on their way to the store.
@@ -443,6 +447,8 @@ pub struct List {
     pub min_severity: pb::Severity,
     /// Only those last active before this; 0 for all.
     pub before: i64,
+    /// Only those last active at or after this.
+    pub after: i64,
 }
 
 /// Lists alerts, open and closed, the most recently active first.
@@ -459,8 +465,9 @@ pub fn list(
         .ok()
         .filter(|b| *b > 0)
         .unwrap_or(u64::MAX);
+    let start = u64::try_from(q.after).unwrap_or(0);
     let severe = severity_at_least(u8::try_from(rank(q.min_severity)).unwrap_or(0));
-    let query = Query::range(0, end).filter(&severe).newest_first();
+    let query = Query::range(start, end).filter(&severe).newest_first();
     let mut closed = 0;
     db.scan(&query, &mut db.scanner(), |row| {
         // The first version met is the newest; an open alert is newer in
@@ -606,6 +613,7 @@ mod tests {
                 limit,
                 min_severity: pb::Severity::Unspecified,
                 before,
+                after: 0,
             };
             list(&self.open, &self.db, q).unwrap()
         }
@@ -734,7 +742,17 @@ mod tests {
             limit: 10,
             min_severity: pb::Severity::High,
             before: 0,
+            after: 0,
         };
+        let late = List {
+            limit: 100,
+            min_severity: pb::Severity::Unspecified,
+            before: 0,
+            after: NOW + 15 * MIN,
+        };
+        // Those active since then: open ones and closed ones alike.
+        let late = list(&w.open, &w.db, late).unwrap().alerts;
+        assert_eq!(late.len(), 13);
         let high = list(&w.open, &w.db, q).unwrap().alerts;
         assert_eq!(high.len(), 1);
         assert_eq!(high.first().unwrap().title, "Loud");

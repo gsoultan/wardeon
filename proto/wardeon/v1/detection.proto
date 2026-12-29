@@ -75,6 +75,8 @@ message ListAlertsRequest {
   // next_before_unix_nanos, for the next page. An alert that was active on
   // both sides of it may come again; keep the first of each id.
   int64 before_unix_nanos = 3;
+  // Only alerts last active at or after this time; 0 for all.
+  int64 after_unix_nanos = 4;
 }
 
 message ListAlertsResponse {
@@ -128,9 +130,14 @@ message ListRulesRequest {
   uint32 limit = 1;
   // How many to leave out first.
   uint32 offset = 2;
+  // Only rules with this in their title, id, tags or origin, whatever its
+  // capitals; at most 256 bytes.
+  string filter = 3;
 }
 
 message ListRulesResponse {
+  // Those that failed first, then in the order they were loaded.
   repeated Rule rules = 1;
+  // How many there are with the filter, on every page.
   uint32 total = 2;
 }

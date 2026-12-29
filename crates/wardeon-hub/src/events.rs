@@ -222,6 +222,8 @@ pub struct Search<'a> {
     pub limit: usize,
     /// Only events before this time; 0 for all.
     pub before: u64,
+    /// Only events at or after this time.
+    pub after: u64,
     /// The time now.
     pub now: u64,
     /// When to stop and return what was found.
@@ -260,8 +262,9 @@ pub fn search(db: &Talus, s: &Search<'_>) -> Result<pb::SearchEventsResponse, Se
     // The time of the last event listed, and how many past the limit share
     // it. Kept from one look to the next.
     let (mut last, mut tied) = (0, 0);
-    while end > q.start {
-        let start = q.start.max(end.saturating_sub(look));
+    let first = q.start.max(s.after);
+    while end > first {
+        let start = first.max(end.saturating_sub(look));
         let mut query = Query::range(start, end).newest_first();
         if let Some(source) = &q.source {
             query = query.source(source);
@@ -291,7 +294,7 @@ pub fn search(db: &Talus, s: &Search<'_>) -> Result<pb::SearchEventsResponse, Se
         }
         end = start;
         look = look.saturating_mul(2);
-        if end > q.start && Instant::now() >= s.deadline {
+        if end > first && Instant::now() >= s.deadline {
             out.next_before_unix_nanos = i64::try_from(end).unwrap_or(i64::MAX);
             out.out_of_time = true;
             return Ok(out);
@@ -342,8 +345,9 @@ fn levels(text: &str) -> String {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         let in_value = matches!(at, At::Value | At::List);
-        let len = if c == '"' {
-            quoted(rest)
+        let is_quote = matches!(c, '"' | '\'');
+        let len = if is_quote {
+            quoted(rest, c)
         } else if word(c) {
             rest.find(|c| !word(c)).unwrap_or(rest.len())
         } else {
@@ -351,7 +355,7 @@ fn levels(text: &str) -> String {
         };
         let (token, tail) = rest.split_at_checked(len).unwrap_or((rest, ""));
         rest = tail;
-        if in_value && (word(c) || c == '"') {
+        if in_value && (word(c) || is_quote) {
             let from = out.len();
             match token.split_once("..") {
                 Some((low, high)) => {
@@ -386,14 +390,14 @@ fn word(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '.' | '-')
 }
 
-/// How long the quoted text at the start of `s` is, quotes included.
-fn quoted(s: &str) -> usize {
+/// How long the text in `quote`s at the start of `s` is, quotes included.
+fn quoted(s: &str, quote: char) -> usize {
     let mut escaped = false;
     for (i, c) in s.char_indices().skip(1) {
         match c {
             _ if escaped => escaped = false,
             '\\' => escaped = true,
-            '"' => return i + 1,
+            _ if c == quote => return i + 1,
             _ => {}
         }
     }
@@ -402,7 +406,7 @@ fn quoted(s: &str) -> usize {
 
 /// Appends the number of the severity `name`, or `name` if it is none.
 fn number(name: &str, out: &mut String) {
-    match Severity::parse(name.trim_matches('"')) {
+    match Severity::parse(name.trim_matches(['"', '\''])) {
         Some(s) => {
             let _ = write!(out, "{}", s.number());
         }
@@ -441,6 +445,7 @@ mod tests {
                 text,
                 limit,
                 before,
+                after: 0,
                 now: NOW,
                 deadline: Instant::now() + Duration::from_secs(60),
             },
@@ -574,6 +579,7 @@ mod tests {
                 text,
                 limit: 1,
                 before: 0,
+                after: 0,
                 now: NOW,
                 deadline: Instant::now(),
             };
@@ -593,6 +599,7 @@ mod tests {
             ("level in low..high x", "level in 2..4      x"),
             ("level in 2..high x", "level in 2..4    x"),
             ("\"level=high\" high", "\"level=high\" high"),
+            ("'level=high' level='high'", "'level=high' level=4     "),
             ("log.level = high", "log.level = high"),
             ("level high", "level high"),
             ("user.name = high", "user.name = high"),
@@ -640,6 +647,7 @@ mod tests {
                     text: "",
                     limit: 10,
                     before,
+                    after: 0,
                     now: NOW,
                     deadline: Instant::now(),
                 },

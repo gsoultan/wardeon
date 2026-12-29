@@ -3,7 +3,14 @@
 
 import { Alert, Card, Group, Loader, SimpleGrid, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
-import { call, hub } from '../lib/hub'
+import { AlertTable } from '../components/AlertTable'
+import { TextLink } from '../components/TextLink'
+import { bytes, count, since } from '../lib/format'
+import { call, detection, hub } from '../lib/hub'
+import { useUi } from '../store/ui'
+
+/** How many of the latest alerts are shown here. */
+const LATEST = 5
 
 export default function Overview() {
   // One call answers health, version and size; polled slowly, and only
@@ -13,11 +20,15 @@ export default function Overview() {
     queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
     refetchInterval: 30_000,
   })
+  const hubIs = status.data
 
   return (
     <Stack gap="lg">
       <Title order={1}>Overview</Title>
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+      {hubIs && hubIs.problem !== '' && (
+        <Alert color="red" title="The hub is not storing events">{hubIs.problem}. Agents keep what they could not send and send it again.</Alert>
+      )}
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
         <Card withBorder>
           <Text size="sm" c="dimmed">Hub</Text>
           {status.isPending ? (
@@ -25,30 +36,75 @@ export default function Overview() {
           ) : status.isError ? (
             <Alert color="red" mt="xs" title="Hub not reachable">{status.error.message}</Alert>
           ) : (
-            <Text fw={600} size="xl" mt="xs">
-              {status.data.healthy ? 'Healthy' : 'Not healthy'}
-              <Text span size="sm" c="dimmed" ml="xs">
-                {status.data.workers} worker{status.data.workers === 1 ? '' : 's'}
-              </Text>
+            <>
+              <Text fw={600} size="xl" mt="xs">{status.data.healthy ? 'Healthy' : 'Not healthy'}</Text>
+              <Text size="sm" c="dimmed">Version {status.data.version}, {count(status.data.workers, 'worker')}</Text>
+            </>
+          )}
+        </Card>
+        <Card withBorder>
+          <Text size="sm" c="dimmed">Open alerts</Text>
+          <Text fw={600} size="xl" mt="xs">
+            {hubIs ? <TextLink to="/alerts" inherit>{hubIs.alertsOpen.toLocaleString()}</TextLink> : '—'}
+          </Text>
+          <Text size="sm" c="dimmed">An alert closes after 10 quiet minutes</Text>
+        </Card>
+        <Card withBorder>
+          <Text size="sm" c="dimmed">Events stored</Text>
+          <Text fw={600} size="xl" mt="xs">{hubIs ? hubIs.eventsStored.toLocaleString() : '—'}</Text>
+          {hubIs && (
+            <Text size="sm" c="dimmed">
+              {hubIs.storedBytes > 0n ? `${bytes(hubIs.storedBytes)} of ` : 'Up to '}
+              {bytes(hubIs.storedCapacityBytes)} on disk, kept {count(hubIs.keepDays, 'day')} at most
             </Text>
           )}
-        </Card>
-        <Card withBorder>
-          <Text size="sm" c="dimmed">Version</Text>
-          <Text fw={600} size="xl" mt="xs" ff="monospace">{status.data?.version ?? '—'}</Text>
-        </Card>
-        <Card withBorder>
-          <Text size="sm" c="dimmed">Events received</Text>
-          <Text fw={600} size="xl" mt="xs">{status.data ? status.data.eventsReceived.toLocaleString() : '—'}</Text>
-          {status.data && status.data.batchesRefused > 0n && (
-            <Text size="sm" c="red" mt={4}>{status.data.batchesRefused.toLocaleString()} batches refused as malformed</Text>
+          {hubIs && hubIs.batchesRefused > 0n && (
+            <Text size="sm" c="red" mt={4}>{count(hubIs.batchesRefused, 'batch', 'batches')} refused as malformed</Text>
           )}
         </Card>
         <Card withBorder>
-          <Text size="sm" c="dimmed">Incidents</Text>
-          <Text mt="xs">No incidents yet. Detection arrives with storage in phase 1.</Text>
+          <Text size="sm" c="dimmed">Rules running</Text>
+          <Text fw={600} size="xl" mt="xs">
+            {hubIs ? <TextLink to="/rules" inherit>{hubIs.rulesRunning.toLocaleString()}</TextLink> : '—'}
+          </Text>
+          {hubIs && hubIs.rulesFailed > 0 ? (
+            <Text size="sm" c="red">{hubIs.rulesFailed.toLocaleString()} cannot run; the rules page says why</Text>
+          ) : (
+            <Text size="sm" c="dimmed">On every event as it arrives</Text>
+          )}
+          {hubIs && hubIs.matchesDropped > 0n && (
+            <Text size="sm" c="red" mt={4}>{count(hubIs.matchesDropped, 'match', 'matches')} dropped in a flood</Text>
+          )}
         </Card>
       </SimpleGrid>
+      <Latest />
+    </Stack>
+  )
+}
+
+function Latest() {
+  const range = useUi((s) => s.timeRange)
+  const latest = useQuery({
+    queryKey: ['detection', 'latest', range],
+    queryFn: ({ signal }) => call(() => detection.listAlerts({ limit: LATEST, afterUnixNanos: since(range) }, { signal, timeoutMs: 10_000 })),
+    refetchInterval: 30_000,
+    select: (r) => r.alerts,
+  })
+
+  return (
+    <Stack gap="xs">
+      <Title order={2} size="h4">Latest alerts</Title>
+      {latest.isPending ? (
+        <Group gap="xs"><Loader size="xs" /><Text>Loading alerts…</Text></Group>
+      ) : latest.isError ? (
+        <Alert color="red" title="Alerts could not be loaded">{latest.error.message}</Alert>
+      ) : latest.data.length === 0 ? (
+        <Alert color="gray" title="No alerts in this time range">
+          Every event is checked against the rules as it arrives, and what they find appears here.
+        </Alert>
+      ) : (
+        <AlertTable alerts={latest.data} />
+      )}
     </Stack>
   )
 }

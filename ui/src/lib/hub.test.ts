@@ -22,3 +22,12 @@ test('a cancelled call stays a cancellation, so TanStack Query ignores it', asyn
   const err = await call(() => Promise.reject(new ConnectError('x', Code.Canceled))).catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ConnectError)
 })
+
+test('what is wrong with a search is said in the hub\'s words, and only that', async () => {
+  const bad = () => Promise.reject(new ConnectError('expected a value at character 5', Code.InvalidArgument))
+  const err = await call(bad, [Code.InvalidArgument]).catch((e: unknown) => e)
+  expect((err as Error).message).toBe('Expected a value at character 5.')
+  const other = () => Promise.reject(new ConnectError('disk /dev/sda1 broke', Code.Internal))
+  const hidden = await call(other, [Code.InvalidArgument]).catch((e: unknown) => e)
+  expect((hidden as Error).message).toBe('The request could not be completed.')
+})

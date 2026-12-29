@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/ingest.proto.
  */
 export const file_wardeon_v1_ingest: GenFile = /*@__PURE__*/
-  fileDesc("Chd3YXJkZW9uL3YxL2luZ2VzdC5wcm90bxIKd2FyZGVvbi52MSIkCgVGaWVsZBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgJIpoBCgVFdmVudBIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSDgoGc291cmNlGAIgASgJEiYKCHNldmVyaXR5GAMgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIPCgdtZXNzYWdlGAQgASgJEiEKBmZpZWxkcxgFIAMoCzIRLndhcmRlb24udjEuRmllbGQSDAoEbG9zdBgGIAEoDSJACgtQdXNoUmVxdWVzdBIOCgZzZW5kZXIYASABKAkSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudCIxCgxQdXNoUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKA0SDwoHdHJpbW1lZBgCIAEoDSqIAQoIU2V2ZXJpdHkSGAoUU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIRCg1TRVZFUklUWV9JTkZPEAESEAoMU0VWRVJJVFlfTE9XEAISEwoPU0VWRVJJVFlfTUVESVVNEAMSEQoNU0VWRVJJVFlfSElHSBAEEhUKEVNFVkVSSVRZX0NSSVRJQ0FMEAUySgoNSW5nZXN0U2VydmljZRI5CgRQdXNoEhcud2FyZGVvbi52MS5QdXNoUmVxdWVzdBoYLndhcmRlb24udjEuUHVzaFJlc3BvbnNlYgZwcm90bzM");
+  fileDesc("Chd3YXJkZW9uL3YxL2luZ2VzdC5wcm90bxIKd2FyZGVvbi52MSIkCgVGaWVsZBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgJIqYBCgVFdmVudBIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSDgoGc291cmNlGAIgASgJEiYKCHNldmVyaXR5GAMgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIPCgdtZXNzYWdlGAQgASgJEiEKBmZpZWxkcxgFIAMoCzIRLndhcmRlb24udjEuRmllbGQSDAoEbG9zdBgGIAEoDRIKCgJpZBgHIAEoBCJACgtQdXNoUmVxdWVzdBIOCgZzZW5kZXIYASABKAkSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudCIxCgxQdXNoUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKA0SDwoHdHJpbW1lZBgCIAEoDSqIAQoIU2V2ZXJpdHkSGAoUU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIRCg1TRVZFUklUWV9JTkZPEAESEAoMU0VWRVJJVFlfTE9XEAISEwoPU0VWRVJJVFlfTUVESVVNEAMSEQoNU0VWRVJJVFlfSElHSBAEEhUKEVNFVkVSSVRZX0NSSVRJQ0FMEAUySgoNSW5nZXN0U2VydmljZRI5CgRQdXNoEhcud2FyZGVvbi52MS5QdXNoUmVxdWVzdBoYLndhcmRlb24udjEuUHVzaFJlc3BvbnNlYgZwcm90bzM");
 
 /**
  * One named value. Names follow the Elastic Common Schema where one fits,
@@ -83,6 +83,13 @@ export type Event = Message<"wardeon.v1.Event"> & {
    * @generated from field: uint32 lost = 6;
    */
   lost: number;
+
+  /**
+   * Set by the hub on events it returns, and ignored on events it takes.
+   *
+   * @generated from field: uint64 id = 7;
+   */
+  id: bigint;
 };
 
 /**
@@ -200,7 +207,10 @@ export const IngestService: GenService<{
    * hub's per-event limits are cut and counted in Event.lost, not refused.
    *
    * A request over the hub's message limit (1 MiB) is refused with
-   * RESOURCE_EXHAUSTED; split the batch and send again.
+   * RESOURCE_EXHAUSTED, and one of more than 16,384 events with
+   * INVALID_ARGUMENT; split the batch and send again. UNAVAILABLE means the
+   * hub could not store the batch now, say because its disk is full: keep
+   * it and send it again later.
    *
    * @generated from rpc wardeon.v1.IngestService.Push
    */

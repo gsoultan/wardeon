@@ -7,10 +7,20 @@ import { Shell } from './routes/Shell'
 // Every page is its own chunk; the shell is the only route in the entry.
 const root = createRootRoute({ component: Shell })
 const overview = createRoute({ getParentRoute: () => root, path: '/', component: lazyRouteComponent(() => import('./routes/Overview')) })
+const alerts = createRoute({ getParentRoute: () => root, path: '/alerts', component: lazyRouteComponent(() => import('./routes/Alerts')) })
+const alert = createRoute({ getParentRoute: () => root, path: '/alerts/$id', component: lazyRouteComponent(() => import('./routes/AlertDetail')) })
 const events = createRoute({ getParentRoute: () => root, path: '/events', component: lazyRouteComponent(() => import('./routes/Events')) })
-const search = createRoute({ getParentRoute: () => root, path: '/search', component: lazyRouteComponent(() => import('./routes/Search')) })
+const search = createRoute({
+  getParentRoute: () => root,
+  path: '/search',
+  // The router reads ?q=500 as a number; a query is text whatever it says.
+  validateSearch: (s: Record<string, unknown>): { q?: string } =>
+    s.q === undefined || typeof s.q === 'object' ? {} : { q: String(s.q) },
+  component: lazyRouteComponent(() => import('./routes/Search')),
+})
+const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, events, search]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, rules]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

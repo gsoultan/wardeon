@@ -62,8 +62,12 @@ message SearchEventsRequest {
   // What to find, at most 4 KiB; every event when empty. Words are looked
   // for in the message, and name=value in the fields:
   //
-  //   source.ip = 203.0.113.7 level >= high "failed password"
+  //   source.ip = 203.0.113.7 level >= high "Failed password"
   //   user.name in (root, admin) and not source = sshd range = 24h
+  //
+  // Capitals count, in words and in values. A number or a true or false
+  // without quotes is compared as one, so http.response.status_code >= 500
+  // does what it says; in quotes it is text.
   //
   // The full grammar is TalusDB's (its ql module), with Wardeon's levels:
   // info, low, medium, high, critical.
@@ -73,6 +77,8 @@ message SearchEventsRequest {
   // Only events before this time, in nanoseconds since the Unix epoch: the
   // previous response's next_before_unix_nanos, for the next page.
   int64 before_unix_nanos = 3;
+  // Only events at or after this time; 0 for as far back as there are any.
+  int64 after_unix_nanos = 4;
 }
 
 message SearchEventsResponse {

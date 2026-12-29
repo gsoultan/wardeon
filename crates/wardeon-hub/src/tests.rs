@@ -279,6 +279,12 @@ fn a_pushed_event_is_stored_named_and_found_newest_first() {
     assert_eq!(hub.search("source.ip=203.0.113.7", 10).len(), 5);
     assert_eq!(hub.search("source.ip=203.0.113.8", 10).len(), 0);
     assert_eq!(hub.search("\"Failed password\"", 10).len(), 5);
+    let late = pb::SearchEventsRequest {
+        after_unix_nanos: now - SEC,
+        ..Default::default()
+    };
+    let late: pb::SearchEventsResponse = hub.call(SEARCH, &late.encode_to_vec()).unwrap();
+    assert_eq!(late.events.len(), 2);
     let bad = pb::SearchEventsRequest {
         query: "source.ip=(".to_owned(),
         ..Default::default()
@@ -309,6 +315,10 @@ fn guessing_a_password_raises_one_alert_with_the_events_behind_it() {
             .any(|a| a.about.iter().any(|f| f.value == "198.51.100.4"))
     );
     assert!(!a.matched.is_empty() && !a.events.is_empty(), "{a:?}");
+    assert_eq!(
+        a.count, 12,
+        "each event once, though the rule fired 3 times"
+    );
     assert_eq!(a.senders, ["web-01"]);
     let one = pb::GetAlertRequest { id: a.id };
     let one: pb::GetAlertResponse = hub.call(ALERT, &one.encode_to_vec()).unwrap();
@@ -342,7 +352,8 @@ fn a_restart_keeps_events_and_goes_on_with_open_alerts() {
         v
     };
     assert_eq!(ids(&after), ids(&before));
-    assert!(after.iter().map(|a| a.count).sum::<u64>() > before.iter().map(|a| a.count).sum());
+    let counts = |a: &[pb::Alert]| a.iter().map(|a| a.count).max();
+    assert_eq!((counts(&before), counts(&after)), (Some(12), Some(24)));
 }
 
 #[test]
@@ -458,18 +469,24 @@ fn the_operators_rules_run_and_a_broken_one_is_shown_as_failed() {
     hub.push(&message("out of coffee", state::now())).unwrap();
     assert_eq!(hub.alerts().first().unwrap().title, "Coffee");
     assert_eq!(hub.status().rules_failed, 1);
-    let all: pb::ListRulesResponse = hub
-        .call(
-            RULES,
-            &pb::ListRulesRequest {
-                limit: 500,
-                offset: 0,
-            }
-            .encode_to_vec(),
-        )
-        .unwrap();
+    let list = |limit, offset, filter: &str| -> pb::ListRulesResponse {
+        let req = pb::ListRulesRequest {
+            limit,
+            offset,
+            filter: filter.to_owned(),
+        };
+        hub.call(RULES, &req.encode_to_vec()).unwrap()
+    };
+    let all = list(500, 0, "");
     assert_eq!(all.total as usize, all.rules.len());
-    let broken = all.rules.iter().find(|r| r.id == "broken").unwrap();
+    let (a, b) = (list(20, 0, ""), list(500, 20, ""));
+    assert_eq!((a.total, b.total), (all.total, all.total));
+    assert_eq!([a.rules, b.rules].concat(), all.rules);
+    let coffee = list(10, 0, "cOFf");
+    assert_eq!((coffee.total, coffee.rules.len()), (1, 1));
+    // What needs a person comes first.
+    let broken = all.rules.first().unwrap();
+    assert_eq!(broken.id, "broken");
     assert_eq!(broken.state, pb::RuleState::Failed);
     assert!(!broken.reason.is_empty() && broken.origin.ends_with("broken.yml"));
 }

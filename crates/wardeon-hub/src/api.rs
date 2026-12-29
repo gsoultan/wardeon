@@ -27,6 +27,8 @@ use crate::state::{Shared, now};
 
 /// Reads of the stores at once, across all clients.
 const MAX_READS: usize = 4;
+/// The longest filter for the list of rules.
+const MAX_FILTER_BYTES: usize = 256;
 /// How long one search looks before it returns what it has.
 const SEARCH_TIME: Duration = Duration::from_secs(3);
 
@@ -140,6 +142,7 @@ impl HubService for Api {
                     text: &req.query,
                     limit: limit(req.limit, 100, 500),
                     before: u64::try_from(req.before_unix_nanos).unwrap_or(0),
+                    after: u64::try_from(req.after_unix_nanos).unwrap_or(0),
                     now: u64::try_from(now()).unwrap_or(0),
                     deadline: Instant::now() + SEARCH_TIME,
                 },
@@ -159,6 +162,7 @@ impl DetectionService for Api {
             limit: limit(req.limit, 50, 200),
             min_severity: req.min_severity,
             before: req.before_unix_nanos.max(0),
+            after: req.after_unix_nanos.max(0),
         };
         self.read(move |s| alerts::list(&s.open, &s.alerts, q).map_err(SearchError::Store))
             .await
@@ -193,18 +197,40 @@ impl DetectionService for Api {
         _ctx: Context<'_>,
         req: ListRulesRequest,
     ) -> Result<ListRulesResponse, Status> {
-        let infos = self.shared.rules.infos();
+        if req.filter.len() > MAX_FILTER_BYTES {
+            return Err(Status::invalid_argument(format!(
+                "a filter is at most {MAX_FILTER_BYTES} bytes"
+            )));
+        }
         let offset = usize::try_from(req.offset).unwrap_or(usize::MAX);
-        Ok(ListRulesResponse {
-            rules: infos
-                .iter()
-                .skip(offset)
-                .take(limit(req.limit, 100, 500))
-                .map(rule)
-                .collect(),
-            total: count(infos.len()),
+        let most = limit(req.limit, 100, 500);
+        self.read(move |s| {
+            let failed = |i: &&Info| matches!(i.state, State::Failed(_));
+            let infos = s.rules.infos();
+            let all = infos.iter().filter(failed);
+            let all = all.chain(infos.iter().filter(|i| !failed(i)));
+            let filter = req.filter.to_lowercase();
+            let mut res = ListRulesResponse::default();
+            for i in all.filter(|i| has(i, &filter)) {
+                let n = usize::try_from(res.total).unwrap_or(usize::MAX);
+                if n >= offset && res.rules.len() < most {
+                    res.rules.push(rule(i));
+                }
+                res.total += 1;
+            }
+            Ok(res)
         })
+        .await
     }
+}
+
+/// Whether `text`, in lower case, is in what a person knows a rule by.
+fn has(i: &Info, text: &str) -> bool {
+    let tags = i.tags.iter().map(String::as_str);
+    [i.title.as_str(), &i.id, &i.origin]
+        .into_iter()
+        .chain(tags)
+        .any(|s| s.to_lowercase().contains(text))
 }
 
 fn rule(i: &Info) -> Rule {
