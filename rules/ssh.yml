@@ -1,0 +1,188 @@
+# SSH: guessing passwords, and getting in.
+title: SSH login failed
+id: 69a4cc56-e321-4381-86c0-2dba4fa81404
+name: ssh_login_failed
+status: stable
+level: low
+description: >-
+  Someone gave a wrong password or key to the SSH server. One is a typing
+  mistake; the rules that follow this one count them.
+tags: [attack.credential-access, attack.t1110]
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action: ssh-login
+    event.outcome: failure
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: 'Dec 29 12:00:01 web-1 sshd[812]: Failed password for invalid user admin from 203.0.113.7 port 52144 ssh2'
+      - source: sshd-session
+        message: Failed publickey for root from 2001:db8::7 port 52144 ssh2
+    benign:
+      - source: sshd
+        message: 'Accepted publickey for deploy from 198.51.100.4 port 40022 ssh2: ED25519 SHA256:abc'
+      - source: nginx
+        message: Failed password for root from 203.0.113.7 port 52144 ssh2
+---
+title: SSH login
+id: 81a30aac-c118-4250-bc9c-42853c77faf1
+name: ssh_login
+status: stable
+level: informational
+description: Someone logged in over SSH. Not an alert by itself; other rules follow it.
+tags: [attack.initial-access, attack.t1078]
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action: ssh-login
+    event.outcome: success
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: sshd
+        message: Accepted password for root from 203.0.113.7 port 52144 ssh2
+    benign:
+      - source: sshd
+        message: Failed password for root from 203.0.113.7 port 52144 ssh2
+---
+title: SSH passwords being guessed
+id: 8551fb23-7ee8-4d3a-91bb-96c589c6a42d
+name: ssh_brute_force
+status: stable
+level: medium
+description: >-
+  One address failed to log in over SSH 10 times within 2 minutes. That is a
+  program trying passwords. If it goes on, block the address, and allow keys
+  only (PasswordAuthentication no).
+tags: [attack.credential-access, attack.t1110.001]
+falsepositives:
+  - A script or a mounted folder with an old password
+correlation:
+  type: event_count
+  rules: [ssh_login_failed]
+  group-by: [source.ip]
+  timespan: 2m
+  condition:
+    gte: 10
+wardeon:
+  tests:
+    attack:
+      - source: sshd
+        message: Failed password for root from 203.0.113.7 port 5{n} ssh2
+        repeat: 10
+        every: 3s
+    benign:
+      - source: sshd
+        message: Failed password for bob from 198.51.100.4 port 5{n} ssh2
+        repeat: 4
+        every: 5s
+      - source: sshd
+        message: Failed password for bob from 198.51.100.4 port 5{n} ssh2
+        repeat: 40
+        every: 1m
+---
+title: One address trying many SSH accounts
+id: 743e3de5-c202-4216-b690-29ebd4f443cb
+name: ssh_spray
+status: stable
+level: high
+description: >-
+  One address tried 8 different account names over SSH within 10 minutes:
+  password spraying, or a search for accounts that exist.
+tags: [attack.credential-access, attack.t1110.003]
+correlation:
+  type: value_count
+  rules: [ssh_login_failed]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: user.name
+    gte: 8
+wardeon:
+  tests:
+    attack:
+      - source: sshd
+        message: Failed password for invalid user user{n} from 203.0.113.7 port 52144 ssh2
+        repeat: 8
+        every: 30s
+    benign:
+      - source: sshd
+        message: Failed password for bob from 203.0.113.7 port 52144 ssh2
+        repeat: 9
+        every: 30s
+---
+title: SSH login after guessing passwords
+id: 70c43fe7-41c4-411b-aa97-0b3544884d24
+name: ssh_break_in
+status: stable
+level: critical
+description: >-
+  An address that was guessing SSH passwords then logged in. Treat the
+  account and the host as taken: end the session, change the password, and
+  look at what was run.
+tags: [attack.initial-access, attack.credential-access, attack.t1110.001, attack.t1078]
+falsepositives:
+  - Someone who forgot a password and remembered it after 10 tries
+correlation:
+  type: temporal_ordered
+  rules: [ssh_brute_force, ssh_login]
+  group-by: [source.ip]
+  timespan: 1h
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: sshd
+            message: Failed password for root from 203.0.113.7 port 5{n} ssh2
+            repeat: 12
+          - source: sshd
+            message: Accepted password for root from 203.0.113.7 port 5999 ssh2
+    benign:
+      - events:
+          - source: sshd
+            message: Failed password for root from 203.0.113.7 port 5{n} ssh2
+            repeat: 12
+          - source: sshd
+            message: Accepted password for root from 198.51.100.4 port 5999 ssh2
+      - events:
+          - source: sshd
+            message: Failed password for bob from 198.51.100.4 port 5{n} ssh2
+            repeat: 2
+          - source: sshd
+            message: Accepted password for bob from 198.51.100.4 port 5999 ssh2
+---
+title: Root logged in over SSH with a password
+id: 266e4a90-7fb2-4440-8754-70a8313cd077
+status: stable
+level: medium
+description: >-
+  Root logged in over SSH with a password rather than a key. Set
+  PermitRootLogin to prohibit-password, so guessing it is no way in.
+tags: [attack.initial-access, attack.t1078.003]
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    message|startswith: 'Accepted password for root '
+  in_a_file:
+    message|contains: ']: Accepted password for root '
+  condition: selection or in_a_file
+wardeon:
+  tests:
+    attack:
+      - source: sshd
+        message: Accepted password for root from 198.51.100.4 port 5999 ssh2
+      - source: file
+        message: 'Dec 29 12:00:01 web-1 sshd[812]: Accepted password for root from 198.51.100.4 port 5999 ssh2'
+    benign:
+      - source: sshd
+        message: 'Accepted publickey for root from 198.51.100.4 port 5999 ssh2: ED25519 SHA256:abc'

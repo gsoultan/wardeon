@@ -1,0 +1,139 @@
+# The kernel and system services.
+title: Unsigned kernel module loaded
+id: 80268521-8beb-4c55-9e73-1ddc53efa5cc
+status: stable
+level: high
+description: >-
+  The kernel loaded a module nobody signed. Drivers built on the host do
+  this, and so do rootkits.
+tags: [attack.persistence, attack.defense-evasion, attack.t1547.006, attack.t1014]
+falsepositives:
+  - Drivers built with DKMS, such as NVIDIA's or ZFS
+logsource:
+  product: linux
+  service: kernel
+detection:
+  keywords:
+    - 'module verification failed'
+    - 'loading out-of-tree module taints kernel'
+  condition: keywords
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: kernel
+        message: 'diamorphine: module verification failed: signature and/or required key missing - tainting kernel'
+    benign:
+      - source: kernel
+        message: 'usb 1-1: new high-speed USB device number 2 using xhci_hcd'
+---
+title: Program crashed
+id: 665e53c5-b7a4-4227-a6aa-6169fb3c6e6b
+name: segfault
+status: stable
+level: informational
+description: A program read or wrote memory that is not its own. Another rule counts them.
+logsource:
+  product: linux
+  service: kernel
+detection:
+  keywords:
+    - segfault at
+    - general protection fault
+    - traps:*trap invalid opcode
+  condition: keywords
+wardeon:
+  tests:
+    attack:
+      - source: kernel
+        message: 'nginx[812]: segfault at 0 ip 000055d1 sp 00007ffc error 4 in nginx[55d1+1000]'
+    benign:
+      - source: kernel
+        message: 'eth0: link becomes ready'
+---
+title: Program crashing again and again
+id: 3ff35f00-7e5d-487e-b2b5-82b0d194d23f
+status: stable
+level: medium
+description: >-
+  Programs on one host crashed 10 times within 2 minutes. An exploit that
+  guesses addresses looks like this, and so does a bad update.
+tags: [attack.initial-access, attack.t1190, attack.t1203]
+correlation:
+  type: event_count
+  rules: [segfault]
+  group-by: [host.name]
+  timespan: 2m
+  condition:
+    gte: 10
+wardeon:
+  tests:
+    attack:
+      - source: kernel
+        message: 'nginx[{n}]: segfault at 0 ip 000055d1 sp 00007ffc error 4 in nginx[55d1+1000]'
+        repeat: 10
+        every: 5s
+    benign:
+      - source: kernel
+        message: 'chrome[{n}]: segfault at 0 ip 000055d1 sp 00007ffc error 4 in chrome[55d1+1000]'
+        repeat: 2
+---
+title: Network card set to read everyone's traffic
+id: 30fa48de-cdbd-437f-b1f0-2bba6e1c01a9
+status: stable
+level: medium
+description: A network interface was set to take in packets meant for others, as a sniffer does.
+tags: [attack.credential-access, attack.discovery, attack.t1040]
+falsepositives:
+  - Starting containers or virtual machines on an interface not listed here
+  - tcpdump run by an administrator
+logsource:
+  product: linux
+  service: kernel
+detection:
+  keywords:
+    - entered promiscuous mode
+  virtual:
+    message|contains: [veth, docker, 'br-', vnet, tap, cni, flannel, cali, virbr, vmbr, fwpr, fwln]
+  condition: keywords and not virtual
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: kernel
+        message: 'device eth0 entered promiscuous mode'
+    benign:
+      - source: kernel
+        message: 'docker0: port 1(veth3a) entered promiscuous mode'
+---
+title: Audit or system log stopped
+id: 3d241d9f-3485-4860-a505-544a647c99dd
+status: stable
+level: high
+description: The service that keeps this host's audit or system log stopped.
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.012]
+falsepositives:
+  - Restarts during updates, when a start follows at once
+  - Shutting the host down
+logsource:
+  product: linux
+  service: systemd
+detection:
+  stopped:
+    message|contains: ['Stopped ', 'Deactivated successfully']
+  service:
+    message|contains: [auditd.service, 'Security Auditing Service', 'Security Audit Logging Service', rsyslog.service, 'System Logging Service', fail2ban.service, wardeon-agent.service]
+  condition: stopped and service
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: systemd
+        message: Stopped auditd.service - Security Auditing Service.
+      - source: file
+        message: 'Dec 29 12:00:01 web-1 systemd[1]: rsyslog.service: Deactivated successfully.'
+    benign:
+      - source: systemd
+        message: Stopped nginx.service - A high performance web server.
+      - source: systemd
+        message: Started auditd.service - Security Auditing Service.

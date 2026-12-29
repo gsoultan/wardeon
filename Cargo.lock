@@ -118,6 +118,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37e8db02edd46b92790f253d2dce0da6df0537a751d0224cc30a18a03fd986c3"
 
 [[package]]
+name = "kinex"
+version = "0.1.0"
+source = "git+https://github.com/gsoultan/kinex?rev=e690309d6ecc50af3a004b08be5a162d3ef81700#e690309d6ecc50af3a004b08be5a162d3ef81700"
+
+[[package]]
 name = "wardeon-agent"
 version = "0.0.1"
 dependencies = [
@@ -131,6 +136,14 @@ name = "wardeon-core"
 version = "0.0.1"
 dependencies = [
  "kinetio-http-protobuf",
+]
+
+[[package]]
+name = "wardeon-detect"
+version = "0.0.1"
+dependencies = [
+ "kinex",
+ "wardeon-core",
 ]
 
 [[package]]

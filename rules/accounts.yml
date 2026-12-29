@@ -1,0 +1,111 @@
+# Accounts and groups: ways to stay once in.
+title: Account with root's user ID created
+id: c9ae8150-3fae-48c9-a738-f827d43c8080
+status: stable
+level: critical
+description: >-
+  A new account has user ID 0, so it is root under another name. There is
+  hardly ever a good reason for one.
+tags: [attack.persistence, attack.t1136.001]
+logsource:
+  product: linux
+  service: useradd
+detection:
+  selection:
+    event.action: user-added
+    user.id: 0
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: useradd
+        message: 'new user: name=support, UID=0, GID=0, home=/root, shell=/bin/bash, from=/dev/pts/1'
+    benign:
+      - source: useradd
+        message: 'new user: name=bob, UID=1002, GID=1002, home=/home/bob, shell=/bin/bash, from=/dev/pts/1'
+---
+title: Account created
+id: 65a5e77d-164b-4896-a9a3-b93c2ea6bf0e
+status: stable
+level: low
+description: A new account was created on this host. Check that someone meant to.
+tags: [attack.persistence, attack.t1136.001]
+falsepositives:
+  - Installing a package that brings its own account
+logsource:
+  product: linux
+  service: useradd
+detection:
+  selection:
+    event.action: user-added
+  system:
+    message|contains:
+      - 'shell=/usr/sbin/nologin'
+      - 'shell=/sbin/nologin'
+      - 'shell=/bin/false'
+      - 'shell=/usr/bin/false'
+  condition: selection and not system
+wardeon:
+  tests:
+    attack:
+      - source: useradd
+        message: 'new user: name=bob, UID=1002, GID=1002, home=/home/bob, shell=/bin/bash, from=/dev/pts/1'
+    benign:
+      - source: useradd
+        message: 'new user: name=redis, UID=112, GID=117, home=/var/lib/redis, shell=/usr/sbin/nologin, from=none'
+---
+title: Account given administrator rights
+id: 03f57eb6-bc04-40a5-ab6d-d6700b691098
+status: stable
+level: high
+description: >-
+  An account was added to a group whose members can become root: sudo,
+  wheel, admin, root, or docker, lxd and disk, which come to the same.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.007]
+falsepositives:
+  - Setting up a new administrator
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    event.action: group-member-added
+    group.name: [sudo, wheel, admin, root, docker, lxd, disk, shadow]
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: usermod
+        message: add 'eve' to group 'sudo'
+      - source: gpasswd
+        message: user eve added by root to group docker
+    benign:
+      - source: usermod
+        message: add 'bob' to group 'developers'
+---
+title: Root's password changed
+id: 2d83c11b-73b8-49e2-a37f-16d5a2911486
+status: stable
+level: medium
+description: The password of root was changed on this host.
+tags: [attack.persistence, attack.t1098]
+falsepositives:
+  - Planned rotation
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    event.action: password-changed
+    user.name: root
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: passwd
+        message: 'pam_unix(passwd:chauthtok): password changed for root'
+      - source: usermod
+        message: change user 'x' password for 'root' changed by 'root'
+    benign:
+      - source: passwd
+        message: 'pam_unix(passwd:chauthtok): password changed for bob'

@@ -26,3 +26,34 @@ pub const FILE_PATH: &str = "file.path";
 pub const URL_PATH: &str = "url.path";
 /// The ID of the detection rule that matched.
 pub const RULE_ID: &str = "rule.id";
+/// The port a connection or request came from.
+pub const SOURCE_PORT: &str = "source.port";
+/// The port a connection went to.
+pub const DESTINATION_PORT: &str = "destination.port";
+/// The account an action was done as, where that differs from who did it:
+/// the account `sudo` or `su` switched to.
+pub const USER_EFFECTIVE_NAME: &str = "user.effective.name";
+/// The group an action is about.
+pub const GROUP_NAME: &str = "group.name";
+/// A program's process ID.
+pub const PROCESS_PID: &str = "process.pid";
+/// A program's file.
+pub const PROCESS_EXECUTABLE: &str = "process.executable";
+/// A program with its arguments.
+pub const PROCESS_COMMAND_LINE: &str = "process.command_line";
+/// The directory a program ran in.
+pub const PROCESS_WORKING_DIRECTORY: &str = "process.working_directory";
+/// The method of an HTTP request.
+pub const HTTP_METHOD: &str = "http.request.method";
+/// The page an HTTP request says it came from.
+pub const HTTP_REFERRER: &str = "http.request.referrer";
+/// The status an HTTP request was answered with.
+pub const HTTP_STATUS: &str = "http.response.status_code";
+/// The size of the answer to an HTTP request.
+pub const HTTP_BYTES: &str = "http.response.body.bytes";
+/// The request target of an HTTP request, as it was sent.
+pub const URL_ORIGINAL: &str = "url.original";
+/// What follows the `?` in a request target.
+pub const URL_QUERY: &str = "url.query";
+/// What an HTTP client says it is.
+pub const USER_AGENT: &str = "user_agent.original";
