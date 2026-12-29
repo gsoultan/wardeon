@@ -13,9 +13,10 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+
+use super::own::{escape, unescape};
+use crate::os;
 
 /// The first line, up to what it was made from. Another version starts over.
 const HEAD: &[u8] = b"wardeon-integrity 1";
@@ -180,7 +181,7 @@ impl Store {
         let new = path.with_extension("new");
         // It names files that not everyone may see.
         let mut open = OpenOptions::new();
-        let open = open.write(true).create(true).truncate(true).mode(0o600);
+        let open = os::private(open.write(true).create(true).truncate(true));
         let mut to = BufWriter::with_capacity(64 * 1024, open.open(&new)?);
         to.write_all(HEAD)?;
         for p in paths {
@@ -195,7 +196,7 @@ impl Store {
         file.sync_all()?;
         self.whole = file.metadata()?.len();
         self.added = 0;
-        std::fs::rename(&new, path)
+        os::replace(file, &new, path)
     }
 
     /// Adds what is now known of the files in `changed`.
@@ -289,46 +290,11 @@ fn unhex(hex: &[u8]) -> Option<Hash> {
     Some(out)
 }
 
-/// A path may have any byte in it but 0. A space, a line's end and the
-/// percent sign are written as `%20` and so on.
-fn escape(path: &Path, to: &mut impl Write) -> io::Result<()> {
-    for part in path.as_os_str().as_bytes().split_inclusive(|b| special(*b)) {
-        match part.split_last() {
-            Some((b, before)) if special(*b) => {
-                to.write_all(before)?;
-                write!(to, "%{b:02x}")?;
-            }
-            _ => to.write_all(part)?,
-        }
-    }
-    Ok(())
-}
-
-fn special(b: u8) -> bool {
-    matches!(b, b' ' | b'\n' | b'%')
-}
-
-fn unescape(text: &[u8]) -> PathBuf {
-    let mut out = Vec::with_capacity(text.len());
-    let mut parts = text.split(|b| *b == b'%');
-    out.extend_from_slice(parts.next().unwrap_or_default());
-    for part in parts {
-        let code = part.get(..2).and_then(|h| std::str::from_utf8(h).ok());
-        match code.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-            Some(b) => {
-                out.push(b);
-                out.extend_from_slice(part.get(2..).unwrap_or_default());
-            }
-            None => out.extend_from_slice(part),
-        }
-    }
-    std::ffi::OsString::from_vec(out).into()
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
 
     fn found(n: u64) -> Found {
         Found {
@@ -388,13 +354,20 @@ mod tests {
             "/etc/%20",
             "/etc/line\nend",
             "/etc/- x",
+            "/etc/%u0041ż🦀",
         ];
         let mut files: Files = names
             .iter()
             .zip(1..)
             .map(|(n, i)| (PathBuf::from(n), entry(i)))
             .collect();
-        let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/etc/\xff\x01".to_vec()));
+        // No text has this in it.
+        #[cfg(unix)]
+        let odd: OsString = std::os::unix::ffi::OsStringExt::from_vec(b"/etc/\xff\x01".to_vec());
+        #[cfg(windows)]
+        let odd: OsString =
+            std::os::windows::ffi::OsStringExt::from_wide(&[47, 0xd800, 32, 0xdc00, 0xd9ff]);
+        let odd = PathBuf::from(odd);
         files.insert(odd.clone(), entry(8));
         let paths = vec![PathBuf::from("/etc"), PathBuf::from("/a dir/*/b")];
         let mut s = dir.store();
@@ -438,6 +411,7 @@ mod tests {
         assert!(p.is_empty() && f.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn nobody_else_may_read_it() {
         use std::os::unix::fs::PermissionsExt;

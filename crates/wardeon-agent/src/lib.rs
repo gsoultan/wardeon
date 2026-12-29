@@ -9,6 +9,8 @@
 pub mod integrity;
 pub mod journal;
 pub mod line;
+pub mod os;
+pub mod say;
 pub mod tail;
 pub mod update;
 pub mod watch;

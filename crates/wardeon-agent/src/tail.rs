@@ -14,8 +14,9 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::{DirEntryExt, MetadataExt};
 use std::path::{Path, PathBuf};
+
+use crate::os::{self, Seen};
 
 /// Where to begin a file the agent has no saved position for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,26 +136,34 @@ impl Tail {
         }
     }
 
+    /// Whether the file that is open is longer than what was read of it, or
+    /// was emptied. Costs one system call, and does not say whether another
+    /// one has taken its place.
+    pub fn changed(&self) -> bool {
+        let seen = self.file.as_ref().map(os::seen);
+        seen.is_some_and(|s| s.is_ok_and(|s| s.len != self.pos.offset))
+    }
+
     /// Opens the path. Returns false if it does not exist yet.
     fn open(&mut self) -> io::Result<bool> {
-        let mut file = match File::open(&self.path) {
+        let mut file = match os::open(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
         };
-        let mut meta = file.metadata()?;
+        let mut seen = os::seen(&file)?;
         let resume = self.resume.take();
         // The file was rotated while the agent was stopped: first what it
         // had not read of the old one, if that is still in the folder.
-        if let Some(p) = resume.filter(|p| !is(&meta, p))
+        if let Some(p) = resume.filter(|p| !is(&seen, p))
             && let Some(old) = self.moved(&p)
         {
-            meta = old.metadata()?;
+            seen = os::seen(&old)?;
             file = old;
         }
-        let (dev, ino, len) = (meta.dev(), meta.ino(), meta.len());
+        let Seen { dev, ino, len } = seen;
         let offset = match resume {
-            Some(p) if is(&meta, &p) && p.offset <= len => p.offset,
+            Some(p) if is(&seen, &p) && p.offset <= len => p.offset,
             // Another file, or one that was emptied: all of it is new.
             Some(_) => 0,
             None => match self.start {
@@ -175,12 +184,7 @@ impl Tail {
 
     /// The file `p` is a position in, under another name in the same folder.
     fn moved(&self, p: &Position) -> Option<File> {
-        std::fs::read_dir(self.path.parent()?)
-            .ok()?
-            .take(MAX_SEARCHED)
-            .flatten()
-            .find(|e| e.ino() == p.ino && e.metadata().is_ok_and(|m| is(&m, p) && m.is_file()))
-            .and_then(|e| File::open(e.path()).ok())
+        os::find(self.path.parent()?, p.dev, p.ino, MAX_SEARCHED)
     }
 
     /// Reads more into the buffer. Returns the bytes read.
@@ -239,13 +243,13 @@ impl Tail {
         &mut self,
         emit: &mut impl FnMut(&[u8], bool) -> bool,
     ) -> io::Result<Next> {
-        let meta = match std::fs::metadata(&self.path) {
-            Ok(m) => m,
+        let seen = match os::seen_at(&self.path) {
+            Ok(s) => s,
             // Renamed away and not yet recreated: keep the old one open.
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Next::Wait),
             Err(e) => return Err(e),
         };
-        if meta.dev() != self.pos.dev || meta.ino() != self.pos.ino {
+        if !is(&seen, &self.pos) {
             // The old file has been read to its end; a partial last line in
             // it is handed out, since nothing will finish it now.
             let rest = self.buf.get(self.head..self.tail).unwrap_or_default();
@@ -255,7 +259,7 @@ impl Tail {
             self.file = None;
             return Ok(if self.open()? { Next::Read } else { Next::Wait });
         }
-        if meta.len() < self.pos.offset {
+        if seen.len < self.pos.offset {
             if let Some(f) = self.file.as_mut() {
                 f.seek(SeekFrom::Start(0))?;
             }
@@ -269,9 +273,9 @@ impl Tail {
     }
 }
 
-/// Whether `p` is a position in the file `meta` is of.
-fn is(meta: &std::fs::Metadata, p: &Position) -> bool {
-    meta.dev() == p.dev && meta.ino() == p.ino
+/// Whether `p` is a position in the file that was seen.
+fn is(seen: &Seen, p: &Position) -> bool {
+    (seen.dev, seen.ino) == (p.dev, p.ino)
 }
 
 fn trim_cr(line: &[u8]) -> &[u8] {
@@ -333,6 +337,24 @@ mod tests {
         assert_eq!(lines(&mut t), plain(&["new 1", "new 2"]));
         append(&p, " line\n");
         assert_eq!(lines(&mut t), plain(&["partial line"]));
+    }
+
+    #[test]
+    fn a_file_says_whether_there_is_more_to_read_without_reading_it() {
+        let d = Dir::new("more");
+        let p = d.0.join("app.log");
+        let mut t = Tail::new(&p, 1024, Start::End, None);
+        assert!(lines(&mut t).is_empty());
+        assert!(!t.changed(), "there is none");
+        append(&p, "1\n");
+        assert_eq!(lines(&mut t), plain(&["1"]));
+        assert!(!t.changed());
+        append(&p, "2");
+        assert!(t.changed());
+        assert!(lines(&mut t).is_empty());
+        assert!(!t.changed(), "all of it was read");
+        let _ = std::fs::write(&p, "");
+        assert!(t.changed());
     }
 
     #[test]
@@ -441,6 +463,7 @@ mod tests {
         assert_eq!(lines(&mut again), plain(&["2", "3"]));
         append(&p, "4\n");
         assert_eq!(lines(&mut again), plain(&["4"]));
+        drop((t, again));
         // Gone altogether: there is only the new one to read.
         let _ = std::fs::remove_file(d.0.join("app.log.1"));
         let mut again = Tail::new(&p, 1024, Start::End, Some(saved));

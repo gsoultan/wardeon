@@ -4,13 +4,13 @@
 //! The agent as a process of its own, shipping to a hub that only takes
 //! note: how soon a line arrives, what waiting costs, and that none is lost.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs::{File, OpenOptions, Permissions};
+use std::env::consts::OS;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -18,10 +18,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
+use kinetio::net::TcpListener;
 use kinetio_http::grpc::{Call, GrpcService, Routes, Status};
 use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ServerConfig;
-use kinetio_http::{Server, Shutdown};
+use kinetio_http::{Config, CoreServer, Shutdown};
 use wardeon_core::wire::{Batch, decode_event};
 use wardeon_core::{Event, Limits};
 
@@ -35,6 +36,11 @@ const KEY: &str = "wardeon_agent_1";
 /// The longest a test waits for anything.
 const LONG: Duration = Duration::from_secs(20);
 
+/// How long a log file has to be there for the agent to see it, and how often
+/// a test then makes another. On Windows it looks for one every 2 s.
+const SEEN: Duration = Duration::from_millis(if cfg!(windows) { 2500 } else { 50 });
+const ROTATIONS: usize = if cfg!(windows) { 2 } else { 5 };
+
 #[derive(Message, Default)]
 struct PushResponse {
     #[proto(1)]
@@ -47,7 +53,7 @@ struct Ingest(Sender<(Instant, String)>);
 /// What the hub says of an agent with nothing to send: who it is.
 fn beat(name: &str) -> String {
     let (version, arch) = (wardeon_core::VERSION, wardeon_update::arch());
-    format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version} (linux {arch}))")
+    format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version} ({OS} {arch}))")
 }
 
 impl GrpcService for Ingest {
@@ -89,17 +95,19 @@ impl Hub {
     fn with(addr: &str, to: &Sender<(Instant, String)>, tls: Option<ServerConfig>) -> Hub {
         let stop = Shutdown::new();
         let ingest = Ingest(to.clone());
-        let mut server = Server::bind(addr)
-            .unwrap()
-            .workers(1)
-            .with_shutdown(stop.clone());
-        if let Some(tls) = tls {
-            server = server.with_tls(Arc::new(tls));
-        }
+        let (at, ended) = (addr.to_owned(), stop.clone());
         let thread = std::thread::spawn(move || {
-            server
-                .serve(move |_| Routes::new().add_service(ingest.clone()))
-                .unwrap();
+            let serve = async {
+                let on = TcpListener::bind(at.as_str())?;
+                let routes = Routes::new().add_service(ingest);
+                let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
+                let server = match tls {
+                    Some(tls) => server.listen_tls(on, Arc::new(tls)),
+                    None => server.listen(on),
+                };
+                server.serve().await
+            };
+            kinetio::block_on(serve).unwrap();
         });
         let deadline = Instant::now() + LONG;
         while TcpStream::connect(addr).is_err() {
@@ -140,7 +148,13 @@ struct Agent {
 
 fn spawn(dir: &Path, url: &str, checks: bool) -> Child {
     let paths = format!("{0}/etc,{0}/home/*/.ssh", dir.display());
-    Command::new(env!("CARGO_BIN_EXE_wardeon-agent"))
+    let mut agent = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
+    // A group of its own can be asked to stop, and nobody else then is.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut agent, 0x200);
+    agent
+        // Where it would look for settings.
+        .env("ProgramData", dir)
         .env("WARDEON_AGENT_HUB", url)
         .env("WARDEON_AGENT_CA", fixture("ca.pem"))
         .env("WARDEON_AGENT_NAME", "web-01")
@@ -173,6 +187,7 @@ impl Agent {
     }
 
     /// One that checks files, of which there are two and two folders.
+    #[cfg_attr(windows, expect(dead_code))]
     fn checking(name: &str, addr: &str) -> Agent {
         let (dir, url) = (folder(name), format!("http://{addr}"));
         std::fs::create_dir_all(dir.join("etc")).unwrap();
@@ -187,12 +202,18 @@ impl Agent {
         }
     }
 
-    /// Ends it as systemd does. Says how long that took.
+    /// Ends it as systemd does, or Ctrl+C. Says how long that took.
     fn stop(&mut self) -> Duration {
-        let pid = self.child.id().to_string();
+        let pid = self.child.id();
         let asked = Instant::now();
-        let kill = Command::new("kill").args(["-TERM", &pid]).status();
-        assert!(kill.unwrap().success());
+        #[cfg(unix)]
+        {
+            let pid = pid.to_string();
+            let kill = Command::new("kill").args(["-TERM", &pid]).status();
+            assert!(kill.unwrap().success());
+        }
+        #[cfg(windows)]
+        wardeon_windows::console::ask_to_stop(pid).unwrap();
         let status = loop {
             if let Some(s) = self.child.try_wait().unwrap() {
                 break s;
@@ -218,9 +239,15 @@ impl Agent {
         self.dir.join("app.log")
     }
 
+    /// Checks that it sleeps. Not on Windows, where it asks files kept open
+    /// how long they are.
+    #[cfg(windows)]
+    fn rests(&self) {}
+
     /// Checks that it sleeps. It is on the lookout in the folder that all
     /// tests are in, so one that starts or ends wakes it: then it has
     /// another go.
+    #[cfg(target_os = "linux")]
     fn rests(&self) {
         let sleeps = (0..6).any(|_| {
             let before = self.cost();
@@ -233,6 +260,7 @@ impl Agent {
         assert!(sleeps, "it wakes or works with nothing to do");
     }
 
+    #[cfg(target_os = "linux")]
     /// How often it has woken, and the CPU it has used, in 10 ms ticks.
     fn cost(&self) -> (u64, u64) {
         let read = |f: &str| std::fs::read_to_string(format!("/proc/{}/{f}", self.child.id()));
@@ -262,7 +290,7 @@ impl Drop for Agent {
 /// An empty one. Not in the system's folder for such: an agent watches the
 /// folders above what it checks, and there other programs would wake it.
 fn folder(name: &str) -> PathBuf {
-    let all = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let all = std::path::absolute(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let dir = all.join(format!("wardeon-ship-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -350,7 +378,8 @@ fn a_quiet_agent_sleeps_and_still_ships_a_line_at_once() {
     delays.sort_unstable();
     println!("a line took {:?}, {:?} at worst", delays[10], delays[19]);
     // Looking every 100 ms would make it about 50 ms.
-    assert!(delays[10] < Duration::from_millis(15), "{delays:?}");
+    let soon = if cfg!(windows) { 120 } else { 15 };
+    assert!(delays[10] < Duration::from_millis(soon), "{delays:?}");
 }
 
 #[test]
@@ -370,12 +399,11 @@ fn no_line_is_lost_or_sent_twice_while_the_file_rotates_and_the_hub_is_away() {
         }
     };
     // Written line by line, and moved away while more are on their way.
-    for i in 0..5 {
+    for i in 0..ROTATIONS {
         write(200);
         std::fs::rename(&log, agent.dir.join(format!("app.log.{i}"))).unwrap();
         write(200);
-        // Each of these files is there long enough to be seen.
-        sleep(Duration::from_millis(50));
+        sleep(SEEN);
     }
     drop(hub);
     write(500);
@@ -439,35 +467,84 @@ fn a_stop_signal_ends_a_quiet_agent_at_once() {
     assert!(took < Duration::from_millis(500), "took {took:?} to stop");
 }
 
-/// The hub may be away when a host starts, so systemd is not made to wait
-/// for it. A key that cannot be one is another matter.
 #[test]
-fn systemd_hears_when_the_agent_is_up_and_that_a_wrong_setting_is_for_good() {
+fn a_setting_that_cannot_be_used_is_named() {
+    let dir = folder("wrong");
+    for (key, ca, names) in [
+        ("", "ca.pem", "WARDEON_AGENT_KEY"),
+        (KEY, "none.pem", "none.pem"),
+    ] {
+        let wrong = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"))
+            .env("ProgramData", &dir)
+            .env("WARDEON_AGENT_HUB", format!("https://{}", free_address()))
+            .env("WARDEON_AGENT_KEY", key)
+            .env("WARDEON_AGENT_CA", fixture(ca))
+            .env("WARDEON_AGENT_STATE", "off")
+            .output()
+            .unwrap();
+        // Not to be started again with.
+        assert_eq!(wrong.status.code(), Some(78), "{names}");
+        let said = String::from_utf8(wrong.stderr).unwrap();
+        assert!(said.contains(names), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the installer does, and what Windows then runs.
+#[cfg(windows)]
+#[test]
+fn an_agent_that_was_set_up_needs_nothing_else() {
+    let addr = free_address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let dir = folder("setup");
+    append(&dir.join("app log"), "line");
+    let agent = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
+        c.env("ProgramData", &dir);
+        c
+    };
+    let setup = agent()
+        .arg("setup")
+        .arg(format!("WARDEON_AGENT_HUB=http://{addr}"))
+        .arg(format!("WARDEON_AGENT_KEY={KEY}"))
+        .arg("WARDEON_AGENT_NAME=web-01")
+        .arg("WARDEON_AGENT_START=beginning")
+        .arg("WARDEON_AGENT_INTEGRITY=off")
+        .arg(format!(
+            "WARDEON_AGENT_FILES={}",
+            dir.join("app log").display()
+        ))
+        .status();
+    assert!(setup.unwrap().success());
+    let mut child = agent().stderr(Stdio::null()).spawn().unwrap();
+    let sent = std::panic::catch_unwind(|| lines(&got, 1));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(sent.unwrap(), ["line"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The hub may be away when a host starts, so systemd is not made to wait
+/// for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn systemd_hears_when_the_agent_is_up() {
     let dir = std::env::temp_dir().join(format!("wardeon-ready-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let on = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
     on.set_read_timeout(Some(LONG)).unwrap();
-    let agent = |key: &str, ca: &str| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
-        c.env("WARDEON_AGENT_HUB", format!("https://{}", free_address()))
-            .env("WARDEON_AGENT_KEY", key)
-            .env("WARDEON_AGENT_CA", fixture(ca))
-            .env("WARDEON_AGENT_JOURNALD", "off")
-            .env("WARDEON_AGENT_STATE", "off")
-            .env("NOTIFY_SOCKET", dir.join("notify"));
-        c
-    };
-    for (key, ca, names) in [
-        ("", "ca.pem", "WARDEON_AGENT_KEY"),
-        (KEY, "none.pem", "none.pem"),
-    ] {
-        let wrong = agent(key, ca).output().unwrap();
-        assert_eq!(wrong.status.code(), Some(78), "{names}");
-        let said = String::from_utf8(wrong.stderr).unwrap();
-        assert!(said.contains(names), "{said}");
-    }
-    let mut child = agent(KEY, "ca.pem").stderr(Stdio::null()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"))
+        .env("WARDEON_AGENT_HUB", format!("https://{}", free_address()))
+        .env("WARDEON_AGENT_KEY", KEY)
+        .env("WARDEON_AGENT_CA", fixture("ca.pem"))
+        .env("WARDEON_AGENT_JOURNALD", "off")
+        .env("WARDEON_AGENT_STATE", "off")
+        .env("NOTIFY_SOCKET", dir.join("notify"))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     let mut buf = [0; 64];
     let heard = on.recv(&mut buf).map(|n| buf.get(..n));
     let _ = child.kill();
@@ -477,6 +554,7 @@ fn systemd_hears_when_the_agent_is_up_and_that_a_wrong_setting_is_for_good() {
 }
 
 /// The next change the agent told of, with its own folder left out, and when.
+#[cfg_attr(windows, expect(dead_code))]
 fn change(
     agent: &Agent,
     from: &Receiver<(Instant, String)>,
@@ -486,6 +564,7 @@ fn change(
     line(from, wait).map(|(at, l)| (at, l.replace(&dir, "")))
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_change_to_a_file_is_told_soon_and_once() {
     let addr = free_address();
@@ -514,7 +593,8 @@ fn a_change_to_a_file_is_told_soon_and_once() {
     assert!(took < Duration::from_secs(2), "took {took:?}");
     none(&agent);
     // Nobody writes to a file to do this to it.
-    std::fs::set_permissions(&passwd, Permissions::from_mode(0o600)).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&passwd, mode).unwrap();
     let told = next(&agent);
     let mode = told.starts_with("etc/passwd was changed: its mode") && told.ends_with(" to 0600");
     assert!(mode, "{told}");
@@ -551,6 +631,7 @@ fn a_change_to_a_file_is_told_soon_and_once() {
 
 /// Reading all the programs of a host for the first time takes minutes, and
 /// whoever changes a file does not wait for that.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_change_is_told_while_there_is_much_to_read() {
     let addr = free_address();
@@ -584,6 +665,7 @@ fn a_change_is_told_while_there_is_much_to_read() {
     assert!(next(&agent).starts_with("etc/large was changed: its content"));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn many_changes_at_once_are_told_at_once() {
     let addr = free_address();
@@ -610,6 +692,7 @@ fn many_changes_at_once_are_told_at_once() {
 
 /// A stop waits for what the hub took to be saved, and that does not wait
 /// for a file that never rests to do so.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_file_that_never_rests_does_not_hold_up_a_stop() {
     let addr = free_address();
@@ -640,6 +723,7 @@ fn a_file_that_never_rests_does_not_hold_up_a_stop() {
 
 /// The kernel keeps so many changes for a watcher and drops the rest, and a
 /// user can make as many as they like in a folder of their own.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_user_cannot_drown_out_a_change_to_the_host() {
     let addr = free_address();

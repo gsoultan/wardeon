@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::say;
 use aws_lc_rs::digest;
 use kinetio_http::grpc::{Channel, Status};
 use kinetio_http::protobuf::Message;
@@ -143,22 +144,22 @@ impl Updates {
             Ok(o) if o.attempt == 0 => return LOOK,
             Ok(o) => o,
             Err(e) => {
-                eprintln!("wardeon-agent: cannot ask for the new version: {e:?}");
+                say!("cannot ask for the new version: {e:?}");
                 return AGAIN;
             }
         };
         let attempt = offer.attempt;
         match self.take(offer).await {
             Ok(version) => {
-                eprintln!("wardeon-agent: {version} is here and will be installed");
+                say!("{version} is here and will be installed");
                 LOOK
             }
             Err(Problem::Later(why)) => {
-                eprintln!("wardeon-agent: the new version did not arrive: {why}; trying again");
+                say!("the new version did not arrive: {why}; trying again");
                 AGAIN
             }
             Err(Problem::Never(why)) => {
-                eprintln!("wardeon-agent: not updated: {why}");
+                say!("not updated: {why}");
                 // Should the hub not hear it, it gives up by itself.
                 drop(self.offer(attempt, why).await);
                 AGAIN

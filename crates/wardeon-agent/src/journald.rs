@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use wardeon_agent::journal::Reader;
+use wardeon_agent::say;
 
 use crate::config::Config;
 use crate::{MAX_BATCH_BYTES, Shared, lock};
@@ -31,7 +32,7 @@ pub fn spawn(shared: Arc<Shared>, config: &Config, cursor: Option<&str>) -> io::
                 if let Err(e) = follow(&shared, &name, max, &mut cursor)
                     && !warned
                 {
-                    eprintln!("wardeon-agent: reading the journal failed ({e}); trying again");
+                    say!("reading the journal failed ({e}); trying again");
                     warned = true;
                 }
                 std::thread::sleep(Duration::from_secs(2));

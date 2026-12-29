@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use wardeon_agent::integrity::{Checker, Host, Scope};
 use wardeon_agent::journal::Reader;
 use wardeon_agent::tail::{Start, Tail};
+#[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
@@ -93,6 +94,7 @@ fn following_a_file_allocates_nothing_per_line() {
             file.write_all(line).unwrap();
         }
         ON.set(true);
+        assert!(tail.changed());
         batch.clear("web-01");
         tail.poll(|l, cut| {
             wardeon_agent::line::build(&mut event, "web-01", &label, l, cut);
@@ -107,6 +109,8 @@ fn following_a_file_allocates_nothing_per_line() {
     assert_eq!(lines, 105 * 100);
 }
 
+/// Elsewhere it asks each file how long it is, which is in the test above.
+#[cfg(target_os = "linux")]
 #[test]
 fn waiting_for_a_line_allocates_nothing() {
     let dir = std::env::temp_dir().join(format!("wardeon-alloc-watch-{}", std::process::id()));

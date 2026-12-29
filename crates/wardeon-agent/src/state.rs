@@ -12,6 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use wardeon_agent::tail::Position;
+use wardeon_agent::{os, say};
 
 pub struct State {
     path: Option<PathBuf>,
@@ -93,10 +94,11 @@ impl State {
         }
     }
 
-    /// Writes the positions of what the hub has taken.
-    pub fn save(&mut self) {
+    /// Writes the positions of what the hub has taken. Says whether that is
+    /// done, or to be tried again.
+    pub fn save(&mut self) -> bool {
         let Some(path) = self.path.as_deref() else {
-            return;
+            return true;
         };
         use std::fmt::Write as _;
         self.buf.clear();
@@ -114,18 +116,21 @@ impl State {
             let _ = writeln!(self.buf, "journal {c}");
         }
         let tmp = path.with_extension("tmp");
-        let written = std::fs::File::create(&tmp)
-            .and_then(|mut f| f.write_all(self.buf.as_bytes()))
-            .and_then(|()| std::fs::rename(&tmp, path));
-        if let Err(e) = written
-            && !self.warned
-        {
-            eprintln!(
-                "wardeon-agent: cannot save positions to {}: {e}; a restart will begin from WARDEON_AGENT_START",
+        let written = std::fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(self.buf.as_bytes())?;
+            os::replace(f, &tmp, path)
+        });
+        let Err(e) = written else {
+            return true;
+        };
+        if !self.warned {
+            say!(
+                "cannot save positions to {}: {e}; a restart will begin from WARDEON_AGENT_START",
                 path.display()
             );
             self.warned = true;
         }
+        false
     }
 }
 
@@ -147,10 +152,12 @@ mod tests {
         let mut s = State::load(Some(&file));
         s.took(std::slice::from_ref(&log), &[Some(pos)], "s=abc;i=9");
         assert_eq!(State::load(Some(&file)).file(&log), None, "not saved yet");
-        s.save();
+        assert!(s.save());
         let again = State::load(Some(&file));
         assert_eq!(again.file(&log), Some(pos));
         assert_eq!(again.cursor(), Some("s=abc;i=9"));
+        let mut nowhere = State::load(Some(&dir.join("none").join("positions")));
+        assert!(!nowhere.save(), "there is no such folder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -19,6 +19,9 @@
 //! changes meanwhile is told all the same.
 
 mod baseline;
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod own;
 mod scope;
 #[cfg(test)]
 mod tests;
@@ -26,18 +29,19 @@ mod tests;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io::{self, Read};
 use std::ops::Bound;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest::{Context, SHA256, digest};
 use wardeon_core::{Event, Limits, ecs, source};
 
+use crate::os;
+use crate::say::Time;
 use baseline::{Entry, Files, Found, Hash, Kind, Store};
+use own::Eyes;
 pub use scope::{Place, Scope};
 
 /// Most files one agent keeps track of: about 12 MiB. Those over it are
@@ -60,15 +64,6 @@ const MAX_TOUCHED: usize = 4096;
 /// being installed is left alone. Most are gone or renamed by then, and what
 /// matters is the file that they become.
 const PASSING: Duration = Duration::from_secs(120);
-/// Opening a pipe waits for its other end without this (`O_NONBLOCK`).
-const NO_WAIT: i32 = 0o4000;
-/// A link is not opened with this (`O_NOFOLLOW`).
-const NO_LINK: i32 = if cfg!(any(target_arch = "aarch64", target_arch = "arm")) {
-    0o100_000
-} else {
-    0o400_000
-};
-
 /// What a [`Checker`] asks of the program it is in.
 pub trait Host {
     /// Says what happens in `dir` from now on.
@@ -107,6 +102,7 @@ pub struct Checker {
     read: usize,
     /// The name this host's events carry.
     name: String,
+    eyes: Eyes,
     event: Event,
     text: String,
     buf: Box<[u8]>,
@@ -149,6 +145,7 @@ impl Checker {
             read_some: false,
             read: 0,
             name: name.to_owned(),
+            eyes: Eyes::default(),
             event: Event::new(0, source::INTEGRITY, Limits::DEFAULT),
             text: String::new(),
             buf: vec![0; PIECE].into_boxed_slice(),
@@ -189,7 +186,9 @@ impl Checker {
     /// Looks at every file, and has every folder on the way watched.
     pub fn scan(&mut self, host: &mut dyn Host) {
         self.over = 0;
-        self.check(Path::new("/"), host);
+        for root in own::roots(&self.scope.paths) {
+            self.check(&root, host);
+        }
         if self.known != self.scope.paths {
             self.known.clone_from(&self.scope.paths);
             self.whole = true;
@@ -203,16 +202,32 @@ impl Checker {
 
     /// Looks at what is at `path` now, and below it.
     pub fn check(&mut self, path: &Path, host: &mut dyn Host) {
+        if let Some(real) = os::real(path) {
+            // So nothing is called this any more.
+            self.scan = self.scan.wrapping_add(1);
+            self.forget(path, host);
+            self.check_real(&real, host);
+        } else {
+            self.check_real(path, host);
+        }
+    }
+
+    fn check_real(&mut self, path: &Path, host: &mut dyn Host) {
         let place = self.scope.place(path);
         if place == Place::Outside {
             return;
         }
         self.scan = self.scan.wrapping_add(1);
         let known = place == Place::OnTheWay || self.look(path, host);
-        if known && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        if known && os::is_dir(path) {
             self.walk(path, host);
         }
-        // What this did not come by is not there any more.
+        self.forget(path, host);
+    }
+
+    /// What this look did not come by at `path` and below it is not there any
+    /// more.
+    fn forget(&mut self, path: &Path, host: &mut dyn Host) {
         let scan = self.scan;
         let below = self.files.range::<Path, _>(from(path));
         let below = below.take_while(|(p, _)| p.starts_with(path));
@@ -238,16 +253,17 @@ impl Checker {
             {
                 let paths: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
                 for path in paths {
-                    let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+                    let path = os::real(&path).unwrap_or(path);
+                    let is_dir = os::is_dir(&path);
                     self.step(path, is_dir, &mut dirs, host);
                 }
                 continue;
             }
-            let read = std::fs::read_dir(&dir).and_then(|entries| {
+            let read = os::read_dir(&dir).and_then(|entries| {
                 for entry in entries {
                     let entry = entry?;
                     let is_dir = entry.file_type()?.is_dir();
-                    self.step(entry.path(), is_dir, &mut dirs, host);
+                    self.step(dir.join(entry.file_name()), is_dir, &mut dirs, host);
                 }
                 Ok(())
             });
@@ -274,8 +290,8 @@ impl Checker {
     /// Looks at the file at `path`, which is inside the scope. Says whether
     /// it is there and kept track of.
     fn look(&mut self, path: &Path, host: &mut dyn Host) -> bool {
-        let mut now = match std::fs::symlink_metadata(path) {
-            Ok(m) => found(&m),
+        let mut now = match self.eyes.look(path) {
+            Ok(now) => now,
             Err(e) if is_gone(&e) => {
                 self.gone(path, host);
                 return false;
@@ -346,7 +362,7 @@ impl Checker {
                     None => break None,
                 }
             };
-            let now = std::fs::symlink_metadata(&path).map(|m| found(&m));
+            let now = self.eyes.look(&path);
             if now.is_ok_and(|n| looks_same(&seen, &n)) {
                 if let Some(e) = self.files.get_mut(&path) {
                     e.found.hash = hash;
@@ -459,8 +475,8 @@ impl Checker {
     fn hash(&mut self, path: &Path, now: &Found, host: &mut dyn Host) -> Option<Hash> {
         match now.kind {
             Kind::Link => {
-                let to = std::fs::read_link(path).ok()?;
-                hash_of(digest(&SHA256, to.as_os_str().as_bytes()).as_ref())
+                let to = os::read_link(path).ok()?;
+                hash_of(digest(&SHA256, to.as_os_str().as_encoded_bytes()).as_ref())
             }
             Kind::File => {
                 let mut reading = self.open(path, now)?;
@@ -477,18 +493,7 @@ impl Checker {
         if now.size > left {
             return None;
         }
-        let mut open = std::fs::OpenOptions::new();
-        let file = open
-            .read(true)
-            .custom_flags(NO_WAIT | NO_LINK)
-            .open(path)
-            .ok()?;
-        // Something else may have taken its place just now, or a link that of
-        // a folder above it. The agent may read more than whoever did that.
-        let m = file.metadata().ok()?;
-        if !m.is_file() || m.ino() != now.ino {
-            return None;
-        }
+        let file = own::open(path, now)?;
         let hash = Context::new(&SHA256);
         Some(Reading { file, hash, left })
     }
@@ -561,14 +566,14 @@ impl Checker {
             _ => return,
         };
         self.begin(action);
-        let Checker { event, text, .. } = self;
+        let Checker {
+            event, text, eyes, ..
+        } = self;
         let at = path;
         let path = path.to_string_lossy();
         event.push_field(ecs::FILE_PATH, &path);
         event.push_field("file.type", is.kind.name());
-        put(event, text, "file.mode", format_args!("{:04o}", is.mode));
-        put(event, text, "file.uid", format_args!("{}", is.uid));
-        put(event, text, "file.gid", format_args!("{}", is.gid));
+        eyes.tell(event, text, is, now.is_none());
         if is.kind != Kind::Dir {
             put(event, text, "file.size", format_args!("{}", is.size));
             put(
@@ -583,7 +588,7 @@ impl Checker {
         }
         if is.kind == Kind::Link
             && now.is_some()
-            && let Ok(to) = std::fs::read_link(at)
+            && let Ok(to) = os::read_link(at)
         {
             event.push_field("file.target_path", &to.to_string_lossy());
         }
@@ -601,15 +606,7 @@ impl Checker {
                     format_args!("{}", b.size),
                 );
             }
-            if mode {
-                let m = format_args!("{:04o}", b.mode);
-                put(event, text, "file.previous.mode", m);
-            }
-            if owner {
-                put(event, text, "file.previous.uid", format_args!("{}", b.uid));
-                put(event, text, "file.previous.gid", format_args!("{}", b.gid));
-            }
-            let changed = [(content, "content"), (mode, "mode"), (owner, "owner")];
+            let changed = [(content, "content"), (mode, own::MODE), (owner, own::OWNER)];
             text.clear();
             for (_, what) in changed.iter().filter(|(is, _)| *is) {
                 if !text.is_empty() {
@@ -635,17 +632,7 @@ impl Checker {
                 );
                 sep = "; ";
             }
-            if mode {
-                let _ = write!(text, "{sep}its mode, from {:04o} to {:04o}", b.mode, n.mode);
-                sep = "; ";
-            }
-            if owner {
-                let _ = write!(
-                    text,
-                    "{sep}its owner, from {}:{} to {}:{}",
-                    b.uid, b.gid, n.uid, n.gid
-                );
-            }
+            eyes.tell_change(event, text, b, n, sep);
         }
         event.set_message(text);
         host.send(event);
@@ -716,7 +703,7 @@ fn since_1970() -> Duration {
 /// Whether this is a name that a file has only while its package is being
 /// installed: `ls.dpkg-new` and `ls.dpkg-tmp`, or `ls;66f0a1b2` with RPM.
 fn is_passing(name: &OsStr) -> bool {
-    let name = name.as_bytes();
+    let name = name.as_encoded_bytes();
     let rpm = || {
         let mut parts = name.rsplitn(2, |b| *b == b';');
         parts.next().is_some_and(|s| s.len() == 8)
@@ -737,31 +724,6 @@ fn is_gone(e: &io::Error) -> bool {
         e.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
     )
-}
-
-fn found(m: &Metadata) -> Found {
-    let t = m.file_type();
-    let kind = if t.is_file() {
-        Kind::File
-    } else if t.is_dir() {
-        Kind::Dir
-    } else if t.is_symlink() {
-        Kind::Link
-    } else {
-        Kind::Other
-    };
-    let nanos = |s: i64, n: i64| s.saturating_mul(1_000_000_000).saturating_add(n);
-    Found {
-        kind,
-        mode: m.mode() & 0o7777,
-        uid: m.uid(),
-        gid: m.gid(),
-        size: m.size(),
-        mtime: nanos(m.mtime(), m.mtime_nsec()),
-        ctime: nanos(m.ctime(), m.ctime_nsec()),
-        ino: m.ino(),
-        hash: None,
-    }
 }
 
 /// Whether there is no need to read the file. A folder's times and size
@@ -795,27 +757,5 @@ struct Hex<'a>(&'a Hash);
 impl std::fmt::Display for Hex<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
-    }
-}
-
-/// Nanoseconds since 1970 as `2026-12-29T14:03:07Z`.
-struct Time(i64);
-
-impl std::fmt::Display for Time {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let secs = self.0.div_euclid(1_000_000_000);
-        let (days, s) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-        // Counted from 1 March of the year 0, so that a leap day is the
-        // last of its year.
-        let z = days + 719_468;
-        let (era, day) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-        let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-        let day = day - (365 * year + year / 4 - year / 100);
-        let m = (5 * day + 2) / 153;
-        let day = day - (153 * m + 2) / 5 + 1;
-        let month = if m < 10 { m + 3 } else { m - 9 };
-        let year = era * 400 + year + i64::from(month <= 2);
-        let (h, min, s) = (s / 3600, s / 60 % 60, s % 60);
-        write!(f, "{year:04}-{month:02}-{day:02}T{h:02}:{min:02}:{s:02}Z")
     }
 }

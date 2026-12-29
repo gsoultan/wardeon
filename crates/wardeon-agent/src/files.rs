@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use kinetio::fs::{Change, Changes, WatchId, Watcher};
 use kinetio::sync::mpsc::Receiver;
 use wardeon_agent::integrity::{Checker, Host, Scope};
+use wardeon_agent::say;
 use wardeon_core::Event;
 
 use crate::config::Config;
@@ -86,7 +87,7 @@ pub fn spawn(
         .spawn(move || {
             let checked = kinetio::try_block_on(run(&shared, &name, scope, state, taken));
             if let Err(e) = checked.and_then(|r| r) {
-                eprintln!("wardeon-agent: file integrity is not checked: {e}");
+                say!("file integrity is not checked: {e}");
             }
             shared.integrity_unsaved.store(false, Ordering::Release);
         })?;
@@ -348,8 +349,8 @@ async fn run(
             here.scan(&mut checker);
             scanned = Some(Instant::now());
             if let Some(why) = here.blind.as_ref().filter(|_| !said) {
-                eprintln!(
-                    "wardeon-agent: not every folder with files to check can be watched ({why}); \
+                say!(
+                    "not every folder with files to check can be watched ({why}); \
                      looking at all of them every {} minutes instead",
                     SCAN_BLIND.as_secs() / 60
                 );
@@ -416,7 +417,7 @@ impl Save {
             if let Err(e) = checker.save() {
                 self.again = Some(Instant::now() + SAVE_AGAIN);
                 if !self.said {
-                    eprintln!("wardeon-agent: cannot save what files are like: {e}");
+                    say!("cannot save what files are like: {e}");
                     self.said = true;
                 }
             }

@@ -1,0 +1,29 @@
+[package]
+name = "wardeon-windows"
+description = "What the Wardeon agent asks of Windows, behind functions that cannot be used wrongly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Only the declarations of the system's own functions. rustls-platform-verifier
+# brings the same version, so nothing is added to the build (ADR 0014).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

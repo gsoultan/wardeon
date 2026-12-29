@@ -1,18 +1,20 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! The agent's settings, all from the environment, all checked at start:
+//! The agent's settings, from the environment or its own file, all checked at start:
 //! a value the agent cannot use stops it with a message naming the setting,
 //! rather than being replaced quietly.
 
 use std::io;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wardeon_agent::integrity::Scope;
 use wardeon_agent::tail::Start;
 use wardeon_agent::update::AGENT;
 use wardeon_update::command;
+
+use crate::system;
 
 /// Most files one agent follows. Each costs one 64 KiB buffer and two
 /// system calls a poll.
@@ -51,16 +53,6 @@ pub struct Config {
     pub report: PathBuf,
 }
 
-/// What is checked unless the settings say otherwise: how the host is set
-/// up, the programs it runs, how it starts, and the ways to stay on it that
-/// attackers use most. A part that is `*` is any one name.
-pub const INTEGRITY_PATHS: &str = "/etc,/usr/bin,/usr/sbin,/usr/local/bin,/usr/local/sbin,/bin,\
-/sbin,/boot,/usr/lib/systemd/system,/root/.ssh,/home/*/.ssh,/var/spool/cron";
-
-/// What is in those and changes by itself.
-pub const INTEGRITY_SKIP: &str =
-    "/etc/adjtime,/etc/mtab,/etc/cups/subscriptions.conf,/boot/grub/grubenv";
-
 /// Most paths to check or to skip.
 const MAX_PATHS: usize = 64;
 
@@ -94,17 +86,14 @@ fn loopback(url: &str) -> bool {
 /// A setting that is a list of absolute paths.
 fn paths(
     name: &str,
-    default: &str,
+    default: String,
     max: usize,
     get: &impl Fn(&str) -> Option<String>,
 ) -> io::Result<Vec<PathBuf>> {
-    let listed = get(name);
-    let parts = listed.as_deref().unwrap_or(default).split(',');
-    let paths: Vec<PathBuf> = parts
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .collect();
+    let listed = get(name).unwrap_or(default);
+    let parts = listed.split(',').map(str::trim).filter(|s| !s.is_empty());
+    // With one kind of slash between their parts.
+    let paths: Vec<PathBuf> = parts.map(|p| Path::new(p).components().collect()).collect();
     if paths.len() > max {
         return Err(bad(name, format!("at most {max}, got {}", paths.len())));
     }
@@ -122,8 +111,11 @@ fn paths(
 }
 
 impl Config {
-    pub fn from_env() -> io::Result<Config> {
-        Config::from(|k| std::env::var(k).ok())
+    /// From the environment, and from the agent's own file what is not there.
+    pub fn load() -> io::Result<Config> {
+        let file = system::settings()?;
+        let in_file = |k: &str| file.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        Config::from(|k| std::env::var(k).ok().or_else(|| in_file(k)))
     }
 
     /// Reads settings through `get`, so tests need not touch the process
@@ -163,28 +155,28 @@ impl Config {
             .filter(|v| !v.trim().is_empty())
             .map(|v| PathBuf::from(v.trim()));
         let name = get("WARDEON_AGENT_NAME")
-            .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+            .or_else(system::host_name)
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let files = paths("WARDEON_AGENT_FILES", "", MAX_FILES, &get)?;
+        let files = paths("WARDEON_AGENT_FILES", String::new(), MAX_FILES, &get)?;
         let integrity = Scope {
             paths: paths(
                 "WARDEON_AGENT_INTEGRITY_PATHS",
-                INTEGRITY_PATHS,
+                system::integrity_paths(),
                 MAX_PATHS,
                 &get,
             )?,
             skip: paths(
                 "WARDEON_AGENT_INTEGRITY_SKIP",
-                INTEGRITY_SKIP,
+                system::integrity_skip(),
                 MAX_PATHS,
                 &get,
             )?,
         };
         let checks = on_off("WARDEON_AGENT_INTEGRITY", &get)?.unwrap_or(true);
         let journald = on_off("WARDEON_AGENT_JOURNALD", &get)?
-            .unwrap_or_else(|| std::path::Path::new("/run/systemd/journal").exists());
+            .unwrap_or_else(|| Path::new("/run/systemd/journal").exists());
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
             None | Some("" | "end") => Start::End,
             Some("beginning") => Start::Beginning,
@@ -210,7 +202,7 @@ impl Config {
         let state = match get("WARDEON_AGENT_STATE") {
             Some(v) if v.trim() == "off" => None,
             Some(v) => Some(PathBuf::from(v.trim())),
-            None => Some(PathBuf::from("/var/lib/wardeon-agent/positions")),
+            None => Some(system::positions()),
         };
         let baseline = state.as_ref().map(|p| p.with_file_name("baseline"));
         Ok(Config {
@@ -256,12 +248,17 @@ mod tests {
 
     #[test]
     fn files_are_listed_and_must_be_absolute() {
-        let c = with(&[(
-            "WARDEON_AGENT_FILES",
-            "/var/log/auth.log, /var/log/nginx/access.log",
-        )])
-        .ok();
-        assert_eq!(c.map(|c| c.files.len()), Some(2));
+        let two = if cfg!(windows) {
+            r"C:\logs\a.log, d:/logs/b.log"
+        } else {
+            "/var/log/auth.log, /var/log/nginx/access.log"
+        };
+        let c = with(&[("WARDEON_AGENT_FILES", two)]).ok();
+        let files = c.map(|c| c.files).unwrap_or_default();
+        assert_eq!(files.len(), 2);
+        // One kind of slash is enough.
+        let slash = |p: &PathBuf| p.to_string_lossy().contains('/');
+        assert!(files.iter().all(|p| slash(p) != cfg!(windows)));
         assert!(with(&[("WARDEON_AGENT_FILES", "auth.log")]).is_err());
     }
 
@@ -269,15 +266,25 @@ mod tests {
     fn integrity_is_checked_unless_turned_off_and_paths_must_make_sense() {
         let scope = |pairs| with(pairs).map(|c| c.integrity);
         let default = scope(&[]).ok().flatten().unwrap_or_default();
-        assert!(default.paths.contains(&"/home/*/.ssh".into()));
-        assert!(default.skip.contains(&"/etc/mtab".into()));
-        assert_eq!(default.paths.len(), 12);
+        let (keys, skipped, number, own) = if cfg!(windows) {
+            let tasks = r"C:\Windows\System32\Tasks\Microsoft\Windows\UpdateOrchestrator";
+            (r"C:\Users\*\.ssh", tasks, 40, r"D:\www")
+        } else {
+            ("/home/*/.ssh", "/etc/mtab", 12, "/srv/www")
+        };
+        let has = |all: &[PathBuf], one: &str| {
+            let same = |p: &PathBuf| p.to_string_lossy().eq_ignore_ascii_case(one);
+            all.iter().any(same)
+        };
+        assert!(has(&default.paths, keys), "{:?}", default.paths);
+        assert!(has(&default.skip, skipped), "{:?}", default.skip);
+        assert_eq!(default.paths.len(), number);
         let off = scope(&[("WARDEON_AGENT_INTEGRITY", "off")]);
         assert!(off.is_ok_and(|s| s.is_none()));
-        let one = scope(&[("WARDEON_AGENT_INTEGRITY_PATHS", " /srv/www ")]);
+        let one = scope(&[("WARDEON_AGENT_INTEGRITY_PATHS", &format!(" {own} "))]);
         let one = one.ok().flatten().unwrap_or_default();
-        assert_eq!(one.paths, [PathBuf::from("/srv/www")]);
-        for wrong in ["etc", "/srv/../etc"] {
+        assert_eq!(one.paths, [PathBuf::from(own)]);
+        for wrong in ["etc", "/srv/../etc", r"C:\srv\..\etc"] {
             for name in ["PATHS", "SKIP"] {
                 let name = format!("WARDEON_AGENT_INTEGRITY_{name}");
                 let e = with(&[(&name, wrong)]).err().map(|e| e.to_string());

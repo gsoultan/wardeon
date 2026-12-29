@@ -3,11 +3,11 @@
 
 //! The Wardeon agent.
 //!
-//! Follows log files and the systemd journal and ships their lines to the
-//! hub in batches. It runs on one kinetio core and allocates nothing per
-//! line once warm: lines are read into fixed buffers, built into one reused
-//! event and appended to one of two reused batches, one filling while the
-//! other is in flight.
+//! Follows log files and the systemd journal, or the event logs of Windows,
+//! and ships what is in them to the hub in batches. It runs on one kinetio
+//! core and allocates nothing per line once warm: lines are read into fixed
+//! buffers, built into one reused event and appended to one of two reused
+//! batches, one filling while the other is in flight.
 //!
 //! Nothing is lost while the hub is away: a batch the hub has not taken is
 //! sent again, sources stop reading when the next batch is full, and file
@@ -21,7 +21,9 @@
 mod config;
 mod files;
 mod journald;
+mod settings;
 mod state;
+mod system;
 
 use std::io;
 use std::path::Path;
@@ -30,25 +32,26 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ClientConfig;
-use wardeon_core::service::{self, BAD_SETTINGS};
+use wardeon_core::service::BAD_SETTINGS;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
 use config::Config;
 use state::State;
+use wardeon_agent::say;
 use wardeon_agent::tail::{Position, Tail};
 use wardeon_agent::update::{self, AGENT, Updates};
 use wardeon_agent::watch::{LOOK_EVERY, Watch};
 use wardeon_update::{Keys, Version, arch, command};
 
-/// Files the system cannot watch (no more watches to be had on this host) are
-/// looked at instead: again at once after any activity, then less and less
-/// often from [`IDLE_MIN`] to [`IDLE_MAX`] while things stay quiet.
+/// Files the system cannot watch (on Windows, or with no more watches to be
+/// had on this host) are looked at instead: again at once after any activity,
+/// then less and less often from [`IDLE_MIN`] to [`IDLE_MAX`] while things stay
+/// quiet.
 const IDLE_MIN: Duration = Duration::from_millis(1);
 const IDLE_MAX: Duration = Duration::from_millis(100);
 
@@ -61,6 +64,8 @@ const GATHER: Duration = Duration::from_millis(10);
 /// Positions are saved this long after the hub took a batch, once for all
 /// batches in between, and when the agent stops.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
+/// The same after it failed.
+const SAVE_AGAIN: Duration = Duration::from_secs(30);
 
 /// How long an agent that stops waits for the changes to files that the hub
 /// has taken to be saved, or they are told again when it starts.
@@ -127,41 +132,43 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        [] => {}
+        [] => agent().into(),
         ["--version"] => {
             println!("wardeon-agent {}", wardeon_core::VERSION);
-            return ExitCode::SUCCESS;
+            ExitCode::SUCCESS
         }
-        ["update", "--undo"] => return said(command::apply(AGENT, None)),
+        ["update", "--undo"] => said(command::apply(AGENT, None)),
         // Run by the service that installs what the agent fetched.
         ["apply-update"] => {
             let dir = std::env::var_os(command::FOLDER).unwrap_or_default();
-            return said(command::apply(AGENT, Some(Path::new(&dir))));
+            said(command::apply(AGENT, Some(Path::new(&dir))))
         }
-        _ => {
-            eprint!("{HELP}");
-            return ExitCode::from(BAD_SETTINGS);
-        }
+        more => system::command(more, agent).unwrap_or_else(|| {
+            eprint!(
+                "wardeon-agent                 ships this host's logs, set up by WARDEON_AGENT_* variables\n\
+                 {}wardeon-agent --version\n",
+                system::HELP
+            );
+            BAD_SETTINGS.into()
+        }),
     }
-    let ready = Config::from_env().and_then(|c| Ok((connect(&c)?, c)));
+}
+
+/// Runs the agent until it is to stop. Gives the code to end with.
+fn agent() -> u8 {
+    let ready = Config::load().and_then(|c| Ok((connect(&c)?, c)));
     let (ended, code) = match ready {
-        Ok((channel, config)) => (start(channel, config), ExitCode::FAILURE),
-        Err(e) => (Err(e), ExitCode::from(BAD_SETTINGS)),
+        Ok((channel, config)) => (start(channel, config), 1),
+        Err(e) => (Err(e), BAD_SETTINGS),
     };
     match ended {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => 0,
         Err(e) => {
-            eprintln!("wardeon-agent: {e}");
+            say!("{e}");
             code
         }
     }
 }
-
-const HELP: &str = "\
-wardeon-agent                 ships this host's logs, set up by WARDEON_AGENT_* variables
-wardeon-agent update --undo   as root: puts back the version before the last update
-wardeon-agent --version
-";
 
 /// Tells whoever ran a command what came of it.
 fn said(what: io::Result<String>) -> ExitCode {
@@ -171,7 +178,7 @@ fn said(what: io::Result<String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("wardeon-agent: {e}");
+            say!("{e}");
             ExitCode::FAILURE
         }
     }
@@ -191,9 +198,7 @@ fn updates(config: &Config) -> Option<update::Settings> {
 
 /// Runs the agent until a signal stops it.
 fn start(channel: Channel, config: Config) -> io::Result<()> {
-    // Blocked before any other thread starts, so a stop signal reaches the
-    // listener and not a thread that ignores it.
-    signal::block(&[Signal::Interrupt, Signal::Terminate])?;
+    system::begin()?;
     let (wake, woken) = mpsc::channel(1);
     let (taken, taking) = mpsc::channel(1);
     let shared = Arc::new(Shared {
@@ -211,22 +216,14 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
         wake,
     });
     let stop = Arc::clone(&shared);
-    std::thread::Builder::new()
-        .name("wardeon-signals".into())
-        .spawn(move || {
-            let got = kinetio::try_block_on(async {
-                Signals::new(&[Signal::Interrupt, Signal::Terminate])?
-                    .recv()
-                    .await
-            });
-            eprintln!("wardeon-agent stopping on {got:?}");
-            stop.stop.store(true, Ordering::Release);
-            stop.room.notify_all();
-            let _ = stop.wake.try_send(());
-        })?;
+    system::on_stop(move || {
+        stop.stop.store(true, Ordering::Release);
+        stop.room.notify_all();
+        let _ = stop.wake.try_send(());
+    })?;
     let state = State::load(config.state.as_deref());
-    eprintln!(
-        "wardeon-agent {} shipping {} file(s){}{} to {} as {}",
+    say!(
+        "version {}, shipping {} file(s){}{} to {} as {}",
         wardeon_core::VERSION,
         config.files.len(),
         if config.journald {
@@ -249,9 +246,7 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
         files::spawn(Arc::clone(&shared), &config, scope.clone(), taking)?;
     }
     // The hub may be away: the agent is up all the same, and waits for it.
-    if let Err(e) = service::ready() {
-        eprintln!("wardeon-agent: cannot tell systemd that the agent is up: {e}");
-    }
+    system::ready();
     kinetio::try_block_on(run(channel, shared, woken, config, state))?
 }
 
@@ -277,8 +272,9 @@ fn connect(config: &Config) -> io::Result<Channel> {
     // The hub reads from this whether to offer a new version.
     let kind = updates(config).map_or("", |_| " deb");
     let agent = format!(
-        "wardeon-agent/{} (linux {}{kind})",
+        "wardeon-agent/{} ({} {}{kind})",
         wardeon_core::VERSION,
+        std::env::consts::OS,
         arch()
     );
     Channel::lazy(&config.hub, tls)
@@ -307,13 +303,8 @@ async fn run(
         })
         .collect();
     let mut watch = Watch::new(&config.files);
-    if let Some(why) = watch.refused().filter(|_| !files.is_empty()) {
-        eprintln!(
-            "wardeon-agent: this host cannot say when files change ({why}); looking at them \
-             every {} ms instead. If it has too many watches, raise fs.inotify.max_user_watches \
-             and fs.inotify.max_user_instances",
-            IDLE_MAX.as_millis()
-        );
+    if let Some(why) = watch.refused().and_then(system::blind) {
+        say!("{why}");
     }
     let updates = updates(&config).map(|u| Updates::new(channel.clone(), u));
     let mut look_at = Instant::now() + LOOK_EVERY;
@@ -333,8 +324,7 @@ async fn run(
     let mut sent_at: Option<Instant> = None;
     loop {
         if save_at.is_some_and(|t| Instant::now() >= t) {
-            state.save();
-            save_at = None;
+            save_at = (!state.save()).then(|| Instant::now() + SAVE_AGAIN);
         }
         let stopping = shared.stop.load(Ordering::Acquire);
         if stopping {
@@ -370,7 +360,7 @@ async fn run(
                         u.begin();
                     }
                     if retry_at.take().is_some() {
-                        eprintln!("wardeon-agent: the hub takes events again");
+                        say!("the hub takes events again");
                     }
                     backoff = RETRY_MIN;
                     beat_at = Instant::now() + BEAT;
@@ -390,8 +380,8 @@ async fn run(
                     }
                 }
                 Ok(res) => {
-                    eprintln!(
-                        "wardeon-agent: the hub took {} of {} events; sending again",
+                    say!(
+                        "the hub took {} of {} events; sending again",
                         res.accepted,
                         inflight.len()
                     );
@@ -400,8 +390,8 @@ async fn run(
                 }
                 Err(status) => {
                     if retry_at.is_none() {
-                        eprintln!(
-                            "wardeon-agent: {} takes no events: {}; trying again",
+                        say!(
+                            "{} takes no events: {}; trying again",
                             config.hub,
                             status.message()
                         );
@@ -463,9 +453,14 @@ async fn run(
         let now = Instant::now();
         if now >= look_at {
             watch.look();
+            system::tidy();
             look_at = now + LOOK_EVERY;
         } else if watch.refused().is_some() {
-            watch.mark_all();
+            for (i, f) in files.iter().enumerate() {
+                if f.tail.changed() {
+                    watch.mark(i);
+                }
+            }
         }
     }
 }
@@ -513,7 +508,7 @@ fn read_files(
             Ok(true) => watch.mark(i),
             Ok(false) => {}
             Err(e) if f.failing != failing => {
-                eprintln!("wardeon-agent: cannot read {label}: {e}; trying again");
+                say!("cannot read {label}: {e}; trying again");
             }
             Err(_) => {}
         }

@@ -64,6 +64,7 @@ impl Signed {
 /// # Errors
 /// If that cannot be done.
 pub fn empty(dir: &Path) -> io::Result<()> {
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut new = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);

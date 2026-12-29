@@ -6,6 +6,8 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+use super::own::same;
+
 /// Where a path is, as seen from what is to be checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -50,7 +52,7 @@ impl Scope {
     #[must_use]
     pub fn next(&self, dir: &Path) -> Option<Vec<&OsStr>> {
         let depth = dir.components().count();
-        let mut names = Vec::new();
+        let mut names: Vec<&OsStr> = Vec::new();
         for p in &self.paths {
             if fits(p, dir) != Place::OnTheWay {
                 continue;
@@ -58,7 +60,9 @@ impl Scope {
             match p.components().nth(depth) {
                 None => return None,
                 Some(c) if is_any(c) => return None,
-                Some(c) if !names.contains(&c.as_os_str()) => names.push(c.as_os_str()),
+                Some(c) if !names.iter().any(|n| same(Component::Normal(n), c)) => {
+                    names.push(c.as_os_str());
+                }
                 Some(_) => {}
             }
         }
@@ -118,7 +122,7 @@ fn fits(pattern: &Path, path: &Path) -> Place {
     for want in pattern.components() {
         match path.next() {
             None => return Place::OnTheWay,
-            Some(is) if is == want || is_any(want) => {}
+            Some(is) if same(is, want) || is_any(want) => {}
             Some(_) => return Place::Outside,
         }
     }
