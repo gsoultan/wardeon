@@ -259,9 +259,11 @@ impl Drop for Agent {
     }
 }
 
-/// An empty one.
+/// An empty one. Not in the system's folder for such: an agent watches the
+/// folders above what it checks, and there other programs would wake it.
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("wardeon-ship-{name}-{}", std::process::id()));
+    let all = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = all.join(format!("wardeon-ship-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
