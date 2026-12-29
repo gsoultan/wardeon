@@ -22,11 +22,15 @@ use wardeon_core::{Event, Severity, ecs, source};
 /// The journal's own field names that become event fields, and their ECS
 /// names. Everything else is left out: the journal records dozens of
 /// fields per entry and most are noise for detection.
+///
+/// They say who wrote the entry, not whom it is about: `useradd` runs as
+/// root whatever account it adds, so its user is `process.user.id` and
+/// `user.id` is left for the message to give.
 const FIELDS: [(&[u8], &str); 6] = [
     (b"_HOSTNAME", ecs::HOST_NAME),
     (b"_PID", "process.pid"),
     (b"_EXE", "process.executable"),
-    (b"_UID", "user.id"),
+    (b"_UID", "process.user.id"),
     (b"_SYSTEMD_UNIT", "systemd.unit"),
     (b"_TRANSPORT", "log.syslog.transport"),
 ];
@@ -294,6 +298,20 @@ mod tests {
         assert_eq!(e.message(), "line one\nline two");
         assert_eq!(e.source(), "kernel-ish", "falls back to _COMM");
         assert!(matches!(r.next_entry(), Ok(None)));
+    }
+
+    /// Seen on a real host: each new account was said to be root's, for
+    /// the user that ran `useradd` was taken for the one it added.
+    #[test]
+    fn who_wrote_an_entry_is_not_whom_it_is_about() {
+        let input = b"__CURSOR=c1\nSYSLOG_IDENTIFIER=useradd\n_UID=0\n\
+                      MESSAGE=new user: name=eve, UID=1001, GID=1001, home=/home/eve\n\n";
+        let mut r = Reader::new(&input[..], 4096, Limits::DEFAULT);
+        let Ok(Some((e, _))) = r.next_entry() else {
+            panic!("no entry")
+        };
+        assert_eq!(e.field("user.id"), None);
+        assert_eq!(e.field("process.user.id"), Some("0"));
     }
 
     #[test]
