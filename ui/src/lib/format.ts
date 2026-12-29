@@ -57,7 +57,8 @@ export function since(range: TimeRange, now = Date.now()): bigint {
 // Keys the search language gives a meaning of its own.
 const SPECIAL = new Set(['level', 'severity', 'source', 'ts', 'time', 'range', 'since', 'until', 'body', 'message', 'in', 'and', 'or', 'not', 'exists', 'missing', 'phrase'])
 
-function quote(text: string): string {
+/** Text as the search language takes it, whatever is in it. */
+export function quote(text: string): string {
   const plain = text.replace(/[\\"]/g, '\\$&').replace(/[\x00-\x1f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
   return `"${plain}"`
 }
