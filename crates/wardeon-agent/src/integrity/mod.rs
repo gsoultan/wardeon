@@ -13,6 +13,10 @@
 //! A file is only read when its times, size or inode differ from before.
 //! The time its inode changed is among them, and that one cannot be set
 //! back, so a look at a file that did not change costs one system call.
+//!
+//! Reading every program on a host takes minutes, so the files that are there
+//! when the checks begin are read after that ([`Checker::read_on`]), and what
+//! changes meanwhile is told all the same.
 
 mod baseline;
 mod scope;
@@ -22,13 +26,13 @@ mod tests;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::ops::Bound;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest::{Context, SHA256, digest};
 use wardeon_core::{Event, Limits, ecs, source};
@@ -93,6 +97,12 @@ pub struct Checker {
     /// Files over [`MAX_FILES`], and whether that has been said.
     over: usize,
     said_over: bool,
+    /// The last file read of those that were not when they were first seen,
+    /// with others after it that may not have been. Empty before the first.
+    unread: Option<PathBuf>,
+    /// The one after it, if some of it has been read.
+    reading: Option<(PathBuf, Found, Reading)>,
+    read_some: bool,
     /// Bytes read since the last rest.
     read: usize,
     /// The name this host's events carry.
@@ -100,6 +110,14 @@ pub struct Checker {
     event: Event,
     text: String,
     buf: Box<[u8]>,
+}
+
+/// A file of which some has been read.
+struct Reading {
+    file: File,
+    hash: Context,
+    /// How much more of it may be read.
+    left: u64,
 }
 
 impl Checker {
@@ -125,6 +143,10 @@ impl Checker {
             patience: PASSING,
             over: 0,
             said_over: false,
+            // An agent that was stopped early leaves some.
+            unread: Some(PathBuf::new()),
+            reading: None,
+            read_some: false,
             read: 0,
             name: name.to_owned(),
             event: Event::new(0, source::INTEGRITY, Limits::DEFAULT),
@@ -276,7 +298,11 @@ impl Checker {
             }
             _ => {}
         }
-        now.hash = self.hash(path, &now, host);
+        let tell = before.is_some() || scope::covered(&self.known, path);
+        // The files that are there from the start are read later.
+        if tell || now.kind != Kind::File {
+            now.hash = self.hash(path, &now, host);
+        }
         let entry = Entry {
             found: now,
             scan: self.scan,
@@ -287,10 +313,66 @@ impl Checker {
             self.files.insert(path.to_path_buf(), entry);
         }
         self.touch(path);
-        if before.is_some() || scope::covered(&self.known, path) {
+        if tell {
             self.tell(path, before.as_ref(), Some(&now), host);
         }
         true
+    }
+
+    /// Whether there may be files to [`read_on`](Self::read_on) with.
+    #[must_use]
+    pub fn has_unread(&self) -> bool {
+        self.unread.is_some()
+    }
+
+    /// Reads files that were there before the checks began, so that a change
+    /// to their content is known by more than their times. Stops at `until`,
+    /// also in the middle of a file.
+    pub fn read_on(&mut self, until: Instant, host: &mut dyn Host) {
+        while let Some(last) = self.unread.take() {
+            let next = self.reading.take().or_else(|| self.next_unread(&last));
+            let Some((path, seen, mut reading)) = next else {
+                break;
+            };
+            let hash = loop {
+                match self.piece(&mut reading, host) {
+                    Some(false) if Instant::now() >= until => {
+                        self.reading = Some((path, seen, reading));
+                        self.unread = Some(last);
+                        return;
+                    }
+                    Some(false) => {}
+                    Some(true) => break hash_of(reading.hash.finish().as_ref()),
+                    None => break None,
+                }
+            };
+            let now = std::fs::symlink_metadata(&path).map(|m| found(&m));
+            if now.is_ok_and(|n| looks_same(&seen, &n)) {
+                if let Some(e) = self.files.get_mut(&path) {
+                    e.found.hash = hash;
+                }
+                self.read_some = true;
+            } else {
+                // It is not what it was when it was first seen.
+                self.check(&path, host);
+            }
+            self.unread = Some(path);
+        }
+        // All at once: there are a great many of them.
+        if std::mem::take(&mut self.read_some) {
+            self.whole = true;
+            self.touched.clear();
+        }
+    }
+
+    /// The first file after `last` that can be read and has not been.
+    fn next_unread(&self, last: &Path) -> Option<(PathBuf, Found, Reading)> {
+        let after = (Bound::Excluded(last), Bound::Unbounded);
+        self.files.range::<Path, _>(after).find_map(|(p, e)| {
+            let unread = e.found.kind == Kind::File && e.found.hash.is_none();
+            let reading = unread.then(|| self.open(p, &e.found)).flatten()?;
+            Some((p.clone(), e.found, reading))
+        })
     }
 
     /// Whether the new file at `path` is likely to be gone soon, so that it is
@@ -380,39 +462,49 @@ impl Checker {
                 let to = std::fs::read_link(path).ok()?;
                 hash_of(digest(&SHA256, to.as_os_str().as_bytes()).as_ref())
             }
-            Kind::File if now.size <= self.most_hashed(path) => {
-                let mut open = std::fs::OpenOptions::new();
-                let mut file = open
-                    .read(true)
-                    .custom_flags(NO_WAIT | NO_LINK)
-                    .open(path)
-                    .ok()?;
-                // Something else may have taken its place just now, or a link
-                // that of a folder above it. The agent may read more than
-                // whoever did that.
-                let m = file.metadata().ok()?;
-                if !m.is_file() || m.ino() != now.ino {
-                    return None;
-                }
-                let mut hash = Context::new(&SHA256);
-                let mut left = self.most_hashed(path);
-                loop {
-                    let n = file.read(&mut self.buf).ok()?;
-                    if n == 0 {
-                        break;
-                    }
-                    left = left.checked_sub(n as u64)?;
-                    hash.update(self.buf.get(..n)?);
-                    self.read += n;
-                    if self.read >= STRETCH {
-                        self.read = 0;
-                        host.rest();
-                    }
-                }
-                hash_of(hash.finish().as_ref())
+            Kind::File => {
+                let mut reading = self.open(path, now)?;
+                while !self.piece(&mut reading, host)? {}
+                hash_of(reading.hash.finish().as_ref())
             }
             _ => None,
         }
+    }
+
+    /// Opens the file at `path` to read it, unless it is too large for that.
+    fn open(&self, path: &Path, now: &Found) -> Option<Reading> {
+        let left = self.most_hashed(path);
+        if now.size > left {
+            return None;
+        }
+        let mut open = std::fs::OpenOptions::new();
+        let file = open
+            .read(true)
+            .custom_flags(NO_WAIT | NO_LINK)
+            .open(path)
+            .ok()?;
+        // Something else may have taken its place just now, or a link that of
+        // a folder above it. The agent may read more than whoever did that.
+        let m = file.metadata().ok()?;
+        if !m.is_file() || m.ino() != now.ino {
+            return None;
+        }
+        let hash = Context::new(&SHA256);
+        Some(Reading { file, hash, left })
+    }
+
+    /// Reads one piece of a file. Says whether that was all of it, or nothing
+    /// if it cannot be read or has grown too large.
+    fn piece(&mut self, of: &mut Reading, host: &mut dyn Host) -> Option<bool> {
+        let n = of.file.read(&mut self.buf).ok()?;
+        of.left = of.left.checked_sub(n as u64)?;
+        of.hash.update(self.buf.get(..n)?);
+        self.read += n;
+        if self.read >= STRETCH {
+            self.read = 0;
+            host.rest();
+        }
+        Some(n == 0)
     }
 
     /// Whether there is something to [`save`](Self::save).

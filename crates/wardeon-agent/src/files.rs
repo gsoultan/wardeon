@@ -51,6 +51,11 @@ const SCAN_LEAST: Duration = Duration::from_secs(30);
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
 /// How soon to try again to save what files are like after it failed.
 const SAVE_AGAIN: Duration = Duration::from_secs(30);
+/// How long files are read that were there before the checks began, before
+/// it is time to look at what has changed.
+const READ_FOR: Duration = Duration::from_millis(250);
+/// The pause in it to hear of changes.
+const HEAR: Duration = Duration::from_millis(1);
 /// The pause after each quarter of a MiB read: 25 MiB a second at most, or
 /// about 2% of a core.
 const REST: Duration = Duration::from_millis(10);
@@ -361,8 +366,13 @@ async fn run(
         if checker.has_passing() {
             again.get_or_insert_with(|| Instant::now() + LOOK_AGAIN);
         }
+        checker.read_on(Instant::now() + READ_FOR, &mut here);
         save.now(shared, &mut checker, here.sent);
         let mut until = scanned.unwrap_or_else(Instant::now) + every;
+        if checker.has_unread() {
+            // Long enough to hear what has happened.
+            until = until.min(Instant::now() + HEAR);
+        }
         for t in [save.again, again].into_iter().flatten() {
             until = until.min(t);
         }

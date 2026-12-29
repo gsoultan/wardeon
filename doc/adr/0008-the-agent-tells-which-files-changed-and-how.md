@@ -30,8 +30,11 @@ to the moment only where that is turned on, folder by folder.
   stopped or the hub was away. Everything is looked at when the agent starts
   and once an hour, for what the kernel does not tell of.
 - **One thread of its own**, so a slow disk cannot hold up the lines of a log.
-  It reads 25 MB a second at most: the first look takes half a minute and
-  about 3% of a core on a server with 850 MB of programs.
+- **Nothing waits for the first reading.** The agent looks at what each file is
+  like, which takes a second or two, and from then on tells of changes. The
+  contents are read after that, a piece at a time between looks at what has
+  changed and 25 MB a second at most: half a minute and about 3% of a core on a
+  server with 850 MB of programs, and several minutes on one with a few GB.
 - **A user cannot use up what the host needs.** Of a path with a `*` in it,
   such as `/home/*/.ssh`, at most 1,000 files are kept track of for each user,
   none larger than 1 MiB is read, and those folders have a watcher of their
@@ -54,6 +57,10 @@ to the moment only where that is turned on, folder by folder.
 - Someone with root can stop the agent, or change what it has saved. The hub
   then has the events from before, shows the agent as silent, and gets a
   "File checks began from nothing" if the record is deleted.
+- Until a file has been read for the first time, a change to it is told by its
+  size and times. The event then has no hash of what it was before, and one that
+  was written again just as it was counts as changed.
+- A file over 256 MB is told by its size and times only.
 - A file is not shown, only its hash and size: a hub that keeps the contents of
   `/etc/shadow` would be worth more to a thief than the host is.
 - Folders over 4,096 for the host and as many for users are not watched but

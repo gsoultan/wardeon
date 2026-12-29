@@ -63,7 +63,7 @@ impl World {
         self.dir.join(path)
     }
 
-    /// A checker that starts, has looked at everything, and has saved it.
+    /// A checker that starts and has looked at everything.
     fn start(&mut self) -> Checker {
         let state = Some(self.at("state/files"));
         let mut c = Checker::new("web-01", self.scope.clone(), state).unwrap();
@@ -71,8 +71,11 @@ impl World {
         c
     }
 
+    /// One that has also read it and saved what it knows.
     fn saved(&mut self) -> Checker {
         let mut c = self.start();
+        c.read_on(later(), &mut self.heard);
+        assert!(!c.has_unread());
         c.save().unwrap();
         self.heard.events.clear();
         c
@@ -93,6 +96,10 @@ impl World {
         };
         events.iter().map(line).collect()
     }
+}
+
+fn later() -> Instant {
+    Instant::now() + Duration::from_secs(60)
 }
 
 /// What was said, in an order that does not depend on the file system.
@@ -179,6 +186,81 @@ fn each_kind_of_change_is_told_once_and_says_what_is_different() {
     );
     c.scan(&mut w.heard);
     assert!(w.said().is_empty(), "each was told already");
+}
+
+/// Reading all of a host takes minutes. What is told must not wait for it,
+/// and nothing that changes meanwhile may be taken for how it always was.
+#[test]
+fn what_changes_before_all_is_read_is_told() {
+    let mut w = World::new("unread");
+    for i in 0..4 {
+        fs::write(w.at("etc").join(i.to_string()), vec![i; STRETCH]).unwrap();
+    }
+    symlink("/etc/shadow", w.at("etc/link")).unwrap();
+    let mut c = w.start();
+    assert_eq!((w.said(), w.heard.rests), (vec!["baseline".to_owned()], 0));
+    c.save().unwrap();
+
+    // One is told of before it is read, one while it is, and a link, which
+    // has no size or times that say what it was.
+    fs::write(w.at("etc/1"), "x").unwrap();
+    c.check(&w.at("etc/1"), &mut w.heard);
+    fs::remove_file(w.at("etc/link")).unwrap();
+    symlink("/etc/passwd", w.at("etc/link")).unwrap();
+    c.check(&w.at("etc/link"), &mut w.heard);
+    let mut told = ["modified etc/1 content", "modified etc/link content"].to_vec();
+    assert_eq!(w.said(), told);
+    // `0` to its end, and some of `2`.
+    while c.reading.as_ref().is_none_or(|(p, ..)| *p != w.at("etc/2")) {
+        c.read_on(Instant::now(), &mut w.heard);
+    }
+    assert_eq!((w.said().len(), w.heard.rests), (0, 1));
+    fs::write(w.at("etc/2"), "x").unwrap();
+    c.read_on(later(), &mut w.heard);
+    assert_eq!(w.said(), ["modified etc/2 content"]);
+    assert!(!c.has_unread());
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty());
+
+    // It was stopped before it could save that: it reads them once more.
+    let mut c = w.start();
+    told.insert(1, "modified etc/2 content");
+    assert_eq!(sorted(w.said()), told);
+    assert!(c.has_unread());
+    w.heard.rests = 0;
+    c.read_on(later(), &mut w.heard);
+    assert_eq!(w.heard.rests, 2);
+    c.save().unwrap();
+    let mut c = w.start();
+    c.read_on(later(), &mut w.heard);
+    assert_eq!((w.said().len(), w.heard.rests), (0, 2), "all is known");
+    let times = fs::metadata(w.at("etc/3")).unwrap().modified().unwrap();
+    fs::write(w.at("etc/3"), vec![9; STRETCH]).unwrap();
+    let f = fs::File::options().write(true).open(w.at("etc/3")).unwrap();
+    f.set_modified(times).unwrap();
+    c.scan(&mut w.heard);
+    assert_eq!(w.said(), ["modified etc/3 content"]);
+}
+
+/// A large file does not hold up what else there is to do.
+#[test]
+fn a_file_is_read_in_parts_and_as_one() {
+    let mut w = World::new("parts");
+    fs::write(w.at("etc/a"), vec![7; 3 * PIECE]).unwrap();
+    let mut c = w.start();
+    c.save().unwrap();
+    let mut turns = 0;
+    while c.has_unread() {
+        c.read_on(Instant::now(), &mut w.heard);
+        turns += 1;
+    }
+    assert!((4..=6).contains(&turns), "{turns}");
+    assert!(c.unsaved(), "it would be read again after each start");
+    w.heard.events.clear();
+    // Its times are other ones, and its content is what it was.
+    fs::write(w.at("etc/a"), vec![7; 3 * PIECE]).unwrap();
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty());
 }
 
 /// A file whose content, size and times were all put back is still found:
@@ -359,6 +441,12 @@ fn a_pipe_does_not_hold_the_checker_and_a_large_file_is_read_in_turns() {
     c.check(&w.at("etc/large"), &mut w.heard);
     assert_eq!(w.said(), ["created etc/large"]);
     assert!((3..=5).contains(&w.heard.rests), "{}", w.heard.rests);
+
+    let huge = fs::File::create(w.at("etc/huge")).unwrap();
+    huge.set_len(MAX_HASHED + 1).unwrap();
+    w.heard.rests = 0;
+    c.check(&w.at("etc/huge"), &mut w.heard);
+    assert_eq!((w.said().len(), w.heard.rests), (1, 0), "it was read");
 }
 
 /// The agent may read what a user may not. A user who puts a link in place

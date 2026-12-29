@@ -60,7 +60,7 @@ for _ in $(seq 20); do
 done
 [ "${found:-}" ] || fail "what is written to the journal does not reach the hub"
 
-says 180 "Began to check" || fail "no file is checked"
+says 30 "Began to check" || fail "no file is checked"
 echo '0 0 1 1 * root true' >/etc/cron.d/wardeon-smoke
 says 10 "/etc/cron.d/wardeon-smoke was created" || fail "a new schedule for cron goes unnoticed"
 rm /etc/cron.d/wardeon-smoke

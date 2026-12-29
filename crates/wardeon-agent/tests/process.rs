@@ -547,6 +547,41 @@ fn a_change_to_a_file_is_told_soon_and_once() {
     agent.rests();
 }
 
+/// Reading all the programs of a host for the first time takes minutes, and
+/// whoever changes a file does not wait for that.
+#[test]
+fn a_change_is_told_while_there_is_much_to_read() {
+    let addr = address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let mut agent = Agent::checking("much", &addr);
+    let large = agent.dir.join("etc/large");
+    agent.crash();
+    // At 25 MiB a second.
+    File::create(&large).unwrap().set_len(100 << 20).unwrap();
+    let times = std::fs::metadata(&large).unwrap().modified().unwrap();
+    let _ = std::fs::remove_file(agent.dir.join("baseline"));
+    let started = Instant::now();
+    agent.start_again();
+    let next = |a: &Agent| change(a, &got, LONG).expect("a change was not told").1;
+    while next(&agent) != "Began to check 5 files and folders, in etc, home/*/.ssh" {}
+    std::fs::write(agent.dir.join("etc/passwd"), "x").unwrap();
+    assert!(next(&agent).starts_with("etc/passwd was changed"));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let took = agent.stop();
+    assert!(took < Duration::from_millis(500), "took {took:?} to stop");
+
+    // Read to its end, it is known by more than its size and times.
+    agent.start_again();
+    agent.rests();
+    let file = File::options().write(true).open(&large).unwrap();
+    std::io::Write::write_all(&mut &file, b"x").unwrap();
+    file.set_modified(times).unwrap();
+    drop(file);
+    assert!(next(&agent).starts_with("etc/large was changed: its content"));
+}
+
 #[test]
 fn many_changes_at_once_are_told_at_once() {
     let addr = address();
