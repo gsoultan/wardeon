@@ -56,3 +56,10 @@ jobs:
       - run: packaging/deb.sh
       - name: Install them, follow the first steps, find a journal line, remove them
         run: sudo packaging/smoke.sh target/debian
+      # For trying a change on a real host. A release has its own.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: target/debian/*.deb
+          if-no-files-found: error
+          retention-days: 14
