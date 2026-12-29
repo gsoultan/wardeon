@@ -42,7 +42,7 @@ to the moment only where that is turned on, folder by folder.
   (`ls.dpkg-new`) is left alone for two minutes and told of if it is still
   there. Without this, installing 100 programs that are the same as before
   made 300 events; now it makes none.
-- **Rules decide what is an alert**, as for any other event: 19 come with
+- **Rules decide what is an alert**, as for any other event: 20 come with
   Wardeon. Updates of the system change programs too, so that is one alert of
   medium severity for a host however many files are in it.
 

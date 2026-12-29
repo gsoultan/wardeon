@@ -7,7 +7,7 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (64 come with it), alerts that show what
+TalusDB, detection with Sigma rules (65 come with it), alerts that show what
 they are based on, and a console for all of it. People sign in, each agent
 has a key of its own, and both can use TLS.
 
