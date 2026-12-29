@@ -1,6 +1,6 @@
 # ADR 0003: The agent ships lines without allocating and without loss
 
-Status: accepted, 2026-12-28
+Status: accepted, 2026-12-28; how it waits and saves changed 2026-12-29
 
 ## Context
 
@@ -26,33 +26,44 @@ when the hub restarts.
 - **The journal** is read through `journalctl --output=export` (a stable,
   documented format), so the agent needs no libsystemd, no C and no unsafe
   code, and stays one static binary.
-- **No delay, no idle cost.** The pending batch is sent as soon as nothing
-  is in flight: a quiet host sends each line at once, and under load lines
-  gather into the next batch while one is sent. Files are checked again at
-  once after any activity, backing off to every 100 ms when quiet; a quiet
-  check is one `read` and one `stat` per file.
+- **No delay, no idle cost.** The agent sleeps until the kernel says a file
+  has changed (`watch.rs`, inotify through kinetio's `fs::Watcher`). Each
+  path has a watch on the file and one on its folder, for the file that takes
+  its place after a rotation. Every 2 s it also looks at each file, for what
+  the kernel cannot report: network file systems and folders that come
+  later. Where no more watches are to be had, it says so and looks every 100
+  ms, as it did for all files before.
+- **Lines gather only while there are many.** A line after a quiet moment is
+  sent at once. Lines that follow within 10 ms of a batch go with the next
+  one, or a log written line by line would cost a call and several wakes for
+  each.
 - **No loss.** Two batches alternate: one filling, one in flight. A batch
   the hub did not take is sent again with backoff (1 s to 30 s). Sources
   stop reading while the next batch is full (768 KiB), so memory is
   bounded and nothing is dropped. File positions and the journal cursor are
   saved, by an atomic rename, only after the hub has taken what came before
-  them, so a restart neither skips nor re-reads (a crash can resend a
-  batch).
-- **The hub keeps recent events in fixed memory** until TalusDB takes over:
-  a ring of 16 segments, 16 MiB by default (`WARDEON_HUB_RECENT_MIB`).
+  them: once a second while lines are shipped, and at the end. A restart
+  neither skips nor re-reads. After a crash the last second may be sent
+  again. A file that was rotated away while the agent was down is found by
+  its inode in the same folder and read to its end first; one that was
+  compressed or moved elsewhere meanwhile is not.
 
 ## Measured (release build, one core)
 
-- A line written to a quiet file reaches the hub in 3.8 ms p50, 5.4 ms max.
-- An idle agent used one 10 ms CPU tick in 10 s, at 3.4 MiB resident.
-- 200,000 lines shipped with 60 ms of agent CPU; resident memory peaked
-  at 6.8 MiB.
+- A line written to a quiet file reaches the hub in 0.4 ms at the median, 0.8
+  ms at worst (3.8 and 5.4 ms when it looked every 100 ms).
+- An idle agent uses 0.6 ms of CPU in 10 s (0.006% of a core) and wakes about
+  once a second, at 3.5 MiB resident.
+- A log written line by line: 1,000 lines a second take 1.3% of a core and
+  10,000 take 1.6% (15% and 25% when each line was sent by itself).
+- 200,000 lines at once are shipped with 72 ms of agent CPU, at 5.7 MiB
+  resident.
 - With the hub stopped, 1,000 lines written arrived after it came back. With
   the agent stopped, 500 lines written arrived after it restarted, none twice.
 
 ## Consequences
 
-- inotify would let an idle agent wait without the 100 ms checks. It needs
-  a system call that kinetio does not wrap yet; when it does, the polling
-  can go without changing anything else.
+- The watcher is in kinetio PR 29 and not in a release yet, so the workspace
+  patches kinetio to that commit. Once it is released the patch goes.
+- On systems without inotify the agent looks every 100 ms.
 - JSON clients cannot push; they read through `HubService` instead.
