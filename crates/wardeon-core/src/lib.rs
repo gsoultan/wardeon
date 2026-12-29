@@ -18,6 +18,7 @@
 pub mod ecs;
 mod event;
 mod severity;
+pub mod source;
 pub mod wire;
 
 pub use event::{Event, Limits, Push};

@@ -12,15 +12,19 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use kinetio_http::grpc::{Call, GrpcService, Routes, Status};
 use kinetio_http::protobuf::Message;
+use kinetio_http::tls::ServerConfig;
 use kinetio_http::{Server, Shutdown};
 use wardeon_core::wire::{Batch, decode_event};
 use wardeon_core::{Event, Limits};
+
+const KEY: &str = "wardeon_agent_1";
 
 /// The longest a test waits for anything.
 const LONG: Duration = Duration::from_secs(20);
@@ -34,11 +38,24 @@ struct PushResponse {
 #[derive(Clone)]
 struct Ingest(Sender<(Instant, String)>);
 
+/// What the hub says of an agent with nothing to send: who it is.
+fn beat(name: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version})")
+}
+
 impl GrpcService for Ingest {
     const NAME: &'static str = "wardeon.v1.IngestService";
 
     async fn call(&self, _: &str, call: Call<'_>) -> Result<(), Status> {
+        let req = call.request();
+        let header = |n| req.header(n).unwrap_or_default().to_owned();
+        let who = [header("authorization"), header("user-agent")].join(", ");
         call.unary(async |batch: Batch| {
+            if batch.is_empty() {
+                let text = format!("(nothing from {}, {who})", batch.sender());
+                let _ = self.0.send((Instant::now(), text));
+            }
             let mut e = Event::new(0, "", Limits::DEFAULT);
             for bytes in batch.events() {
                 decode_event(bytes.unwrap(), &mut e).unwrap();
@@ -60,12 +77,19 @@ struct Hub {
 
 impl Hub {
     fn start(addr: &str, to: &Sender<(Instant, String)>) -> Hub {
+        Hub::with(addr, to, None)
+    }
+
+    fn with(addr: &str, to: &Sender<(Instant, String)>, tls: Option<ServerConfig>) -> Hub {
         let stop = Shutdown::new();
         let ingest = Ingest(to.clone());
-        let server = Server::bind(addr)
+        let mut server = Server::bind(addr)
             .unwrap()
             .workers(1)
             .with_shutdown(stop.clone());
+        if let Some(tls) = tls {
+            server = server.with_tls(Arc::new(tls));
+        }
         let thread = std::thread::spawn(move || {
             server
                 .serve(move |_| Routes::new().add_service(ingest.clone()))
@@ -92,17 +116,25 @@ impl Drop for Hub {
     }
 }
 
+/// Certificates made for tests and trusted nowhere.
+fn fixture(name: &str) -> String {
+    let at = env!("CARGO_MANIFEST_DIR");
+    format!("{at}/../wardeon-hub/tests/tls/{name}")
+}
+
 /// An agent that follows `app.log` in a folder of its own.
 struct Agent {
     child: Child,
     dir: PathBuf,
-    addr: String,
+    url: String,
 }
 
-fn spawn(dir: &Path, addr: &str) -> Child {
+fn spawn(dir: &Path, url: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_wardeon-agent"))
-        .env("WARDEON_AGENT_HUB", format!("http://{addr}"))
+        .env("WARDEON_AGENT_HUB", url)
+        .env("WARDEON_AGENT_CA", fixture("ca.pem"))
         .env("WARDEON_AGENT_NAME", "web-01")
+        .env("WARDEON_AGENT_KEY", KEY)
         .env("WARDEON_AGENT_FILES", dir.join("app.log"))
         .env("WARDEON_AGENT_JOURNALD", "off")
         // The file may be there before the agent looks.
@@ -115,13 +147,17 @@ fn spawn(dir: &Path, addr: &str) -> Child {
 
 impl Agent {
     fn start(name: &str, addr: &str) -> Agent {
+        Agent::with(name, &format!("http://{addr}"))
+    }
+
+    fn with(name: &str, url: &str) -> Agent {
         let dir = std::env::temp_dir().join(format!("wardeon-ship-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Agent {
-            child: spawn(&dir, addr),
+            child: spawn(&dir, url),
             dir,
-            addr: addr.to_owned(),
+            url: url.to_owned(),
         }
     }
 
@@ -132,7 +168,7 @@ impl Agent {
     }
 
     fn start_again(&mut self) {
-        self.child = spawn(&self.dir, &self.addr);
+        self.child = spawn(&self.dir, &self.url);
     }
 
     fn log(&self) -> PathBuf {
@@ -177,10 +213,53 @@ fn append(path: &Path, line: &str) {
         .unwrap();
 }
 
+/// The next line the hub got, and when. That the agent said it is there is
+/// not one.
+fn line(from: &Receiver<(Instant, String)>, wait: Duration) -> Option<(Instant, String)> {
+    let got = || from.recv_timeout(wait).ok();
+    std::iter::from_fn(got).find(|(_, l)| *l != beat("web-01"))
+}
+
 /// The next `n` lines the hub got.
 fn lines(from: &Receiver<(Instant, String)>, n: usize) -> Vec<String> {
-    let line = |_| from.recv_timeout(LONG).expect("a line did not arrive").1;
+    let line = |_| line(from, LONG).expect("a line did not arrive").1;
     (0..n).map(line).collect()
+}
+
+#[test]
+fn an_agent_says_who_it_is_before_it_has_anything_to_send() {
+    let addr = address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let agent = Agent::start("beat", &addr);
+    let (_, first) = got.recv_timeout(LONG).unwrap();
+    assert_eq!(first, beat("web-01"));
+    append(&agent.log(), "line");
+    let (_, second) = got.recv_timeout(LONG).unwrap();
+    assert_eq!(second, "line");
+}
+
+#[test]
+fn over_tls_an_agent_ships_to_the_hub_it_was_told_to_trust_and_to_no_other() {
+    let addr = address();
+    let (to, got) = channel();
+    let read = |n| std::fs::read_to_string(fixture(n)).unwrap();
+    let tls = ServerConfig::from_pem(&read("hub.pem"), &read("hub.key"))
+        .and_then(|c| c.alpn(&[b"h2"]))
+        .unwrap();
+    let _hub = Hub::with(&addr, &to, Some(tls));
+    let port = addr.rsplit(':').next().unwrap();
+    let agent = Agent::with("tls", &format!("https://localhost:{port}"));
+    append(&agent.log(), "over tls");
+    assert_eq!(lines(&got, 1), ["over tls"]);
+    drop(agent);
+    while got.try_recv().is_ok() {}
+    // The certificate is of localhost and 127.0.0.1, not of this name for
+    // the same address.
+    let agent = Agent::with("other", &format!("https://127.0.0.2:{port}"));
+    append(&agent.log(), "not for you");
+    let any = got.recv_timeout(Duration::from_secs(2));
+    assert!(any.is_err(), "{any:?}");
 }
 
 #[test]
@@ -205,7 +284,7 @@ fn a_quiet_agent_sleeps_and_still_ships_a_line_at_once() {
             sleep(Duration::from_millis(40 + i * 7));
             let written = Instant::now();
             append(&agent.log(), "line");
-            let (at, line) = got.recv_timeout(LONG).unwrap();
+            let (at, line) = line(&got, LONG).unwrap();
             assert_eq!(line, "line");
             at - written
         })
@@ -248,8 +327,8 @@ fn no_line_is_lost_or_sent_twice_while_the_file_rotates_and_the_hub_is_away() {
     write(10);
     let want: Vec<_> = (0..sent).map(|i| format!("line {i}")).collect();
     assert_eq!(lines(&got, sent), want);
-    let more = got.recv_timeout(Duration::from_millis(300));
-    assert!(more.is_err(), "sent twice: {more:?}");
+    let more = line(&got, Duration::from_millis(300));
+    assert!(more.is_none(), "sent twice: {more:?}");
 }
 
 #[test]

@@ -1,0 +1,207 @@
+# Wardeon itself: who gets into its console, and who weakens it.
+title: Sign-in to the console failed
+id: 587a4a2e-24c2-420a-af3b-5c580c6d4f1b
+name: console_login_failed
+status: stable
+level: low
+description: >-
+  Someone gave a wrong name or password to Wardeon's console. The rules that
+  follow this one count them.
+tags: [attack.credential-access, attack.t1110]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: console-login
+    event.outcome: failure
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: Failed sign-in to the console as admin from 203.0.113.7
+        fields: {event.action: console-login, event.outcome: failure, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        message: gembit signed in to the console from 198.51.100.4
+        fields: {event.action: console-login, event.outcome: success, source.ip: 198.51.100.4}
+      - source: not-wardeon
+        message: Failed sign-in to the console as admin from 203.0.113.7
+        fields: {event.action: console-login, event.outcome: failure, source.ip: 203.0.113.7}
+---
+title: Sign-in to the console
+id: b71bb804-a353-47ff-8e5b-4eac4be756b0
+name: console_login
+status: stable
+level: informational
+description: Someone signed in to Wardeon's console. Not an alert by itself.
+tags: [attack.initial-access, attack.t1078]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: console-login
+    event.outcome: success
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: success, source.ip: 198.51.100.4}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, source.ip: 198.51.100.4}
+---
+title: Console password being guessed
+id: 3183cd98-9c28-4628-a3d6-c1097953243a
+name: console_brute_force
+status: stable
+level: high
+description: >-
+  One address failed to sign in to Wardeon's console 5 times within 10
+  minutes. The hub makes it wait longer after each try. If it is nobody you
+  know, block it, and let only your own network reach the console.
+tags: [attack.credential-access, attack.t1110.001]
+falsepositives:
+  - Someone who forgot their password
+correlation:
+  type: event_count
+  rules: [console_login_failed]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    gte: 5
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, source.ip: 203.0.113.7}
+        repeat: 5
+        every: 1m
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, source.ip: 198.51.100.4}
+        repeat: 4
+        every: 10s
+---
+title: Console account under attack from many addresses
+id: 87acc44e-2537-4ef2-a7ae-35c1a0f8b833
+name: console_spread_guessing
+status: stable
+level: high
+description: >-
+  Five addresses failed to sign in as the same account within an hour. Each
+  tries too little to be made to wait, which is how a botnet guesses. Let
+  only your own network reach the console.
+tags: [attack.credential-access, attack.t1110.003]
+correlation:
+  type: value_count
+  rules: [console_login_failed]
+  group-by: [user.name]
+  timespan: 1h
+  condition:
+    field: source.ip
+    gte: 5
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, user.name: gembit, source.ip: '203.0.113.{n}'}
+        repeat: 5
+        every: 5m
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, user.name: gembit, source.ip: 198.51.100.4}
+        repeat: 5
+        every: 15m
+---
+title: Sign-in to the console after guessing passwords
+id: 22d35b3a-af91-495e-8839-64d50122d995
+name: console_break_in
+status: stable
+level: critical
+description: >-
+  An address that was guessing passwords for Wardeon's console then signed
+  in. Change that account's password on the hub's host, which ends its
+  sessions: wardeon-hub account password NAME. Then look at what it changed.
+tags: [attack.initial-access, attack.credential-access, attack.t1078]
+falsepositives:
+  - Someone who forgot their password and remembered it after 5 tries
+correlation:
+  type: temporal_ordered
+  rules: [console_brute_force, console_login]
+  group-by: [source.ip]
+  timespan: 1h
+  generate: true
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: failure, source.ip: 203.0.113.7}
+            repeat: 5
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: success, source.ip: 203.0.113.7}
+    benign:
+      - events:
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: failure, source.ip: 198.51.100.4}
+            repeat: 2
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: success, source.ip: 198.51.100.4}
+---
+title: Agent removed from Wardeon
+id: fe94f807-3784-4025-b66d-8057b87b2bd3
+status: stable
+level: medium
+description: >-
+  Someone removed an agent, so Wardeon no longer hears from that host. It is
+  what an intruder with a console account would do first. Check that it was
+  meant.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A host that was taken out of service
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-removed
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit removed the agent web-1
+        fields: {event.action: agent-removed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: gembit added the agent web-1
+        fields: {event.action: agent-added, user.name: gembit}
+---
+title: Log line that passes itself off as Wardeon's
+id: 368f746a-3d23-4846-9e50-3b4f64d21100
+status: stable
+level: medium
+description: >-
+  A program on this host wrote a line to the log under a name only Wardeon
+  uses, such as wardeon.hub. No honest program does. It may be meant to blame
+  somebody, or to hide a change among the hub's own records. Wardeon keeps
+  such lines under the source not-wardeon.
+tags: [attack.defense-evasion, attack.t1036]
+logsource:
+  product: linux
+detection:
+  selection:
+    source: not-wardeon
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: not-wardeon
+        message: gembit signed in to the console
+    benign:
+      - source: wardeon.hub
+        message: gembit signed in to the console

@@ -1,0 +1,151 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+// Signing in to the console. A session is a cookie no script can read
+// (HttpOnly) and no other site can send (SameSite=Strict); it is never in an
+// answer. Accounts are added on the hub's host, with
+// `wardeon-hub account add`.
+service AccessService {
+  // Says who is signed in, if anybody. Needs no session.
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  // Checks a name and a password and sets the cookie. UNAUTHENTICATED if
+  // they do not fit, and RESOURCE_EXHAUSTED, saying for how long to wait,
+  // after too many tries.
+  rpc SignIn(SignInRequest) returns (SignInResponse);
+  // Ends the session and takes the cookie away.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  // Changes the password of whoever is signed in, and ends their other
+  // sessions.
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
+}
+
+// The agents and gateways that may send events, each with a key of its own.
+service AgentService {
+  // Every agent by name, and what it has done.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse);
+  // Adds an agent and gives its key, once: the hub keeps only a hash.
+  rpc AddAgent(AddAgentRequest) returns (AddAgentResponse);
+  // Gives an agent another key. The old one stops working at once.
+  rpc ReplaceAgentKey(ReplaceAgentKeyRequest) returns (ReplaceAgentKeyResponse);
+  // Removes an agent. Its key stops working at once; its events stay.
+  rpc RemoveAgent(RemoveAgentRequest) returns (RemoveAgentResponse);
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  // May see everything.
+  ROLE_VIEWER = 1;
+  // May also change it.
+  ROLE_ADMIN = 2;
+}
+
+message Session {
+  // The account's name.
+  string account = 1;
+  Role role = 2;
+}
+
+message GetSessionRequest {}
+
+message GetSessionResponse {
+  // Unset when nobody is signed in.
+  Session session = 1;
+  // True when there are no accounts yet, so nobody can sign in.
+  bool no_accounts = 2;
+}
+
+message SignInRequest {
+  string account = 1;
+  string password = 2;
+}
+
+message SignInResponse {
+  Session session = 1;
+}
+
+message SignOutRequest {}
+
+message SignOutResponse {}
+
+message ChangePasswordRequest {
+  string password = 1;
+  // At least 15 characters and at most 256 bytes.
+  string new_password = 2;
+}
+
+message ChangePasswordResponse {}
+
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;
+  // It has not called since the hub started.
+  AGENT_STATE_NOT_SEEN = 1;
+  // It called within the last 3 minutes.
+  AGENT_STATE_REPORTING = 2;
+  // A Wardeon agent that has not. It calls every minute even with nothing
+  // to send, so it is stopped or cut off.
+  AGENT_STATE_SILENT = 3;
+  // A sender that calls only when it has something, and has had nothing.
+  AGENT_STATE_QUIET = 4;
+}
+
+message Agent {
+  string name = 1;
+  int64 added_unix_nanos = 2;
+  AgentState state = 3;
+  // When it last called; 0 if it has not since the hub started.
+  int64 last_seen_unix_nanos = 4;
+  // Events it sent since the hub started.
+  uint64 events = 5;
+  // What it says it is, such as "wardeon-agent/0.0.1".
+  string client = 6;
+}
+
+message ListAgentsRequest {
+  // How many to return: 1 to 500, and 100 when unset.
+  uint32 limit = 1;
+  // How many to leave out first.
+  uint32 offset = 2;
+  // Only agents with this in their name, whatever its capitals; at most 128
+  // bytes.
+  string filter = 3;
+}
+
+message ListAgentsResponse {
+  // Those that are silent first, then by name.
+  repeated Agent agents = 1;
+  // How many there are with the filter, on every page.
+  uint32 total = 2;
+  // Calls since the hub started with a key nobody has, or none, and where
+  // the last of them came from: an agent set up with the wrong key, or
+  // somebody trying.
+  uint64 unknown_calls = 3;
+  string unknown_address = 4;
+}
+
+message AddAgentRequest {
+  // 1 to 128 letters, digits and . _ - @ : +
+  // The agent must send its events under this name.
+  string name = 1;
+}
+
+message AddAgentResponse {
+  string key = 1;
+}
+
+message ReplaceAgentKeyRequest {
+  string name = 1;
+}
+
+message ReplaceAgentKeyResponse {
+  string key = 1;
+}
+
+message RemoveAgentRequest {
+  string name = 1;
+}
+
+message RemoveAgentResponse {}

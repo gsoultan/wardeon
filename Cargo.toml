@@ -11,10 +11,10 @@ repository = "https://github.com/gsoultan/wardeon"
 
 [workspace.dependencies]
 # The runtime and the HTTP stack are the project's own (ADR 0001): no tokio,
-# hyper or serde. kinetio-http without features is cleartext only; TLS is
-# turned on where a listener faces the network.
+# hyper or serde. TLS is rustls with aws-lc-rs.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 kinetio = { version = "0.3.5", default-features = false }
-kinetio-http = { version = "0.2.5", default-features = false }
+kinetio-http = { version = "0.2.5", default-features = false, features = ["tls"] }
 # Also the project's own, not on crates.io yet, so pinned to a commit
 # (ADR 0004 and 0005). talus is TalusDB; it is without its `tls` feature,
 # which only ships logs to a TalusDB hub. looma is its thread pool.

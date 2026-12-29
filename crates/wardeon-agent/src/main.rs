@@ -31,6 +31,7 @@ use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
+use kinetio_http::tls::ClientConfig;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -58,6 +59,10 @@ const SAVE_AFTER: Duration = Duration::from_secs(1);
 /// A batch never grows past this, well under the hub's 1 MiB limit; sources
 /// wait while the next batch is full.
 pub(crate) const MAX_BATCH_BYTES: usize = 768 * 1024;
+
+/// An agent with nothing to send says that it is there this often. The hub
+/// calls one silent that has not for three times as long.
+const BEAT: Duration = Duration::from_secs(60);
 
 /// Waits between retries when the hub does not take a batch.
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -150,6 +155,34 @@ fn main() -> io::Result<()> {
     kinetio::try_block_on(run(shared, woken, config, state))?
 }
 
+/// The way to the hub, not yet open.
+fn connect(config: &Config) -> io::Result<Channel> {
+    let named = |e: &dyn std::fmt::Display, what: &str| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("{what}: {e}"))
+    };
+    let tls = match &config.ca {
+        _ if config.hub.starts_with("http://") => None,
+        Some(path) => {
+            let file = path.display().to_string();
+            let pem = std::fs::read_to_string(path).map_err(|e| named(&e, &file))?;
+            Some(ClientConfig::with_roots_pem(&pem).map_err(|e| named(&e, &file))?)
+        }
+        None => Some(ClientConfig::system().map_err(|e| {
+            named(
+                &e,
+                "no certificates to check the hub's with; set WARDEON_AGENT_CA",
+            )
+        })?),
+    };
+    let agent = concat!("wardeon-agent/", env!("CARGO_PKG_VERSION"));
+    Channel::lazy(&config.hub, tls)
+        .with_timeout(Duration::from_secs(10))
+        .max_message_size(1024 * 1024)
+        .with_metadata("user-agent", agent)
+        .and_then(|c| c.with_metadata("authorization", &format!("Bearer {}", config.key)))
+        .map_err(|e| named(&e.message(), "WARDEON_AGENT_KEY"))
+}
+
 /// Reads sources and ships batches until stopped.
 async fn run(
     shared: Arc<Shared>,
@@ -157,9 +190,7 @@ async fn run(
     config: Config,
     mut state: State,
 ) -> io::Result<()> {
-    let channel = Channel::lazy(&config.hub, None)
-        .with_timeout(Duration::from_secs(10))
-        .max_message_size(1024 * 1024);
+    let channel = connect(&config)?;
     let mut files: Vec<Followed> = config
         .files
         .iter()
@@ -182,6 +213,10 @@ async fn run(
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);
     let mut inflight = Batch::new();
+    inflight.clear(&config.name);
+    // At once the first time, so a wrong key is known at the start and not
+    // when something happens.
+    let mut beat_at = Instant::now();
     let mut inflight_files: Vec<Option<Position>> = vec![None; files.len()];
     let mut inflight_cursor = String::new();
     let mut retry_at: Option<Instant> = None;
@@ -213,20 +248,28 @@ async fn run(
                 shared.room.notify_all();
             }
         }
-        let may_send = retry_at.is_none_or(|t| Instant::now() >= t);
-        if !inflight.is_empty() && may_send {
+        let now = Instant::now();
+        let due = !inflight.is_empty() || (now >= beat_at && !stopping);
+        if due && retry_at.is_none_or(|t| now >= t) {
             sent_at = Some(Instant::now());
             match channel
                 .unary::<Batch, PushResponse>("/wardeon.v1.IngestService/Push", &inflight)
                 .await
             {
                 Ok(res) if res.accepted == inflight.len() => {
-                    state.took(&config.files, &inflight_files, &inflight_cursor);
-                    save_at.get_or_insert(Instant::now() + SAVE_AFTER);
-                    inflight.clear(&config.name);
-                    retry_at = None;
+                    if retry_at.take().is_some() {
+                        eprintln!("wardeon-agent: the hub takes events again");
+                    }
                     backoff = RETRY_MIN;
-                    continue;
+                    beat_at = Instant::now() + BEAT;
+                    if inflight.is_empty() {
+                        sent_at = None;
+                    } else {
+                        state.took(&config.files, &inflight_files, &inflight_cursor);
+                        save_at.get_or_insert(Instant::now() + SAVE_AFTER);
+                        inflight.clear(&config.name);
+                        continue;
+                    }
                 }
                 Ok(res) => {
                     eprintln!(
@@ -240,7 +283,8 @@ async fn run(
                 Err(status) => {
                     if retry_at.is_none() {
                         eprintln!(
-                            "wardeon-agent: the hub did not take a batch ({}); retrying",
+                            "wardeon-agent: {} takes no events: {}; trying again",
+                            config.hub,
                             status.message()
                         );
                     }
@@ -274,9 +318,7 @@ async fn run(
             until = until.min(Instant::now() + idle);
             idle = (idle * 2).min(IDLE_MAX);
         }
-        if let Some(t) = retry_at {
-            until = until.min(t);
-        }
+        until = until.min(retry_at.unwrap_or(beat_at));
         // With no room, a change is no reason to wake: only the hub is.
         let full = watch.any();
         let changed = async {

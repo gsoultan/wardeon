@@ -6,10 +6,9 @@ checks, active response, compliance) that runs in full on a 2 core / 2 GB
 host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
-journal, storage and search in TalusDB, detection with Sigma rules (38 come
+journal, storage and search in TalusDB, detection with Sigma rules (45 come
 with it), alerts that show what they are based on, and a console for all of
-it. There is no sign-in yet, so keep the hub on loopback or a private
-network.
+it. People sign in, each agent has a key of its own, and both can use TLS.
 
 ## Parts
 
@@ -32,7 +31,21 @@ console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
     cargo clippy --workspace --all-targets -- -D warnings
     cd ui && bun install && bun run build && bun test
 
-The hub needs a C compiler, for TalusDB's compression.
+Both need a C compiler: the hub for TalusDB's compression, and both for the
+cryptography of TLS.
+
+## First steps
+
+On the hub's host, add an account for yourself. It prints the password; there
+is none to begin with.
+
+    wardeon-hub account add gembit
+
+Then add each host, on the console's Agents page or here. It prints the key
+that host's agent needs, once.
+
+    wardeon-hub agent add web-01
+    wardeon-hub --help
 
 ## Settings
 
@@ -46,11 +59,21 @@ A value that makes no sense stops the program and names the setting.
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
 | `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own. One with the id of a built-in rule takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
+| `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
+| `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
+
+Keep the hub on `127.0.0.1` behind Gateon, or give it a certificate: without
+either, passwords and keys cross the network as they are. A proxy that is not
+on the hub's host is not believed about who it speaks for, so failed sign-ins
+through it count for all its clients together.
 
 | Agent | Default | |
 | :--- | :--- | :--- |
 | `WARDEON_AGENT_HUB` | `http://127.0.0.1:7880` | The hub |
-| `WARDEON_AGENT_NAME` | the host's name | The name its events carry |
+| `WARDEON_AGENT_KEY` | none | The key the hub gave this agent. It does not start without one |
+| `WARDEON_AGENT_NAME` | the host's name | The name its events carry; the one the key was made for |
+| `WARDEON_AGENT_CA` | the system's | Certificates to check an `https://` hub with, in PEM, if the hub's is your own |
+| `WARDEON_AGENT_INSECURE_HTTP` | `off` | Whether it may send its key to another machine without TLS |
 | `WARDEON_AGENT_FILES` | none | Log files to follow: absolute paths with commas between them, at most 256 |
 | `WARDEON_AGENT_JOURNALD` | on where systemd runs | Whether to read the journal |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |

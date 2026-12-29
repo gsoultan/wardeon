@@ -7,18 +7,27 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kinetio_http::Shutdown;
+use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
+use kinetio_http::tls::ClientConfig;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
+use crate::access::{Access, Need, need};
+use crate::accounts::Role;
 use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
-use crate::testing::Dir;
-use crate::{MAX_MESSAGE_BYTES, config, serve, state};
+use crate::testing::{Dir, PASSWORD, key, people};
+use crate::{MAX_MESSAGE_BYTES, config, run, state};
 
+const SIGN_IN: &str = "/wardeon.v1.AccessService/SignIn";
+const SESSION: &str = "/wardeon.v1.AccessService/GetSession";
+const AGENTS: &str = "/wardeon.v1.AgentService/ListAgents";
 const PUSH: &str = "/wardeon.v1.IngestService/Push";
 const STATUS: &str = "/wardeon.v1.HubService/GetStatus";
 const SEARCH: &str = "/wardeon.v1.HubService/SearchEvents";
@@ -32,15 +41,19 @@ struct Running {
     addr: String,
     shutdown: Shutdown,
     stopped: std::sync::mpsc::Receiver<bool>,
+    /// The administrator's session.
+    session: String,
 }
 
 impl Running {
-    /// A hub that stores in `dir`, whatever is there.
+    /// A hub that stores in `dir`, whatever is there, for
+    /// [`people`].
     fn start(dir: &Dir) -> Running {
         Running::with(dir, |_| None)
     }
 
     fn with(dir: &Dir, more: impl Fn(&str) -> Option<String>) -> Running {
+        people(dir.path());
         let port = TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
@@ -53,9 +66,11 @@ impl Running {
             "WARDEON_HUB_DATA" => Some(dir.path().display().to_string()),
             _ => more(n),
         });
+        let access = Arc::new(Access::open(dir.path()).unwrap());
+        let session = access.let_in("gembit");
         let (tx, stopped) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let ended = settings.and_then(|c| serve(c, s));
+            let ended = settings.and_then(|c| run(c, access, s));
             if let Err(e) = &ended {
                 eprintln!("the hub ended: {e}");
             }
@@ -71,6 +86,7 @@ impl Running {
             addr,
             shutdown,
             stopped,
+            session,
         }
     }
 
@@ -86,9 +102,10 @@ impl Running {
         out
     }
 
-    fn post(&self, path: &str, kind: &str, body: &[u8]) -> Vec<u8> {
+    /// Posts with `who`, whole headers that say who is asking.
+    fn post_as(&self, who: &str, path: &str, kind: &str, body: &[u8]) -> Vec<u8> {
         let mut req = format!(
-            "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/{kind}\r\n\
+            "POST {path} HTTP/1.1\r\nhost: x\r\n{who}content-type: application/{kind}\r\n\
              connect-protocol-version: 1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             body.len()
         )
@@ -97,22 +114,51 @@ impl Running {
         self.send(&req)
     }
 
+    /// Posts as whom the path is for: the agent web-01, or the
+    /// administrator.
+    fn post(&self, path: &str, kind: &str, body: &[u8]) -> Vec<u8> {
+        if path == PUSH {
+            return self.post_as(&bearer("web-01"), path, kind, body);
+        }
+        self.post_as(&self.session, path, kind, body)
+    }
+
+    /// Signs in and gives the header with the session. `more` is added to
+    /// the request's headers.
+    fn sign_in(&self, account: &str, more: &str) -> String {
+        let res = self.try_sign_in(account, PASSWORD, more);
+        let set = res
+            .lines()
+            .find_map(|l| l.strip_prefix("set-cookie: "))
+            .ok_or(&res)
+            .unwrap();
+        format!("cookie: {}\r\n", set.split(';').next().unwrap())
+    }
+
+    fn try_sign_in(&self, account: &str, password: &str, more: &str) -> String {
+        let req = pb::SignInRequest {
+            account: account.to_owned(),
+            password: password.to_owned(),
+        };
+        let res = self.post_as(more, SIGN_IN, "proto", &req.encode_to_vec());
+        String::from_utf8_lossy(&res).into_owned()
+    }
+
     fn json(&self, path: &str, body: &str) -> String {
         String::from_utf8_lossy(&self.post(path, "json", body.as_bytes())).into_owned()
     }
 
     /// Calls a method with a protobuf body. An error is the whole response.
     fn call<T: Message + Default>(&self, path: &str, req: &[u8]) -> Result<T, String> {
-        let res = self.post(path, "proto", req);
-        let text = || String::from_utf8_lossy(&res).into_owned();
-        let head = res
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .ok_or_else(text)?;
-        if !res.starts_with(b"HTTP/1.1 200") {
-            return Err(text());
-        }
-        T::decode(res.get(head + 4..).unwrap_or_default()).map_err(|e| format!("{e:?}"))
+        answer(&self.post(path, "proto", req))
+    }
+
+    /// Calls a method as `who`; see [`post_as`](Self::post_as).
+    fn call_as<T>(&self, who: &str, path: &str, req: &impl Message) -> Result<T, String>
+    where
+        T: Message + Default,
+    {
+        answer(&self.post_as(who, path, "proto", &req.encode_to_vec()))
     }
 
     fn push(&self, b: &Batch) -> Result<pb::PushResponse, String> {
@@ -153,6 +199,23 @@ impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.stop(Duration::from_secs(8));
     }
+}
+
+fn answer<T: Message + Default>(res: &[u8]) -> Result<T, String> {
+    let text = || String::from_utf8_lossy(res).into_owned();
+    let head = res
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(text)?;
+    if !res.starts_with(b"HTTP/1.1 200") {
+        return Err(text());
+    }
+    T::decode(res.get(head + 4..).unwrap_or_default()).map_err(|e| format!("{e:?}"))
+}
+
+/// The header with the key of an agent.
+fn bearer(agent: &str) -> String {
+    format!("authorization: Bearer {}\r\n", key(agent))
 }
 
 /// `n` lines about failed logins from `ip`, one a second up to `last`.
@@ -385,12 +448,12 @@ fn a_malformed_batch_is_refused_whole_and_counted() {
 }
 
 #[test]
-fn a_batch_that_names_no_sender_or_too_many_events_is_refused() {
+fn a_batch_of_another_sender_or_of_too_many_events_is_refused() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
     let mut b = message("hello", state::now());
     b.clear("");
-    assert!(hub.push(&b).is_err_and(|e| e.contains("sender")));
+    assert!(hub.push(&b).is_err_and(|e| e.contains("permission_denied")));
     let mut body = message("hello", state::now()).encode_to_vec();
     for _ in 0..20_000 {
         body.extend_from_slice(&[0x12, 0x00]);
@@ -398,6 +461,418 @@ fn a_batch_that_names_no_sender_or_too_many_events_is_refused() {
     let res = hub.call::<pb::PushResponse>(PUSH, &body);
     assert!(res.is_err_and(|e| e.contains("split it")));
     assert_eq!(hub.status().events_stored, 0);
+}
+
+/// A request as raw bytes, for what the calls above do not do.
+fn text(res: &[u8]) -> String {
+    String::from_utf8_lossy(res).into_owned()
+}
+
+/// Every method of every service of the protocol, from its files.
+fn methods() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto/wardeon/v1");
+    let mut out = Vec::new();
+    for file in std::fs::read_dir(dir).unwrap() {
+        let mut service = String::new();
+        for line in std::fs::read_to_string(file.unwrap().path())
+            .unwrap()
+            .lines()
+        {
+            let mut words = line.split([' ', '(', '{']).filter(|w| !w.is_empty());
+            match words.next() {
+                Some("service") => service = format!("wardeon.v1.{}", words.next().unwrap()),
+                Some("rpc") => out.push((service.clone(), words.next().unwrap().to_owned())),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// A new method must not be open because somebody forgot it is there.
+#[test]
+fn every_method_but_two_asks_who_is_calling() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let all = methods();
+    assert!(all.len() >= 14, "{all:?}");
+    let mut open = Vec::new();
+    for (service, method) in &all {
+        let path = format!("/{service}/{method}");
+        let forged = "cookie: wardeon_session=0123456789abcdef; other=1\r\n\
+                      authorization: Bearer wardeon_agent_0123\r\n";
+        for who in ["", forged] {
+            let res = text(&hub.post_as(who, &path, "json", b"{}"));
+            assert!(!res.contains("404"), "{path} is not served: {res}");
+            if !res.contains("\"code\":\"unauthenticated\"") {
+                open.push(format!("{method} {}", who.len()));
+            }
+        }
+        // A key is not a session, and a session is not a key.
+        let other = match need(service, method) {
+            Need::Key => &hub.session,
+            _ => &bearer("web-01"),
+        };
+        let res = text(&hub.post_as(other, &path, "json", b"{}"));
+        assert!(
+            need(service, method) == Need::Nothing || res.contains("unauthenticated"),
+            "{path}: {res}"
+        );
+    }
+    let n = "cookie: wardeon_session=0123456789abcdef; other=1\r\n\
+             authorization: Bearer wardeon_agent_0123\r\n"
+        .len();
+    // Signing in fails here too, for want of a name, but may be tried.
+    assert_eq!(open, ["GetSession 0".to_owned(), format!("GetSession {n}")]);
+}
+
+#[test]
+fn a_viewer_sees_everything_and_changes_nothing() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let eve = hub.sign_in("eve", "");
+    for (service, method) in methods() {
+        if method == "SignOut" {
+            continue;
+        }
+        let path = format!("/{service}/{method}");
+        let res = text(&hub.post_as(&eve, &path, "json", b"{}"));
+        let denied = res.contains("permission_denied");
+        let changes = ["AddAgent", "ReplaceAgentKey", "RemoveAgent"].contains(&method.as_str());
+        assert_eq!(denied, changes, "{path}: {res}");
+    }
+    assert_eq!(
+        need("wardeon.v1.HubService", "New"),
+        Need::Role(Role::Admin)
+    );
+}
+
+#[test]
+fn a_session_lasts_until_it_is_signed_out_of() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let who = |cookie: &str| -> pb::GetSessionResponse {
+        let req = pb::GetSessionRequest::default();
+        hub.call_as(cookie, SESSION, &req).unwrap()
+    };
+    assert_eq!((who("").session, who("").no_accounts), (None, false));
+    let res = hub.try_sign_in("gembit", PASSWORD, "");
+    let set = res.lines().find(|l| l.starts_with("set-cookie: ")).unwrap();
+    for part in [
+        "; HttpOnly",
+        "; SameSite=Strict",
+        "; Path=/",
+        "; Max-Age=43200",
+    ] {
+        assert!(set.contains(part), "{set}");
+    }
+    // Over plain HTTP the browser would not send it back otherwise, and
+    // behind a proxy that speaks TLS it must never go without.
+    assert!(!set.contains("Secure"), "{set}");
+    let https = hub.try_sign_in("gembit", PASSWORD, "x-forwarded-proto: https\r\n");
+    assert!(https.contains("; Secure"), "{https}");
+    // The secret is in the cookie and nowhere in the answer.
+    let secret = set.split(['=', ';']).nth(1).unwrap();
+    assert_eq!((secret.len(), res.matches(secret).count()), (64, 1));
+
+    let cookie = format!("cookie: a=b; wardeon_session={secret}\r\n");
+    let session = who(&cookie).session.unwrap();
+    assert_eq!(
+        (&*session.account, session.role),
+        ("gembit", pb::Role::Admin)
+    );
+    let out = pb::SignOutRequest::default();
+    let res = hub.post_as(&cookie, "/wardeon.v1.AccessService/SignOut", "proto", b"");
+    assert!(
+        text(&res).contains("set-cookie: wardeon_session=; "),
+        "{}",
+        text(&res)
+    );
+    assert_eq!(who(&cookie).session, None);
+    let again =
+        hub.call_as::<pb::SignOutResponse>(&cookie, "/wardeon.v1.AccessService/SignOut", &out);
+    assert!(again.is_err_and(|e| e.contains("unauthenticated")));
+}
+
+#[test]
+fn a_new_password_ends_every_other_session() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let (here, there) = (hub.sign_in("gembit", ""), hub.sign_in("gembit", ""));
+    let change = |old: &str, new: &str| {
+        let req = pb::ChangePasswordRequest {
+            password: old.into(),
+            new_password: new.into(),
+        };
+        hub.call_as::<pb::ChangePasswordResponse>(
+            &here,
+            "/wardeon.v1.AccessService/ChangePassword",
+            &req,
+        )
+    };
+    let e = change(PASSWORD, "fourteen chars").unwrap_err();
+    assert!(e.contains("at least 15 characters"), "{e}");
+    let e = change("not the password", "a longer new password").unwrap_err();
+    assert!(e.contains("current password is not right"), "{e}");
+    change(PASSWORD, "a longer new password").unwrap();
+    let status = |who: &str| {
+        hub.call_as::<pb::GetStatusResponse>(who, STATUS, &pb::GetStatusRequest::default())
+    };
+    assert!(status(&here).is_ok());
+    assert!(status(&there).is_err_and(|e| e.contains("unauthenticated")));
+    assert!(
+        hub.try_sign_in("gembit", PASSWORD, "")
+            .contains("unauthenticated")
+    );
+    let new = hub.try_sign_in("gembit", "a longer new password", "");
+    assert!(new.contains("set-cookie"), "{new}");
+}
+
+#[test]
+fn guessing_the_consoles_password_is_slowed_down_and_seen() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    // As Gateon in front of the hub reports them.
+    let from = |ip: &str| format!("x-forwarded-for: 192.0.2.1, {ip}\r\n");
+    for i in 0..5 {
+        let name = if i == 0 { "hunter2hunter2" } else { "gembit" };
+        let res = hub.try_sign_in(name, "wrong password!", &from("203.0.113.9"));
+        assert!(
+            res.contains("the name or the password is not right"),
+            "{res}"
+        );
+    }
+    let res = hub.try_sign_in("gembit", PASSWORD, &from("203.0.113.9"));
+    assert!(
+        res.contains("resource_exhausted") && res.contains("try again in"),
+        "{res}"
+    );
+    // The first address is the client's own word and changes nothing, and
+    // others are not kept waiting.
+    let res = hub.try_sign_in("gembit", PASSWORD, &from("198.51.100.1"));
+    assert!(res.contains("set-cookie"), "{res}");
+
+    let failed = hub.search("event.outcome=failure event.action=console-login", 20);
+    assert_eq!(failed.len(), 5);
+    let field = |e: &pb::Event, n: &str| {
+        let f = e.fields.iter().find(|f| f.name == n);
+        f.map(|f| f.value.clone()).unwrap_or_default()
+    };
+    for e in &failed {
+        assert_eq!(
+            (&*e.source, &*field(e, "source.ip")),
+            ("wardeon.hub", "203.0.113.9")
+        );
+        assert_eq!(field(e, "host.name"), "wardeon-hub");
+    }
+    // What was typed in place of a name may have been a password.
+    assert!(!format!("{failed:?}").contains("hunter2"));
+    let ok = hub.search("event.outcome=success event.action=console-login", 20);
+    assert_eq!(field(ok.first().unwrap(), "user.name"), "gembit");
+    let alerts = hub.alerts();
+    assert!(
+        alerts
+            .iter()
+            .any(|a| a.about.iter().any(|f| f.value == "203.0.113.9")),
+        "{alerts:?}"
+    );
+}
+
+#[test]
+fn an_agents_key_is_good_for_its_own_name_and_until_it_is_replaced() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let send = |key: &str, name: &str| {
+        let mut b = message("hello", state::now());
+        b.clear(name);
+        b.push(&{
+            let mut e = Event::new(state::now(), "app", Limits::DEFAULT);
+            e.set_message("hello");
+            e
+        });
+        let who = format!("authorization: Bearer {key}\r\nuser-agent: wardeon-agent/9\r\n");
+        let res = hub.post_as(&who, PUSH, "proto", &b.encode_to_vec());
+        answer::<pb::PushResponse>(&res).map(|r| r.accepted)
+    };
+    let agents = |filter: &str| -> pb::ListAgentsResponse {
+        let req = pb::ListAgentsRequest {
+            filter: filter.into(),
+            ..Default::default()
+        };
+        hub.call(AGENTS, &req.encode_to_vec()).unwrap()
+    };
+    let before = agents("WEB");
+    let names: Vec<_> = before.agents.iter().map(|a| &*a.name).collect();
+    assert_eq!((names, before.total), (vec!["web-01", "web-02"], 2));
+    assert!(
+        before
+            .agents
+            .iter()
+            .all(|a| a.state == pb::AgentState::NotSeen)
+    );
+
+    let add = |name: &str| {
+        let req = pb::AddAgentRequest { name: name.into() };
+        let path = "/wardeon.v1.AgentService/AddAgent";
+        hub.call::<pb::AddAgentResponse>(path, &req.encode_to_vec())
+    };
+    let key = add("db-1").unwrap().key;
+    assert_eq!(send(&key, "db-1"), Ok(1));
+    let e = send(&key, "web-01").unwrap_err();
+    assert!(
+        e.contains("permission_denied") && e.contains("of db-1, not of web-01"),
+        "{e}"
+    );
+    for (name, why) in [
+        ("db-1", "already"),
+        ("a b", "letters"),
+        ("wardeon-hub", "own name"),
+    ] {
+        assert!(add(name).is_err_and(|e| e.contains(why)), "{name}");
+    }
+    let db = agents("db").agents;
+    let db = db.first().unwrap();
+    assert_eq!(
+        (db.state, db.events, &*db.client),
+        (pb::AgentState::Reporting, 1, "wardeon-agent/9")
+    );
+
+    let req = pb::ReplaceAgentKeyRequest {
+        name: "db-1".into(),
+    };
+    let new: pb::ReplaceAgentKeyResponse = hub
+        .call(
+            "/wardeon.v1.AgentService/ReplaceAgentKey",
+            &req.encode_to_vec(),
+        )
+        .unwrap();
+    assert!(send(&key, "db-1").is_err_and(|e| e.contains("does not know this key")));
+    assert_eq!(send(&new.key, "db-1"), Ok(1));
+    let req = pb::RemoveAgentRequest {
+        name: "db-1".into(),
+    };
+    let gone = |_| {
+        hub.call::<pb::RemoveAgentResponse>(
+            "/wardeon.v1.AgentService/RemoveAgent",
+            &req.encode_to_vec(),
+        )
+    };
+    gone(()).unwrap();
+    assert!(gone(()).is_err_and(|e| e.contains("no agent called db-1")));
+    assert!(send(&new.key, "db-1").is_err_and(|e| e.contains("does not know this key")));
+    let after = agents("");
+    assert_eq!((after.total, after.unknown_calls), (3, 2));
+    assert_eq!(after.unknown_address, "127.0.0.1");
+    // Who did all that can be looked up.
+    let deeds = hub.search("source=wardeon.hub user.name=gembit", 10);
+    assert_eq!(deeds.len(), 3, "{deeds:?}");
+    // Nothing the hub keeps gives a key away.
+    let kept = std::fs::read_to_string(dir.path().join("access")).unwrap();
+    assert!(!kept.contains(new.key.trim_start_matches("wardeon_agent_")));
+}
+
+#[test]
+fn an_agent_with_nothing_to_send_still_says_it_is_there() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let mut b = Batch::new();
+    b.clear("web-02");
+    let res = hub.post_as(&bearer("web-02"), PUSH, "proto", &b.encode_to_vec());
+    assert_eq!(answer::<pb::PushResponse>(&res).unwrap().accepted, 0);
+    let all: pb::ListAgentsResponse = hub.call(AGENTS, b"").unwrap();
+    let state = |n: &str| all.agents.iter().find(|a| a.name == n).map(|a| a.state);
+    assert_eq!(state("web-02"), Some(pb::AgentState::Reporting));
+    assert_eq!(state("web-01"), Some(pb::AgentState::NotSeen));
+    let s = hub.status();
+    assert_eq!((s.batches_received, s.events_stored), (0, 0));
+}
+
+/// Certificates made for these tests and trusted nowhere.
+fn fixture(name: &str) -> String {
+    format!("{}/tests/tls/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn with_a_certificate_the_hub_speaks_tls_and_nothing_else() {
+    let dir = Dir::new();
+    let hub = Running::with(&dir, |n| match n {
+        "WARDEON_HUB_TLS_CERT" => Some(fixture("hub.pem")),
+        "WARDEON_HUB_TLS_KEY" => Some(fixture("hub.key")),
+        _ => None,
+    });
+    let port = hub.addr.rsplit(':').next().unwrap();
+    let url = format!("https://localhost:{port}");
+    let ca = std::fs::read_to_string(fixture("ca.pem")).unwrap();
+    let push = |tls: ClientConfig| {
+        let bearer = format!("Bearer {}", key("web-01"));
+        kinetio::block_on(async {
+            Channel::lazy(&url, Some(tls))
+                .with_timeout(Duration::from_secs(5))
+                .with_metadata("authorization", &bearer)?
+                .unary::<Batch, pb::PushResponse>(PUSH, &message("hello", state::now()))
+                .await
+        })
+    };
+    let sent = push(ClientConfig::with_roots_pem(&ca).unwrap());
+    assert_eq!(sent.map(|r| r.accepted), Ok(1));
+    // Somebody who does not know this hub's certificate does not send it a
+    // key.
+    assert!(push(ClientConfig::system().unwrap()).is_err());
+    let res = hub.send(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+    assert!(!text(&res).contains("200"), "{}", text(&res));
+}
+
+#[test]
+fn a_certificate_that_cannot_be_used_stops_the_hub_and_names_the_file() {
+    let dir = Dir::new();
+    for (cert, key) in [
+        ("none.pem", "hub.key"),
+        ("hub.key", "hub.key"),
+        ("ca.pem", "hub.key"),
+    ] {
+        let settings = Settings::read(|n| match n {
+            "WARDEON_HUB_LISTEN" => Some("127.0.0.1:0".into()),
+            "WARDEON_HUB_DATA" => Some(dir.path().display().to_string()),
+            "WARDEON_HUB_TLS_CERT" => Some(fixture(cert)),
+            "WARDEON_HUB_TLS_KEY" => Some(fixture(key)),
+            _ => None,
+        });
+        let e = crate::serve(settings.unwrap(), Shutdown::new()).unwrap_err();
+        assert!(e.to_string().contains(cert), "{cert}: {e}");
+    }
+}
+
+/// Anybody who may write a line to a log could otherwise blame the hub's
+/// administrator for something, or hide what they changed.
+#[test]
+fn a_log_line_cannot_pass_for_an_event_of_wardeons_own() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let now = state::now();
+    let mut b = Batch::new();
+    b.clear("web-01");
+    for (source, line) in [
+        // `logger -t wardeon.hub`, in a file an agent reads.
+        (
+            "file",
+            "Dec 29 13:00:00 web-01 wardeon.hub: gembit signed in",
+        ),
+        // An agent that claims to be the hub.
+        ("wardeon.hub", "gembit signed in"),
+        ("wardeon.integrity", "a file changed"),
+    ] {
+        let mut e = Event::new(now, source, Limits::DEFAULT);
+        e.set_message(line);
+        b.push(&e);
+    }
+    hub.push(&b).unwrap();
+    assert_eq!(
+        hub.alerts().first().unwrap().title,
+        "Log line that passes itself off as Wardeon's"
+    );
+    let mut sources: Vec<_> = hub.search("", 10).into_iter().map(|e| e.source).collect();
+    sources.sort();
+    assert_eq!(sources, ["not-wardeon", "not-wardeon", "wardeon.integrity"]);
 }
 
 /// Were one of these too large for the store, whoever may send events could
@@ -408,7 +883,8 @@ fn the_largest_batches_that_fit_a_message_are_stored() {
     let hub = Running::start(&dir);
     // Few events, as large as an event can be.
     let mut b = Batch::new();
-    b.clear(&"s".repeat(4096));
+    let name = "s".repeat(128);
+    b.clear(&name);
     let mut e = Event::new(state::now(), "app", Limits::DEFAULT);
     e.set_message(&"m".repeat(1 << 20));
     for i in 0..64 {
@@ -419,7 +895,9 @@ fn the_largest_batches_that_fit_a_message_are_stored() {
     }
     let few = b.len();
     assert!(few >= 2);
-    assert_eq!(hub.push(&b).unwrap().accepted, few);
+    let res: pb::PushResponse =
+        answer(&hub.post_as(&bearer(&name), PUSH, "proto", &b.encode_to_vec())).unwrap();
+    assert_eq!(res.accepted, few);
     // As many as one push may have, each with a name of its own.
     b.clear("web-01");
     let mut e = Event::new(0, "", Limits::DEFAULT);
