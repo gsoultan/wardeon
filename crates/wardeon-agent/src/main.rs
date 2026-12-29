@@ -12,8 +12,9 @@
 //! Nothing is lost while the hub is away: a batch the hub has not taken is
 //! sent again, sources stop reading when the next batch is full, and file
 //! positions and the journal cursor are saved only once the hub has taken
-//! what came before them. A restart resumes from there, so a line can be
-//! sent twice after a crash but is never skipped.
+//! what came before them. A restart resumes from there. Positions are saved
+//! about once a second, so after a crash the lines of the last second may be
+//! sent twice, but none is ever skipped.
 
 #![forbid(unsafe_code)]
 
@@ -27,6 +28,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use kinetio::signal::{self, Signal, Signals};
+use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
 use wardeon_core::wire::Batch;
@@ -35,15 +37,23 @@ use wardeon_core::{Event, Limits};
 use config::Config;
 use state::State;
 use wardeon_agent::tail::{Position, Tail};
+use wardeon_agent::watch::{LOOK_EVERY, Watch};
 
-/// How long the agent waits between looks at its files when nothing is
-/// happening: it starts again at once after any activity, and backs off
-/// from [`IDLE_MIN`] to [`IDLE_MAX`] while things stay quiet. A look at an
-/// idle file is one `read` that returns nothing and one `stat`, so the
-/// slowest pace costs a few system calls a second, and a line written after
-/// a quiet spell waits at most `IDLE_MAX` to be read.
+/// Files the system cannot watch (no more watches to be had on this host) are
+/// looked at instead: again at once after any activity, then less and less
+/// often from [`IDLE_MIN`] to [`IDLE_MAX`] while things stay quiet.
 const IDLE_MIN: Duration = Duration::from_millis(1);
 const IDLE_MAX: Duration = Duration::from_millis(100);
+
+/// The least time from one batch to the next while lines keep coming one by
+/// one. The first line after a quiet moment goes at once; those that follow
+/// within this time travel together, or a busy log would cost a call and
+/// several wakes for each line.
+const GATHER: Duration = Duration::from_millis(10);
+
+/// Positions are saved this long after the hub took a batch, once for all
+/// batches in between, and when the agent stops.
+const SAVE_AFTER: Duration = Duration::from_secs(1);
 
 /// A batch never grows past this, well under the hub's 1 MiB limit; sources
 /// wait while the next batch is full.
@@ -76,6 +86,9 @@ pub(crate) struct Shared {
     /// room can go on.
     pub(crate) room: Condvar,
     pub(crate) stop: AtomicBool,
+    /// Wakes the shipping loop: there is something in `pending`, or it is
+    /// time to stop. One unread wake is enough, so a full channel is fine.
+    pub(crate) wake: Sender<()>,
 }
 
 pub(crate) fn lock(m: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
@@ -93,6 +106,7 @@ fn main() -> io::Result<()> {
     // Blocked before any other thread starts, so a stop signal reaches the
     // listener and not a thread that ignores it.
     signal::block(&[Signal::Interrupt, Signal::Terminate])?;
+    let (wake, woken) = mpsc::channel(1);
     let shared = Arc::new(Shared {
         pending: Mutex::new(Pending {
             batch: Batch::new(),
@@ -101,6 +115,7 @@ fn main() -> io::Result<()> {
         }),
         room: Condvar::new(),
         stop: AtomicBool::new(false),
+        wake,
     });
     let stop = Arc::clone(&shared);
     std::thread::Builder::new()
@@ -114,6 +129,7 @@ fn main() -> io::Result<()> {
             eprintln!("wardeon-agent stopping on {got:?}");
             stop.stop.store(true, Ordering::Release);
             stop.room.notify_all();
+            let _ = stop.wake.try_send(());
         })?;
     let state = State::load(config.state.as_deref());
     eprintln!(
@@ -131,34 +147,57 @@ fn main() -> io::Result<()> {
     if config.journald {
         journald::spawn(Arc::clone(&shared), &config, state.cursor())?;
     }
-    kinetio::try_block_on(run(shared, config, state))?
+    kinetio::try_block_on(run(shared, woken, config, state))?
 }
 
 /// Reads sources and ships batches until stopped.
-async fn run(shared: Arc<Shared>, config: Config, mut state: State) -> io::Result<()> {
+async fn run(
+    shared: Arc<Shared>,
+    mut woken: Receiver<()>,
+    config: Config,
+    mut state: State,
+) -> io::Result<()> {
     let channel = Channel::lazy(&config.hub, None)
         .with_timeout(Duration::from_secs(10))
         .max_message_size(1024 * 1024);
-    let mut tails: Vec<Tail> = config
+    let mut files: Vec<Followed> = config
         .files
         .iter()
-        .map(|p| Tail::new(p, config.max_line, config.start, state.file(p)))
+        .map(|p| Followed {
+            tail: Tail::new(p, config.max_line, config.start, state.file(p)),
+            label: p.to_string_lossy().into_owned(),
+            failing: None,
+        })
         .collect();
-    let labels: Vec<String> = config
-        .files
-        .iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
+    let mut watch = Watch::new(&config.files);
+    if let Some(why) = watch.refused().filter(|_| !files.is_empty()) {
+        eprintln!(
+            "wardeon-agent: this host cannot say when files change ({why}); looking at them \
+             every {} ms instead. If it has too many watches, raise fs.inotify.max_user_watches \
+             and fs.inotify.max_user_instances",
+            IDLE_MAX.as_millis()
+        );
+    }
+    let mut look_at = Instant::now() + LOOK_EVERY;
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);
     let mut inflight = Batch::new();
-    let mut inflight_files: Vec<Option<Position>> = vec![None; tails.len()];
+    let mut inflight_files: Vec<Option<Position>> = vec![None; files.len()];
     let mut inflight_cursor = String::new();
     let mut retry_at: Option<Instant> = None;
     let mut backoff = RETRY_MIN;
+    let mut save_at: Option<Instant> = None;
+    let mut sent_at: Option<Instant> = None;
     loop {
+        if save_at.is_some_and(|t| Instant::now() >= t) {
+            state.save();
+            save_at = None;
+        }
         let stopping = shared.stop.load(Ordering::Acquire);
-        let mut busy = read_files(&shared, &config, &labels, &mut tails, &mut event);
+        if stopping {
+            watch.mark_all();
+        }
+        let mut busy = read_files(&shared, &config, &mut watch, &mut files, &mut event);
         // Send what is pending as soon as nothing is in flight. Lines that
         // arrive during a send gather into the next batch, so batches grow
         // with load and a quiet host sends each line at once.
@@ -176,12 +215,14 @@ async fn run(shared: Arc<Shared>, config: Config, mut state: State) -> io::Resul
         }
         let may_send = retry_at.is_none_or(|t| Instant::now() >= t);
         if !inflight.is_empty() && may_send {
+            sent_at = Some(Instant::now());
             match channel
                 .unary::<Batch, PushResponse>("/wardeon.v1.IngestService/Push", &inflight)
                 .await
             {
                 Ok(res) if res.accepted == inflight.len() => {
-                    state.save(&tails, &inflight_files, &inflight_cursor);
+                    state.took(&config.files, &inflight_files, &inflight_cursor);
+                    save_at.get_or_insert(Instant::now() + SAVE_AFTER);
                     inflight.clear(&config.name);
                     retry_at = None;
                     backoff = RETRY_MIN;
@@ -211,23 +252,70 @@ async fn run(shared: Arc<Shared>, config: Config, mut state: State) -> io::Resul
         if stopping {
             // One attempt was made above; what was not taken is read again
             // from the saved positions next time.
+            if save_at.is_some() {
+                state.save();
+            }
             return Ok(());
         }
         if busy {
             idle = IDLE_MIN;
+        }
+        // More to read, and room for it: go on.
+        if watch.any() && lock(&shared.pending).batch.encoded_len() < MAX_BATCH_BYTES {
             continue;
         }
-        kinetio::time::sleep(idle).await;
-        idle = (idle * 2).min(IDLE_MAX);
+        // Lines that come right after a batch gather for the next one. Nobody
+        // listens for them meanwhile: the kernel keeps one note for them all.
+        if let Some(t) = sent_at.take() {
+            kinetio::time::sleep_until(t + GATHER).await;
+        }
+        let mut until = look_at.min(save_at.unwrap_or(look_at));
+        if watch.refused().is_some() {
+            until = until.min(Instant::now() + idle);
+            idle = (idle * 2).min(IDLE_MAX);
+        }
+        if let Some(t) = retry_at {
+            until = until.min(t);
+        }
+        // With no room, a change is no reason to wake: only the hub is.
+        let full = watch.any();
+        let changed = async {
+            if full {
+                std::future::pending::<()>().await;
+            }
+            watch.changed().await;
+        };
+        kinetio::select! {
+            () = changed => {},
+            _ = woken.recv() => {},
+            () = kinetio::time::sleep_until(until) => {},
+        }
+        let now = Instant::now();
+        if now >= look_at {
+            watch.look();
+            look_at = now + LOOK_EVERY;
+        } else if watch.refused().is_some() {
+            watch.mark_all();
+        }
     }
 }
 
-/// Reads every file into the pending batch, until it is full.
+/// A file being followed.
+struct Followed {
+    tail: Tail,
+    /// Its path, as events carry it.
+    label: String,
+    /// Why it could not be read the last time, so that it is said once.
+    failing: Option<io::ErrorKind>,
+}
+
+/// Reads the files that have something new into the pending batch, until it
+/// is full.
 fn read_files(
     shared: &Shared,
     config: &Config,
-    labels: &[String],
-    tails: &mut [Tail],
+    watch: &mut Watch,
+    followed: &mut [Followed],
     event: &mut Event,
 ) -> bool {
     let mut read_any = false;
@@ -235,22 +323,33 @@ fn read_files(
     if p.batch.is_empty() {
         p.batch.clear(&config.name);
     }
-    for (i, (t, path)) in tails.iter_mut().zip(labels).enumerate() {
+    for (i, f) in followed.iter_mut().enumerate() {
+        if !watch.take(i) {
+            continue;
+        }
         let Pending { batch, files, .. } = &mut *p;
-        let result = t.poll(|line, cut| {
+        let label = &f.label;
+        let result = f.tail.poll(|line, cut| {
             if batch.encoded_len() >= MAX_BATCH_BYTES {
                 return false;
             }
-            wardeon_agent::line::build(event, &config.name, path, line, cut);
+            wardeon_agent::line::build(event, &config.name, label, line, cut);
             batch.push(event);
             read_any = true;
             true
         });
-        if let Err(e) = result {
-            eprintln!("wardeon-agent: cannot read {}: {e}", t.path().display());
+        let failing = result.as_ref().err().map(io::Error::kind);
+        match result {
+            Ok(true) => watch.mark(i),
+            Ok(false) => {}
+            Err(e) if f.failing != failing => {
+                eprintln!("wardeon-agent: cannot read {label}: {e}; trying again");
+            }
+            Err(_) => {}
         }
+        f.failing = failing;
         if let Some(slot) = files.get_mut(i) {
-            *slot = Some(t.position());
+            *slot = Some(f.tail.position());
         }
     }
     read_any

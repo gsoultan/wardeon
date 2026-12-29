@@ -6,12 +6,12 @@
 //!
 //! One small text file, replaced whole through a rename so a crash leaves
 //! either the old positions or the new ones, never half of each. Written
-//! once per batch the hub takes, through one reused buffer.
+//! through one reused buffer, about once a second while lines are shipped.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use wardeon_agent::tail::{Position, Tail};
+use wardeon_agent::tail::Position;
 
 pub struct State {
     path: Option<PathBuf>,
@@ -75,14 +75,15 @@ impl State {
         self.cursor.as_deref().filter(|c| !c.is_empty())
     }
 
-    /// Saves the positions a batch the hub has taken ended at. Positions a
-    /// batch did not cover keep their earlier value.
-    pub fn save(&mut self, tails: &[Tail], files: &[Option<Position>], cursor: &str) {
-        for (t, pos) in tails.iter().zip(files) {
+    /// The hub has taken a batch that ended at these positions, for
+    /// [`save`](Self::save). Positions a batch did not cover keep their
+    /// earlier value.
+    pub fn took(&mut self, paths: &[PathBuf], files: &[Option<Position>], cursor: &str) {
+        for (path, pos) in paths.iter().zip(files) {
             let Some(pos) = *pos else { continue };
-            match self.files.iter_mut().find(|(p, _)| p == t.path()) {
+            match self.files.iter_mut().find(|(p, _)| p == path) {
                 Some((_, saved)) => *saved = pos,
-                None => self.files.push((t.path().to_path_buf(), pos)),
+                None => self.files.push((path.clone(), pos)),
             }
         }
         if !cursor.is_empty() {
@@ -90,6 +91,10 @@ impl State {
             c.clear();
             c.push_str(cursor);
         }
+    }
+
+    /// Writes the positions of what the hub has taken.
+    pub fn save(&mut self) {
         let Some(path) = self.path.as_deref() else {
             return;
         };
@@ -127,7 +132,6 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wardeon_agent::tail::Start;
 
     #[test]
     fn positions_survive_a_restart() {
@@ -135,14 +139,15 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("positions");
         let log = PathBuf::from("/var/log/with space.log");
-        let tails = [Tail::new(&log, 256, Start::End, None)];
         let pos = Position {
             dev: 1,
             ino: 2,
             offset: 3,
         };
         let mut s = State::load(Some(&file));
-        s.save(&tails, &[Some(pos)], "s=abc;i=9");
+        s.took(std::slice::from_ref(&log), &[Some(pos)], "s=abc;i=9");
+        assert_eq!(State::load(Some(&file)).file(&log), None, "not saved yet");
+        s.save();
         let again = State::load(Some(&file));
         assert_eq!(again.file(&log), Some(pos));
         assert_eq!(again.cursor(), Some("s=abc;i=9"));

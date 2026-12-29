@@ -15,6 +15,7 @@ use std::io::Write;
 
 use wardeon_agent::journal::Reader;
 use wardeon_agent::tail::{Start, Tail};
+use wardeon_agent::watch::Watch;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -97,6 +98,33 @@ fn following_a_file_allocates_nothing_per_line() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(n, 0, "following a file allocated {n} times");
     assert_eq!(lines, 105 * 100);
+}
+
+#[test]
+fn waiting_for_a_line_allocates_nothing() {
+    let dir = std::env::temp_dir().join(format!("wardeon-alloc-watch-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("auth.log");
+    let mut file = std::fs::File::create(&path).unwrap();
+    let n = kinetio::block_on(async {
+        let mut watch = Watch::new(std::slice::from_ref(&path));
+        for i in 0..105 {
+            // Counted once warm. The task runs on this thread.
+            ON.set(i >= 5);
+            // Now and then it looks at what is there, too.
+            if i % 10 == 0 {
+                watch.look();
+            }
+            while watch.take(0) {}
+            file.write_all(b"line\n").unwrap();
+            watch.changed().await;
+            assert!(watch.any());
+        }
+        ON.set(false);
+        ALLOCS.get()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(n, 0, "waiting for 100 lines allocated {n} times");
 }
 
 #[test]

@@ -14,7 +14,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirEntryExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// Where to begin a file the agent has no saved position for.
@@ -42,6 +42,19 @@ pub struct Position {
 /// Bytes read from a file per poll at most, so one busy file cannot keep
 /// the agent from the others.
 const MAX_READ_PER_POLL: usize = 1024 * 1024;
+
+/// Names looked through for a file that was rotated away, at most.
+const MAX_SEARCHED: usize = 10_000;
+
+/// What to do at the end of a file.
+enum Next {
+    /// There is another file, or this one starts again.
+    Read,
+    /// Nothing until it changes.
+    Wait,
+    /// Come back when there is room for its last line.
+    NoRoom,
+}
 
 /// Follows one path.
 pub struct Tail {
@@ -92,33 +105,32 @@ impl Tail {
     /// Hands each complete new line to `emit`, with whether it was cut,
     /// until the file has nothing more or `emit` returns false (no room:
     /// the line is kept and handed out again next time). A missing file is
-    /// not an error: it is waited for.
+    /// not an error: it is waited for. Returns whether there is more to read
+    /// for which there was no room, or no time on this turn.
     ///
     /// # Errors
     /// If the file exists and cannot be read.
-    pub fn poll(&mut self, mut emit: impl FnMut(&[u8], bool) -> bool) -> io::Result<()> {
+    pub fn poll(&mut self, mut emit: impl FnMut(&[u8], bool) -> bool) -> io::Result<bool> {
         if self.file.is_none() && !self.open()? {
             // Not there yet: when it appears it is a new file, so all of it
             // is new.
             self.start = Start::Beginning;
-            return Ok(());
+            return Ok(false);
         }
         let mut budget = MAX_READ_PER_POLL;
         loop {
-            if !self.drain(&mut emit) {
-                return Ok(());
-            }
-            if budget == 0 {
-                return Ok(());
+            if !self.drain(&mut emit) || budget == 0 {
+                return Ok(true);
             }
             let n = self.fill()?;
             budget = budget.saturating_sub(n);
             if n == 0 {
                 // At the end of what is there: has the file been replaced?
-                if self.switch_if_rotated(&mut emit)? {
-                    continue;
+                match self.switch_if_rotated(&mut emit)? {
+                    Next::Read => continue,
+                    Next::Wait => return Ok(false),
+                    Next::NoRoom => return Ok(true),
                 }
-                return Ok(());
             }
         }
     }
@@ -130,12 +142,20 @@ impl Tail {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
         };
-        let meta = file.metadata()?;
+        let mut meta = file.metadata()?;
+        let resume = self.resume.take();
+        // The file was rotated while the agent was stopped: first what it
+        // had not read of the old one, if that is still in the folder.
+        if let Some(p) = resume.filter(|p| !is(&meta, p))
+            && let Some(old) = self.moved(&p)
+        {
+            meta = old.metadata()?;
+            file = old;
+        }
         let (dev, ino, len) = (meta.dev(), meta.ino(), meta.len());
-        let offset = match self.resume.take() {
-            Some(p) if p.dev == dev && p.ino == ino && p.offset <= len => p.offset,
-            // A saved position for another file: it was rotated while the
-            // agent was stopped, so this one is new and read whole.
+        let offset = match resume {
+            Some(p) if is(&meta, &p) && p.offset <= len => p.offset,
+            // Another file, or one that was emptied: all of it is new.
             Some(_) => 0,
             None => match self.start {
                 Start::End => len,
@@ -151,6 +171,16 @@ impl Tail {
         self.tail = 0;
         self.skipping = false;
         Ok(true)
+    }
+
+    /// The file `p` is a position in, under another name in the same folder.
+    fn moved(&self, p: &Position) -> Option<File> {
+        std::fs::read_dir(self.path.parent()?)
+            .ok()?
+            .take(MAX_SEARCHED)
+            .flatten()
+            .find(|e| e.ino() == p.ino && e.metadata().is_ok_and(|m| is(&m, p) && m.is_file()))
+            .and_then(|e| File::open(e.path()).ok())
     }
 
     /// Reads more into the buffer. Returns the bytes read.
@@ -204,15 +234,15 @@ impl Tail {
     }
 
     /// Switches to the file now at the path if it is another one, or starts
-    /// again if this one was truncated. Returns whether anything changed.
+    /// again if this one was truncated.
     fn switch_if_rotated(
         &mut self,
         emit: &mut impl FnMut(&[u8], bool) -> bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Next> {
         let meta = match std::fs::metadata(&self.path) {
             Ok(m) => m,
             // Renamed away and not yet recreated: keep the old one open.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Next::Wait),
             Err(e) => return Err(e),
         };
         if meta.dev() != self.pos.dev || meta.ino() != self.pos.ino {
@@ -220,10 +250,10 @@ impl Tail {
             // it is handed out, since nothing will finish it now.
             let rest = self.buf.get(self.head..self.tail).unwrap_or_default();
             if !rest.is_empty() && !self.skipping && !emit(trim_cr(rest), false) {
-                return Ok(false);
+                return Ok(Next::NoRoom);
             }
             self.file = None;
-            return self.open();
+            return Ok(if self.open()? { Next::Read } else { Next::Wait });
         }
         if meta.len() < self.pos.offset {
             if let Some(f) = self.file.as_mut() {
@@ -233,10 +263,15 @@ impl Tail {
             self.head = 0;
             self.tail = 0;
             self.skipping = false;
-            return Ok(true);
+            return Ok(Next::Read);
         }
-        Ok(false)
+        Ok(Next::Wait)
     }
+}
+
+/// Whether `p` is a position in the file `meta` is of.
+fn is(meta: &std::fs::Metadata, p: &Position) -> bool {
+    meta.dev() == p.dev && meta.ino() == p.ino
 }
 
 fn trim_cr(line: &[u8]) -> &[u8] {
@@ -363,13 +398,14 @@ mod tests {
         let _ = lines(&mut t);
         append(&p, "1\n2\n3\n");
         let mut got = Vec::new();
-        let _ = t.poll(|l, _| {
+        let more = t.poll(|l, _| {
             if got.len() == 1 {
                 return false;
             }
             got.push(l.to_vec());
             true
         });
+        assert!(more.is_ok_and(|more| more), "2 and 3 are left");
         assert_eq!(got, vec![b"1".to_vec()]);
         assert_eq!(lines(&mut t), plain(&["2", "3"]));
     }
@@ -388,5 +424,26 @@ mod tests {
         append(&p, "3\n");
         let mut again = Tail::new(&p, 1024, Start::End, Some(saved));
         assert_eq!(lines(&mut again), plain(&["2", "3"]));
+    }
+
+    #[test]
+    fn a_file_rotated_while_the_agent_was_stopped_is_finished_first() {
+        let d = Dir::new("resume-rotated");
+        let p = d.0.join("app.log");
+        append(&p, "1\n");
+        let mut t = Tail::new(&p, 1024, Start::Beginning, None);
+        assert_eq!(lines(&mut t), plain(&["1"]));
+        let saved = t.position();
+        append(&p, "2\n");
+        let _ = std::fs::rename(&p, d.0.join("app.log.1"));
+        append(&p, "3\n");
+        let mut again = Tail::new(&p, 1024, Start::End, Some(saved));
+        assert_eq!(lines(&mut again), plain(&["2", "3"]));
+        append(&p, "4\n");
+        assert_eq!(lines(&mut again), plain(&["4"]));
+        // Gone altogether: there is only the new one to read.
+        let _ = std::fs::remove_file(d.0.join("app.log.1"));
+        let mut again = Tail::new(&p, 1024, Start::End, Some(saved));
+        assert_eq!(lines(&mut again), plain(&["3", "4"]));
     }
 }

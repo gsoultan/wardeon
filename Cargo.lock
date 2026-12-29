@@ -77,9 +77,8 @@ dependencies = [
 
 [[package]]
 name = "kinetio"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c45363d98a633ac46a1d450e568d78648d227e0d098d859a48917fc7b8f530b"
+version = "0.3.5"
+source = "git+https://github.com/gsoultan/kinetio?rev=6609007ee4d6c587dcac307bf5e744cf4e816aa3#6609007ee4d6c587dcac307bf5e744cf4e816aa3"
 dependencies = [
  "kinetio-macros",
 ]
@@ -186,9 +185,8 @@ dependencies = [
 
 [[package]]
 name = "kinetio-macros"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37e8db02edd46b92790f253d2dce0da6df0537a751d0224cc30a18a03fd986c3"
+version = "0.3.5"
+source = "git+https://github.com/gsoultan/kinetio?rev=6609007ee4d6c587dcac307bf5e744cf4e816aa3#6609007ee4d6c587dcac307bf5e744cf4e816aa3"
 
 [[package]]
 name = "kinex"

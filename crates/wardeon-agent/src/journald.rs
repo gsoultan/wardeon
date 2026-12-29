@@ -83,6 +83,8 @@ fn follow(shared: &Shared, host: &str, max: usize, cursor: &mut String) -> io::R
             p.batch.push(event);
             p.cursor.clear();
             p.cursor.push_str(at);
+            drop(p);
+            let _ = shared.wake.try_send(());
             cursor.clear();
             cursor.push_str(at);
         }
