@@ -7,6 +7,7 @@
 
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { DetectionService } from '../gen/wardeon/v1/detection_pb'
 import { HubService } from '../gen/wardeon/v1/hub_pb'
 import { ApiError } from './api'
 
@@ -24,6 +25,7 @@ const transport = createConnectTransport({
 })
 
 export const hub = createClient(HubService, transport)
+export const detection = createClient(DetectionService, transport)
 
 /** A message fit for an analyst, never the raw code or server text. */
 function messageFor(code: Code): string {
@@ -44,12 +46,21 @@ function messageFor(code: Code): string {
   }
 }
 
-/** Runs a hub call and turns any failure into an {@link ApiError}. */
-export async function call<T>(run: () => Promise<T>): Promise<T> {
+function sentence(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+/**
+ * Runs a hub call and turns any failure into an {@link ApiError}. `worded`
+ * names the failures the hub explains to the person who asked, such as what
+ * is wrong with a search; the text of any other is not for them.
+ */
+export async function call<T>(run: () => Promise<T>, worded: readonly Code[] = []): Promise<T> {
   try {
     return await run()
   } catch (err) {
     if (err instanceof ConnectError && err.code === Code.Canceled) throw err
-    throw new ApiError(messageFor(ConnectError.from(err).code))
+    const { code, rawMessage } = ConnectError.from(err)
+    throw new ApiError(worded.includes(code) ? sentence(rawMessage) : messageFor(code))
   }
 }

@@ -1,0 +1,781 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! Alerts: what a person should look at, once per thing it is about.
+//!
+//! A rule that matches a thousand times about one address is one alert with
+//! a count, not a thousand. While events keep coming the alert is *open*
+//! and kept in memory, in a table with a fixed ceiling; when it has been
+//! quiet for [`QUIET`] it is closed, and the next match opens a new one.
+//!
+//! Alerts are stored in a TalusDB of their own, kept longer than the events
+//! behind them. Its rows cannot be changed, so each row is a whole version
+//! of an alert and the newest one counts. A version is written when the
+//! alert opens, whenever its count has doubled, and when it closes: about
+//! twenty rows for a million events.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
+
+use kinetio_http::protobuf::Message;
+use talus::{Codec, Options, Query, Talus, WalOptions, WriteBatch, field, severity_at_least};
+use wardeon_core::Event;
+use wardeon_detect::correlate::value;
+use wardeon_detect::engine::Scratch;
+use wardeon_detect::ruleset::{Match, Ruleset};
+use wardeon_detect::sigma::Field;
+
+use crate::events::{open_with, severity};
+use crate::proto::wardeon::v1 as pb;
+
+/// How long after its last event an alert is closed.
+pub const QUIET: i64 = 10 * 60 * 1_000_000_000;
+/// The most alerts open at once, and of one rule. Past either, further
+/// matches of a rule share one alert that says it is about many things, so
+/// a flood makes one loud alert instead of filling the list.
+const MAX_OPEN: usize = 2048;
+const MAX_OPEN_PER_RULE: u32 = 100;
+
+/// How long alerts are kept, and the most disk they take.
+const KEEP: Duration = Duration::from_secs(365 * 24 * 3600);
+const DISK_BYTES: u64 = 256 << 20;
+
+// The parts of one alert. With these an alert takes at most about 12 KiB.
+const MAX_SENDERS: usize = 10;
+const MAX_EVENTS: usize = 10;
+const MAX_MATCHED: usize = 10;
+const MAX_VALUE_BYTES: usize = 256;
+const MAX_MESSAGE_BYTES: usize = 1024;
+
+const ID: &str = "alert.id";
+
+/// Opens the store of alerts in `dir`.
+///
+/// # Errors
+/// If the folder cannot be used.
+pub fn open(dir: &Path) -> std::io::Result<Talus> {
+    open_with(
+        dir,
+        Options {
+            shards: 1,
+            buffer_bytes: 1 << 20,
+            buffer_rows: 4 << 10,
+            wal: WalOptions {
+                segment_size: 1 << 20,
+                recycle: 1,
+                buffer_capacity: 64 << 10,
+            },
+            retention: Some(KEEP),
+            max_disk_bytes: Some(DISK_BYTES),
+            compaction_target_bytes: 16 << 20,
+            compaction_codec: Codec::Zstd(1),
+            // An alert is found by its number and its time, never by its
+            // words.
+            templates_after: None,
+            token_sets: false,
+            token_sets_on_flush: false,
+            word_index: false,
+            id_fields: &[],
+            max_open_files: 16,
+            ..Options::default()
+        },
+    )
+}
+
+/// The open alerts.
+#[derive(Default)]
+pub struct Alerts {
+    open: HashMap<String, Open>,
+    /// How many are open, by rule.
+    per_rule: Vec<u32>,
+    key: String,
+    last_id: u64,
+    /// The latest `updated` time given, so that no two are equal and a page
+    /// can end between any two alerts.
+    last_updated: i64,
+}
+
+struct Open {
+    alert: pb::Alert,
+    rule: u32,
+    /// The count in its newest stored version; 0 if it has none.
+    saved: u64,
+}
+
+/// A match and what it is about.
+pub struct Raise<'a> {
+    /// The rules that matched.
+    pub rules: &'a Ruleset,
+    /// The event that set it off.
+    pub event: &'a Event,
+    /// Who sent it.
+    pub sender: &'a str,
+    /// The time now.
+    pub now: i64,
+}
+
+impl Alerts {
+    /// Takes up the alerts still open when the hub last stopped, so that a
+    /// restart does not raise them again.
+    ///
+    /// # Errors
+    /// If the store cannot be read.
+    pub fn load(db: &Talus, rules: &Ruleset, now: i64) -> talus::Result<Alerts> {
+        let mut all = Alerts::default();
+        let mut seen = HashSet::new();
+        let since = u64::try_from(now.saturating_sub(QUIET)).unwrap_or(0);
+        let query = Query::range(since, u64::MAX).newest_first();
+        db.scan(&query, &mut db.scanner(), |row| {
+            if let Ok(alert) = pb::Alert::decode(row.body)
+                && seen.insert(alert.id)
+            {
+                all.last_updated = all.last_updated.max(alert.updated_unix_nanos);
+                all.last_id = all.last_id.max(alert.id);
+                all.take_up(alert, rules);
+            }
+            all.open.len() < MAX_OPEN
+        })?;
+        Ok(all)
+    }
+
+    fn take_up(&mut self, alert: pb::Alert, rules: &Ruleset) {
+        let of = |r: &u32| rules.info(*r).is_some_and(|i| i.id == alert.rule_id);
+        let running = u32::try_from(rules.running()).unwrap_or(0);
+        // The rule is gone or no longer runs: nothing will add to it.
+        let Some(rule) = (0..running).find(of) else {
+            return;
+        };
+        self.key.clear();
+        let _ = write!(self.key, "{rule}");
+        for f in &alert.about {
+            self.key.push('\0');
+            self.key.push_str(&f.value);
+        }
+        if alert.many {
+            self.key.push_str("\0*");
+        }
+        let saved = alert.count;
+        self.insert(Open { alert, rule, saved });
+    }
+
+    fn insert(&mut self, o: Open) {
+        let r = o.rule as usize;
+        if self.per_rule.len() <= r {
+            self.per_rule.resize(r + 1, 0);
+        }
+        if let Some(n) = self.per_rule.get_mut(r) {
+            *n += 1;
+        }
+        self.open.insert(self.key.clone(), o);
+    }
+
+    /// How many alerts are open.
+    pub fn len(&self) -> usize {
+        self.open.len()
+    }
+
+    /// Adds a match to the alert it belongs to, opening one if there is
+    /// none, and appends the alert to `versions` if it is time to store it.
+    ///
+    /// # Errors
+    /// If the version does not fit in a row.
+    pub fn raise(
+        &mut self,
+        at: &Raise<'_>,
+        m: &Match<'_>,
+        scratch: &mut Scratch,
+        versions: &mut Versions,
+    ) -> talus::Result<()> {
+        let updated = at.now.max(self.last_updated.saturating_add(1));
+        self.last_updated = updated;
+        let group = at.rules.group_by(m.rule);
+        self.key.clear();
+        let _ = write!(self.key, "{}", m.rule);
+        for f in group {
+            self.key.push('\0');
+            self.key
+                .push_str(cut(value(f, at.event).unwrap_or(""), MAX_VALUE_BYTES));
+        }
+        if !self.open.contains_key(&self.key) {
+            let of_rule = self.per_rule.get(m.rule as usize).copied().unwrap_or(0);
+            let many = self.open.len() >= MAX_OPEN || of_rule >= MAX_OPEN_PER_RULE;
+            if many {
+                self.key.clear();
+                let _ = write!(self.key, "{}\0*", m.rule);
+            }
+            if !many || !self.open.contains_key(&self.key) {
+                self.last_id = next_id(self.last_id, at.now, 1);
+                let alert = new_alert(at, m, self.last_id, many, scratch);
+                self.insert(Open {
+                    alert,
+                    rule: m.rule,
+                    saved: 0,
+                });
+            }
+        }
+        let Some(o) = self.open.get_mut(&self.key) else {
+            return Ok(());
+        };
+        add(&mut o.alert, at, m, updated);
+        if o.alert.count >= o.saved.saturating_mul(2) {
+            o.saved = o.alert.count;
+            versions.push(&o.alert)?;
+        }
+        Ok(())
+    }
+
+    /// Closes the alerts that have been quiet, appending to `versions` what
+    /// is not stored of them.
+    ///
+    /// # Errors
+    /// If a version does not fit in a row.
+    pub fn close_quiet(&mut self, now: i64, versions: &mut Versions) -> talus::Result<()> {
+        let mut result = Ok(());
+        let per_rule = &mut self.per_rule;
+        self.open.retain(|_, o| {
+            let quiet = now.saturating_sub(o.alert.updated_unix_nanos) >= QUIET;
+            if o.saved != o.alert.count && (quiet || o.saved == 0) {
+                o.saved = o.alert.count;
+                if let Err(e) = versions.push(&o.alert) {
+                    result = Err(e);
+                }
+            }
+            if quiet && let Some(n) = per_rule.get_mut(o.rule as usize) {
+                *n = n.saturating_sub(1);
+            }
+            !quiet
+        });
+        result
+    }
+
+    /// Appends to `versions` every open alert not stored as it is now.
+    ///
+    /// # Errors
+    /// If a version does not fit in a row.
+    pub fn save_all(&mut self, versions: &mut Versions) -> talus::Result<()> {
+        for o in self.open.values_mut() {
+            if o.saved != o.alert.count {
+                o.saved = o.alert.count;
+                versions.push(&o.alert)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Marks every open alert as not stored, after a write of versions
+    /// failed.
+    pub fn unsaved(&mut self) {
+        for o in self.open.values_mut() {
+            o.saved = 0;
+        }
+    }
+
+    /// The `limit` most recently active open alerts, and the ids of all
+    /// open ones.
+    fn newest(&self, q: &List) -> (Vec<pb::Alert>, HashSet<u64>) {
+        let mut found: Vec<&pb::Alert> = self
+            .open
+            .values()
+            .map(|o| &o.alert)
+            .filter(|a| {
+                rank(a.severity) >= rank(q.min_severity)
+                    && (q.before == 0 || a.updated_unix_nanos < q.before)
+                    && a.updated_unix_nanos >= q.after
+            })
+            .collect();
+        found.sort_unstable_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
+        found.truncate(q.limit + 1);
+        (
+            found.into_iter().cloned().collect(),
+            self.open.values().map(|o| o.alert.id).collect(),
+        )
+    }
+
+    fn get(&self, id: u64) -> Option<pb::Alert> {
+        let mut open = self.open.values().map(|o| &o.alert);
+        open.find(|a| a.id == id).cloned()
+    }
+}
+
+/// The last of `n` new ids in a row, all above `last`: milliseconds since
+/// 1970, then a counter of 20 bits. TalusDB stores them as `i64`, which they
+/// fit in for more than a hundred years.
+pub fn next_id(last: u64, now: i64, n: u64) -> u64 {
+    let ms = u64::try_from(now / 1_000_000).unwrap_or(0).min(1 << 42);
+    last.max((ms << 20).saturating_sub(1)).saturating_add(n)
+}
+
+fn rank(s: pb::Severity) -> i32 {
+    s as i32
+}
+
+/// `text`, cut to at most `max` bytes between characters.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or("")
+}
+
+fn name(f: &Field) -> &str {
+    match f {
+        Field::Any | Field::Message => "message",
+        Field::Source => "source",
+        Field::Severity => "log.level",
+        Field::Named(n) => n,
+    }
+}
+
+/// An alert about `at`'s event, before anything is counted.
+fn new_alert(at: &Raise<'_>, m: &Match<'_>, id: u64, many: bool, s: &mut Scratch) -> pb::Alert {
+    let mut a = pb::Alert {
+        id,
+        many,
+        ..pb::Alert::default()
+    };
+    if let Some(info) = at.rules.info(m.rule) {
+        a.rule_id.clone_from(&info.id);
+        a.title.clone_from(&info.title);
+        a.description.clone_from(&info.description);
+        a.severity = severity(info.level);
+        a.tags.clone_from(&info.tags);
+        a.false_positives.clone_from(&info.false_positives);
+    }
+    if !many {
+        a.about = at
+            .rules
+            .group_by(m.rule)
+            .iter()
+            .map(|f| pb::Field {
+                name: name(f).to_owned(),
+                value: cut(value(f, at.event).unwrap_or(""), MAX_VALUE_BYTES).to_owned(),
+            })
+            .collect();
+    }
+    a.matched = at
+        .rules
+        .explain(m.rule, at.event, s)
+        .into_iter()
+        .take(MAX_MATCHED)
+        .map(|m| pb::Matched {
+            field: m.field,
+            value: cut(&m.value, MAX_VALUE_BYTES).to_owned(),
+            test: cut(&m.test, MAX_VALUE_BYTES).to_owned(),
+        })
+        .collect();
+    a
+}
+
+/// Counts `m` into `a`.
+fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) {
+    let time = at.event.time_unix_nanos();
+    let first = m.behind.iter().map(|r| r.time).min().unwrap_or(time);
+    if a.count == 0 {
+        (a.first_unix_nanos, a.last_unix_nanos) = (first, time);
+    }
+    a.first_unix_nanos = a.first_unix_nanos.min(first);
+    a.last_unix_nanos = a.last_unix_nanos.max(time);
+    a.updated_unix_nanos = updated;
+    a.count = a.count.saturating_add(u64::from(m.count));
+    // Buffers are kept, so an alert that is added to allocates nothing.
+    a.message.clear();
+    a.message
+        .push_str(cut(at.event.message(), MAX_MESSAGE_BYTES));
+    a.source.clear();
+    a.source.push_str(cut(at.event.source(), MAX_VALUE_BYTES));
+    if a.senders.len() < MAX_SENDERS && !a.senders.iter().any(|s| s == at.sender) {
+        a.senders.push(at.sender.to_owned());
+    }
+    for r in m.behind {
+        if a.events.iter().any(|e| e.id == r.id) {
+            continue;
+        }
+        if a.events.len() >= MAX_EVENTS {
+            a.events.remove(0);
+        }
+        a.events.push(pb::EventRef {
+            time_unix_nanos: r.time,
+            id: r.id,
+        });
+    }
+    // A rule that goes on after its alert closed names events it had counted
+    // for that one; an alert never says fewer than it shows.
+    a.count = a.count.max(a.events.len() as u64);
+}
+
+/// Versions of alerts on their way to the store.
+#[derive(Default)]
+pub struct Versions {
+    rows: WriteBatch,
+    encoded: Vec<u8>,
+}
+
+impl Versions {
+    fn push(&mut self, a: &pb::Alert) -> talus::Result<()> {
+        self.encoded.clear();
+        a.encode(&mut self.encoded);
+        self.rows.push(
+            u64::try_from(a.updated_unix_nanos).unwrap_or(0),
+            a.rule_id.as_bytes(),
+            u8::try_from(rank(a.severity)).unwrap_or(0),
+            &self.encoded,
+        )?;
+        self.rows.field(ID, i64::try_from(a.id).unwrap_or(i64::MAX))
+    }
+
+    /// Writes the versions to `db` and forgets them.
+    ///
+    /// # Errors
+    /// If they could not be written; they are forgotten all the same, and
+    /// [`Alerts::unsaved`] has them written again.
+    pub fn write(&mut self, db: &Talus) -> talus::Result<()> {
+        let result = db.write(&self.rows);
+        self.rows.clear();
+        result
+    }
+}
+
+/// Which alerts to list.
+#[derive(Clone, Copy)]
+pub struct List {
+    /// The most returned.
+    pub limit: usize,
+    /// Only those at least this severe.
+    pub min_severity: pb::Severity,
+    /// Only those last active before this; 0 for all.
+    pub before: i64,
+    /// Only those last active at or after this.
+    pub after: i64,
+}
+
+/// Lists alerts, open and closed, the most recently active first.
+///
+/// # Errors
+/// If the store cannot be read.
+pub fn list(
+    open: &std::sync::Mutex<Alerts>,
+    db: &Talus,
+    q: List,
+) -> talus::Result<pb::ListAlertsResponse> {
+    let (mut alerts, mut seen) = lock(open).newest(&q);
+    let end = u64::try_from(q.before)
+        .ok()
+        .filter(|b| *b > 0)
+        .unwrap_or(u64::MAX);
+    let start = u64::try_from(q.after).unwrap_or(0);
+    let severe = severity_at_least(u8::try_from(rank(q.min_severity)).unwrap_or(0));
+    let query = Query::range(start, end).filter(&severe).newest_first();
+    let mut closed = 0;
+    db.scan(&query, &mut db.scanner(), |row| {
+        // The first version met is the newest; an open alert is newer in
+        // memory than in any.
+        if let Ok(a) = pb::Alert::decode(row.body)
+            && seen.insert(a.id)
+        {
+            alerts.push(a);
+            closed += 1;
+        }
+        closed <= q.limit
+    })?;
+    alerts.sort_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
+    let more = alerts.len() > q.limit;
+    alerts.truncate(q.limit);
+    Ok(pb::ListAlertsResponse {
+        next_before_unix_nanos: alerts
+            .last()
+            .filter(|_| more)
+            .map_or(0, |a| a.updated_unix_nanos),
+        alerts,
+    })
+}
+
+/// The alert with this id.
+///
+/// # Errors
+/// If the store cannot be read.
+pub fn get(
+    open: &std::sync::Mutex<Alerts>,
+    db: &Talus,
+    id: u64,
+) -> talus::Result<Option<pb::Alert>> {
+    let mut found = lock(open).get(id);
+    if found.is_none() {
+        let is = field(ID).eq(i64::try_from(id).unwrap_or(i64::MAX));
+        // Its number says when it was opened, up to a clock set back.
+        let since = (id >> 20).saturating_mul(1_000_000);
+        let query = Query::range(since.saturating_sub(86_400_000_000_000), u64::MAX)
+            .filter(&is)
+            .newest_first()
+            .limit(1);
+        db.scan(&query, &mut db.scanner(), |row| {
+            found = pb::Alert::decode(row.body).ok();
+            false
+        })?;
+    }
+    Ok(found)
+}
+
+/// Locks the open alerts. A panic aborts the hub, so the lock is never
+/// left poisoned outside a test.
+pub fn lock(m: &std::sync::Mutex<Alerts>) -> std::sync::MutexGuard<'_, Alerts> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::testing::Dir;
+    use std::sync::Mutex;
+    use wardeon_core::Limits;
+    use wardeon_detect::correlate::EventRef;
+    use wardeon_detect::ruleset::Source;
+
+    const MIN: i64 = 60 * 1_000_000_000;
+    const NOW: i64 = 1_800_000_000 * 1_000_000_000;
+
+    const RULES: &str = "title: Failed login\nid: failed\nlevel: medium\ndescription: d\n\
+        tags: [attack.t1110]\nlogsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: failed\n  condition: sel\n\
+        wardeon:\n  group-by: [source.ip]\n---\n\
+        title: Loud\nid: loud\nlevel: critical\nlogsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: loud\n  condition: sel\n";
+
+    struct World {
+        _dir: Dir,
+        rules: Ruleset,
+        db: Talus,
+        open: Mutex<Alerts>,
+        versions: Versions,
+        scratch: Scratch,
+        id: u64,
+    }
+
+    impl World {
+        fn new() -> World {
+            let dir = Dir::new();
+            let rules = Ruleset::load(&[Source {
+                origin: "test",
+                text: RULES,
+            }]);
+            assert_eq!(rules.running(), 2);
+            World {
+                db: open(dir.path()).unwrap(),
+                _dir: dir,
+                rules,
+                open: Mutex::default(),
+                versions: Versions::default(),
+                scratch: Scratch::new(),
+                id: 0,
+            }
+        }
+
+        fn event(&mut self, message: &str, ip: &str, now: i64) {
+            let mut e = Event::new(now, "sshd", Limits::DEFAULT);
+            e.set_message(message);
+            e.push_field("source.ip", ip);
+            self.id += 1;
+            let behind = [EventRef {
+                time: now,
+                id: self.id,
+            }];
+            let hits = self.rules.matches(&e, &mut self.scratch).to_vec();
+            assert_eq!(hits.len(), 1, "{message}");
+            for rule in hits {
+                let m = Match {
+                    rule,
+                    count: 1,
+                    behind: &behind,
+                };
+                let at = Raise {
+                    rules: &self.rules,
+                    event: &e,
+                    sender: "web-1",
+                    now,
+                };
+                lock(&self.open)
+                    .raise(&at, &m, &mut self.scratch, &mut self.versions)
+                    .unwrap();
+            }
+            self.versions.write(&self.db).unwrap();
+        }
+
+        fn close(&mut self, now: i64) {
+            lock(&self.open)
+                .close_quiet(now, &mut self.versions)
+                .unwrap();
+            self.versions.write(&self.db).unwrap();
+        }
+
+        fn list(&self, limit: usize, before: i64) -> pb::ListAlertsResponse {
+            let q = List {
+                limit,
+                min_severity: pb::Severity::Unspecified,
+                before,
+                after: 0,
+            };
+            list(&self.open, &self.db, q).unwrap()
+        }
+
+        fn rows(&self) -> u64 {
+            let s = self.db.stats();
+            s.memory_rows + s.file_rows
+        }
+    }
+
+    #[test]
+    fn many_matches_about_one_thing_are_one_alert_that_explains_itself() {
+        let mut w = World::new();
+        for i in 0..1000 {
+            w.event("failed again", "203.0.113.7", NOW + i);
+        }
+        w.event("failed once", "198.51.100.4", NOW + 5000);
+        let got = w.list(10, 0);
+        assert_eq!(got.next_before_unix_nanos, 0);
+        let counts: Vec<_> = got.alerts.iter().map(|a| a.count).collect();
+        assert_eq!(counts, [1, 1000]);
+        let a = got.alerts.last().unwrap();
+        assert_eq!(
+            (a.title.as_str(), a.rule_id.as_str()),
+            ("Failed login", "failed")
+        );
+        assert_eq!(a.about.first().unwrap().value, "203.0.113.7");
+        assert_eq!((a.first_unix_nanos, a.last_unix_nanos), (NOW, NOW + 999));
+        assert_eq!(a.senders, ["web-1"]);
+        let why = a.matched.first().unwrap();
+        assert_eq!(
+            (why.field.as_str(), why.value.as_str()),
+            ("message", "failed again")
+        );
+        let ids: Vec<_> = a.events.iter().map(|e| e.id).collect();
+        assert_eq!(ids, (991..=1000).collect::<Vec<_>>());
+        // 1000 events, stored at 1, 2, 4, ... 512; and the other alert.
+        assert_eq!(w.rows(), 11);
+    }
+
+    #[test]
+    fn a_quiet_alert_closes_and_the_next_match_opens_another() {
+        let mut w = World::new();
+        for i in 0..3 {
+            w.event("failed", "a", NOW + i);
+        }
+        w.close(NOW + 9 * MIN);
+        assert_eq!(lock(&w.open).len(), 1);
+        w.close(NOW + 11 * MIN);
+        assert_eq!(lock(&w.open).len(), 0);
+        // The last version has the whole count, though 3 is no power of 2.
+        assert_eq!(w.list(10, 0).alerts.first().unwrap().count, 3);
+        w.event("failed", "a", NOW + 12 * MIN);
+        let got = w.list(10, 0).alerts;
+        assert_eq!(got.iter().map(|a| a.count).collect::<Vec<_>>(), [1, 3]);
+        let old = get(&w.open, &w.db, got.last().unwrap().id).unwrap();
+        assert_eq!(old.unwrap().count, 3);
+        assert!(get(&w.open, &w.db, 5).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_flood_of_things_shares_one_alert_and_memory_stays_bounded() {
+        let mut w = World::new();
+        for i in 0..5000 {
+            w.event("failed", &format!("10.0.{}.{}", i / 256, i % 256), NOW + i);
+        }
+        let all = w.list(500, 0).alerts;
+        assert_eq!(all.len(), MAX_OPEN_PER_RULE as usize + 1);
+        let many: Vec<_> = all.iter().filter(|a| a.many).collect();
+        assert_eq!(many.len(), 1);
+        assert_eq!(many.first().unwrap().count, 4900);
+        assert!(many.first().unwrap().about.is_empty());
+        // One that is open already is still counted by itself.
+        w.event("failed", "10.0.0.1", NOW + 6000);
+        assert_eq!(w.list(1, 0).alerts.first().unwrap().count, 2);
+        // And once they are quiet there is room again.
+        w.close(NOW + 20 * MIN);
+        w.event("failed", "10.9.9.9", NOW + 20 * MIN);
+        assert!(!w.list(1, 0).alerts.first().unwrap().many);
+    }
+
+    #[test]
+    fn a_restart_goes_on_with_the_open_alerts() {
+        let mut w = World::new();
+        for i in 0..5 {
+            w.event("failed", "a", NOW + i);
+        }
+        lock(&w.open).save_all(&mut w.versions).unwrap();
+        w.versions.write(&w.db).unwrap();
+        let before = w.list(1, 0).alerts.remove(0);
+        w.open = Mutex::new(Alerts::load(&w.db, &w.rules, NOW + MIN).unwrap());
+        w.event("failed", "a", NOW + MIN);
+        let after = w.list(10, 0).alerts;
+        assert_eq!(after.len(), 1);
+        let after = after.first().unwrap();
+        assert_eq!((after.id, after.count), (before.id, 6));
+        // One that went quiet while the hub was away is not taken up.
+        let late = Alerts::load(&w.db, &w.rules, NOW + 30 * MIN).unwrap();
+        assert_eq!(late.len(), 0);
+    }
+
+    #[test]
+    fn pages_of_alerts_join_and_severity_narrows_them() {
+        let mut w = World::new();
+        for i in 0..25 {
+            // All at one moment, half of them closed.
+            w.event("failed", &format!("{i}"), NOW + i / 13 * 15 * MIN);
+            if i == 12 {
+                w.close(NOW + 15 * MIN);
+            }
+        }
+        w.event("loud", "x", NOW + 16 * MIN);
+        let (mut ids, mut before) = (Vec::new(), 0);
+        for _ in 0..20 {
+            let p = w.list(4, before);
+            assert!(p.alerts.len() <= 4);
+            ids.extend(p.alerts.iter().map(|a| a.id));
+            before = p.next_before_unix_nanos;
+            if before == 0 {
+                break;
+            }
+        }
+        assert_eq!(ids.len(), 26);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 26);
+        let q = List {
+            limit: 10,
+            min_severity: pb::Severity::High,
+            before: 0,
+            after: 0,
+        };
+        let late = List {
+            limit: 100,
+            min_severity: pb::Severity::Unspecified,
+            before: 0,
+            after: NOW + 15 * MIN,
+        };
+        // Those active since then: open ones and closed ones alike.
+        let late = list(&w.open, &w.db, late).unwrap().alerts;
+        assert_eq!(late.len(), 13);
+        let high = list(&w.open, &w.db, q).unwrap().alerts;
+        assert_eq!(high.len(), 1);
+        assert_eq!(high.first().unwrap().title, "Loud");
+    }
+
+    #[test]
+    fn a_failed_write_is_made_up_for() {
+        let mut w = World::new();
+        w.event("failed", "a", NOW);
+        lock(&w.open).unsaved();
+        let rows = w.rows();
+        w.close(NOW + MIN);
+        assert_eq!(w.rows(), rows + 1);
+        w.close(NOW + 2 * MIN);
+        assert_eq!(w.rows(), rows + 1, "written again without need");
+    }
+
+    #[test]
+    fn ids_rise_even_when_the_clock_does_not() {
+        let a = next_id(0, NOW, 1);
+        let b = next_id(a, NOW - MIN, 5);
+        assert_eq!(b, a + 5);
+        assert!(next_id(b, NOW + MIN, 1) > b);
+        assert!(i64::try_from(next_id(0, i64::MAX, 1)).is_ok());
+    }
+}

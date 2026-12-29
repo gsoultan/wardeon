@@ -7,13 +7,15 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Event } from "./ingest_pb";
+import { file_wardeon_v1_ingest } from "./ingest_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file wardeon/v1/hub.proto.
  */
 export const file_wardeon_v1_hub: GenFile = /*@__PURE__*/
-  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSISChBHZXRTdGF0dXNSZXF1ZXN0IkYKEUdldFN0YXR1c1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSDwoHaGVhbHRoeRgCIAEoCBIPCgd3b3JrZXJzGAMgASgNMlYKCkh1YlNlcnZpY2USSAoJR2V0U3RhdHVzEhwud2FyZGVvbi52MS5HZXRTdGF0dXNSZXF1ZXN0Gh0ud2FyZGVvbi52MS5HZXRTdGF0dXNSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSISChBHZXRTdGF0dXNSZXF1ZXN0IqADChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEg8KB2hlYWx0aHkYAiABKAgSDwoHd29ya2VycxgDIAEoDRIXCg9ldmVudHNfcmVjZWl2ZWQYBCABKAQSGAoQYmF0Y2hlc19yZWNlaXZlZBgFIAEoBBIXCg9iYXRjaGVzX3JlZnVzZWQYBiABKAQSFgoOZXZlbnRzX3RyaW1tZWQYByABKAQSFQoNZXZlbnRzX3N0b3JlZBgLIAEoBBIUCgxzdG9yZWRfYnl0ZXMYDCABKAQSHQoVc3RvcmVkX2NhcGFjaXR5X2J5dGVzGA0gASgEEhEKCWtlZXBfZGF5cxgOIAEoDRIXCg9iYXRjaGVzX2RlbGF5ZWQYDyABKAQSDwoHcHJvYmxlbRgQIAEoCRIVCg1ydWxlc19ydW5uaW5nGBQgASgNEhQKDHJ1bGVzX2ZhaWxlZBgVIAEoDRITCgthbGVydHNfb3BlbhgWIAEoDRIXCg9tYXRjaGVzX2Ryb3BwZWQYFyABKARKBAgIEAlKBAgJEApKBAgKEAsiaAoTU2VhcmNoRXZlbnRzUmVxdWVzdBINCgVxdWVyeRgBIAEoCRINCgVsaW1pdBgCIAEoDRIZChFiZWZvcmVfdW5peF9uYW5vcxgDIAEoAxIYChBhZnRlcl91bml4X25hbm9zGAQgASgDIoYBChRTZWFyY2hFdmVudHNSZXNwb25zZRIhCgZldmVudHMYASADKAsyES53YXJkZW9uLnYxLkV2ZW50Eh4KFm5leHRfYmVmb3JlX3VuaXhfbmFub3MYAiABKAMSEwoLb3V0X29mX3RpbWUYAyABKAgSFgoOZGFtYWdlZF9ibG9ja3MYBCABKAQyqQEKCkh1YlNlcnZpY2USSAoJR2V0U3RhdHVzEhwud2FyZGVvbi52MS5HZXRTdGF0dXNSZXF1ZXN0Gh0ud2FyZGVvbi52MS5HZXRTdGF0dXNSZXNwb25zZRJRCgxTZWFyY2hFdmVudHMSHy53YXJkZW9uLnYxLlNlYXJjaEV2ZW50c1JlcXVlc3QaIC53YXJkZW9uLnYxLlNlYXJjaEV2ZW50c1Jlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_ingest]);
 
 /**
  * @generated from message wardeon.v1.GetStatusRequest
@@ -40,7 +42,7 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
   version: string;
 
   /**
-   * True when the hub is serving.
+   * True when the hub takes and stores events.
    *
    * @generated from field: bool healthy = 2;
    */
@@ -52,6 +54,97 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
    * @generated from field: uint32 workers = 3;
    */
   workers: number;
+
+  /**
+   * Events taken since the hub started.
+   *
+   * @generated from field: uint64 events_received = 4;
+   */
+  eventsReceived: bigint;
+
+  /**
+   * Batches taken, and batches refused as malformed.
+   *
+   * @generated from field: uint64 batches_received = 5;
+   */
+  batchesReceived: bigint;
+
+  /**
+   * @generated from field: uint64 batches_refused = 6;
+   */
+  batchesRefused: bigint;
+
+  /**
+   * Events the hub cut to its per-event limits.
+   *
+   * @generated from field: uint64 events_trimmed = 7;
+   */
+  eventsTrimmed: bigint;
+
+  /**
+   * Events stored now, the bytes they take on disk, and the most they may
+   * take before the oldest are deleted.
+   *
+   * @generated from field: uint64 events_stored = 11;
+   */
+  eventsStored: bigint;
+
+  /**
+   * @generated from field: uint64 stored_bytes = 12;
+   */
+  storedBytes: bigint;
+
+  /**
+   * @generated from field: uint64 stored_capacity_bytes = 13;
+   */
+  storedCapacityBytes: bigint;
+
+  /**
+   * Events older than this are deleted.
+   *
+   * @generated from field: uint32 keep_days = 14;
+   */
+  keepDays: number;
+
+  /**
+   * Batches that could not be stored; their senders keep them and retry.
+   *
+   * @generated from field: uint64 batches_delayed = 15;
+   */
+  batchesDelayed: bigint;
+
+  /**
+   * What is wrong, in words, when healthy is false.
+   *
+   * @generated from field: string problem = 16;
+   */
+  problem: string;
+
+  /**
+   * Detection rules that run, and rules that cannot.
+   *
+   * @generated from field: uint32 rules_running = 20;
+   */
+  rulesRunning: number;
+
+  /**
+   * @generated from field: uint32 rules_failed = 21;
+   */
+  rulesFailed: number;
+
+  /**
+   * Alerts still gathering events.
+   *
+   * @generated from field: uint32 alerts_open = 22;
+   */
+  alertsOpen: number;
+
+  /**
+   * Matches not followed because one moment brought too many.
+   *
+   * @generated from field: uint64 matches_dropped = 23;
+   */
+  matchesDropped: bigint;
 };
 
 /**
@@ -62,9 +155,101 @@ export const GetStatusResponseSchema: GenMessage<GetStatusResponse> = /*@__PURE_
   messageDesc(file_wardeon_v1_hub, 1);
 
 /**
- * The hub's own state. Every console page and API client reaches the hub
- * through services in this package, over Connect (browsers), gRPC or
- * gRPC-Web, all served by kinetio-http from the same routes.
+ * @generated from message wardeon.v1.SearchEventsRequest
+ */
+export type SearchEventsRequest = Message<"wardeon.v1.SearchEventsRequest"> & {
+  /**
+   * What to find, at most 4 KiB; every event when empty. Words are looked
+   * for in the message, and name=value in the fields:
+   *
+   *   source.ip = 203.0.113.7 level >= high "Failed password"
+   *   user.name in (root, admin) and not source = sshd range = 24h
+   *
+   * Capitals count, in words and in values. A number or a true or false
+   * without quotes is compared as one, so http.response.status_code >= 500
+   * does what it says; in quotes it is text.
+   *
+   * The full grammar is TalusDB's (its ql module), with Wardeon's levels:
+   * info, low, medium, high, critical.
+   *
+   * @generated from field: string query = 1;
+   */
+  query: string;
+
+  /**
+   * How many to return: 1 to 500, and 100 when unset.
+   *
+   * @generated from field: uint32 limit = 2;
+   */
+  limit: number;
+
+  /**
+   * Only events before this time, in nanoseconds since the Unix epoch: the
+   * previous response's next_before_unix_nanos, for the next page.
+   *
+   * @generated from field: int64 before_unix_nanos = 3;
+   */
+  beforeUnixNanos: bigint;
+
+  /**
+   * Only events at or after this time; 0 for as far back as there are any.
+   *
+   * @generated from field: int64 after_unix_nanos = 4;
+   */
+  afterUnixNanos: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.SearchEventsRequest.
+ * Use `create(SearchEventsRequestSchema)` to create a new message.
+ */
+export const SearchEventsRequestSchema: GenMessage<SearchEventsRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_hub, 2);
+
+/**
+ * @generated from message wardeon.v1.SearchEventsResponse
+ */
+export type SearchEventsResponse = Message<"wardeon.v1.SearchEventsResponse"> & {
+  /**
+   * @generated from field: repeated wardeon.v1.Event events = 1;
+   */
+  events: Event[];
+
+  /**
+   * Where to go on from for older events; 0 when there are none.
+   *
+   * @generated from field: int64 next_before_unix_nanos = 2;
+   */
+  nextBeforeUnixNanos: bigint;
+
+  /**
+   * True when the search ran out of time before it filled the page. What
+   * it found is complete back to next_before_unix_nanos.
+   *
+   * @generated from field: bool out_of_time = 3;
+   */
+  outOfTime: boolean;
+
+  /**
+   * Stored blocks that could not be read, so events may be missing.
+   *
+   * @generated from field: uint64 damaged_blocks = 4;
+   */
+  damagedBlocks: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.SearchEventsResponse.
+ * Use `create(SearchEventsResponseSchema)` to create a new message.
+ */
+export const SearchEventsResponseSchema: GenMessage<SearchEventsResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_hub, 3);
+
+/**
+ * The hub's own state and the events it stores. Every console page and API
+ * client reaches the hub through services in this package, over Connect
+ * (browsers), gRPC or gRPC-Web, all served by kinetio-http from the same
+ * routes.
  *
  * @generated from service wardeon.v1.HubService
  */
@@ -78,6 +263,16 @@ export const HubService: GenService<{
     methodKind: "unary";
     input: typeof GetStatusRequestSchema;
     output: typeof GetStatusResponseSchema;
+  },
+  /**
+   * Finds stored events, newest first.
+   *
+   * @generated from rpc wardeon.v1.HubService.SearchEvents
+   */
+  searchEvents: {
+    methodKind: "unary";
+    input: typeof SearchEventsRequestSchema;
+    output: typeof SearchEventsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_wardeon_v1_hub, 0);

@@ -5,12 +5,17 @@ syntax = "proto3";
 
 package wardeon.v1;
 
-// The hub's own state. Every console page and API client reaches the hub
-// through services in this package, over Connect (browsers), gRPC or
-// gRPC-Web, all served by kinetio-http from the same routes.
+import "wardeon/v1/ingest.proto";
+
+// The hub's own state and the events it stores. Every console page and API
+// client reaches the hub through services in this package, over Connect
+// (browsers), gRPC or gRPC-Web, all served by kinetio-http from the same
+// routes.
 service HubService {
   // Reports whether the hub is running and how it is sized.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  // Finds stored events, newest first.
+  rpc SearchEvents(SearchEventsRequest) returns (SearchEventsResponse);
 }
 
 message GetStatusRequest {}
@@ -18,8 +23,71 @@ message GetStatusRequest {}
 message GetStatusResponse {
   // The hub's version, such as "0.0.1".
   string version = 1;
-  // True when the hub is serving.
+  // True when the hub takes and stores events.
   bool healthy = 2;
   // Worker threads the hub runs on.
   uint32 workers = 3;
+  // Events taken since the hub started.
+  uint64 events_received = 4;
+  // Batches taken, and batches refused as malformed.
+  uint64 batches_received = 5;
+  uint64 batches_refused = 6;
+  // Events the hub cut to its per-event limits.
+  uint64 events_trimmed = 7;
+  // The recent-events ring, which the store below replaced.
+  reserved 8, 9, 10;
+
+  // Events stored now, the bytes they take on disk, and the most they may
+  // take before the oldest are deleted.
+  uint64 events_stored = 11;
+  uint64 stored_bytes = 12;
+  uint64 stored_capacity_bytes = 13;
+  // Events older than this are deleted.
+  uint32 keep_days = 14;
+  // Batches that could not be stored; their senders keep them and retry.
+  uint64 batches_delayed = 15;
+  // What is wrong, in words, when healthy is false.
+  string problem = 16;
+
+  // Detection rules that run, and rules that cannot.
+  uint32 rules_running = 20;
+  uint32 rules_failed = 21;
+  // Alerts still gathering events.
+  uint32 alerts_open = 22;
+  // Matches not followed because one moment brought too many.
+  uint64 matches_dropped = 23;
+}
+
+message SearchEventsRequest {
+  // What to find, at most 4 KiB; every event when empty. Words are looked
+  // for in the message, and name=value in the fields:
+  //
+  //   source.ip = 203.0.113.7 level >= high "Failed password"
+  //   user.name in (root, admin) and not source = sshd range = 24h
+  //
+  // Capitals count, in words and in values. A number or a true or false
+  // without quotes is compared as one, so http.response.status_code >= 500
+  // does what it says; in quotes it is text.
+  //
+  // The full grammar is TalusDB's (its ql module), with Wardeon's levels:
+  // info, low, medium, high, critical.
+  string query = 1;
+  // How many to return: 1 to 500, and 100 when unset.
+  uint32 limit = 2;
+  // Only events before this time, in nanoseconds since the Unix epoch: the
+  // previous response's next_before_unix_nanos, for the next page.
+  int64 before_unix_nanos = 3;
+  // Only events at or after this time; 0 for as far back as there are any.
+  int64 after_unix_nanos = 4;
+}
+
+message SearchEventsResponse {
+  repeated Event events = 1;
+  // Where to go on from for older events; 0 when there are none.
+  int64 next_before_unix_nanos = 2;
+  // True when the search ran out of time before it filled the page. What
+  // it found is complete back to next_before_unix_nanos.
+  bool out_of_time = 3;
+  // Stored blocks that could not be read, so events may be missing.
+  uint64 damaged_blocks = 4;
 }

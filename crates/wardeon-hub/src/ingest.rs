@@ -1,0 +1,651 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! Taking events in: `wardeon.v1.IngestService` and the thread behind it.
+//!
+//! One thread takes every batch. It names the fields, matches the rules,
+//! stores the events and follows what matched, in that order, so an alert
+//! never points at an event that was not stored. With one thread there is
+//! one set of buffers, one regular expression cache, one order of events for
+//! the rules that count, and no lock between any of them; the threads that
+//! serve requests never wait for a disk. Batches that arrive while it works
+//! are taken together and share one write.
+//!
+//! The queue before it is short. When it is full, senders wait, and TCP
+//! holds back what they have not sent.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, Instant};
+
+use kinetio::sync::{mpsc, oneshot};
+use kinetio_http::Shutdown;
+use kinetio_http::grpc::{Call, GrpcService, Status};
+use talus::{Durability, WriteBatch};
+use wardeon_core::wire::{Batch, decode_event};
+use wardeon_core::{Event, Limits, ecs};
+use wardeon_detect::correlate::EventRef;
+use wardeon_detect::decode::decode;
+use wardeon_detect::engine::Scratch;
+use wardeon_detect::ruleset::Memory;
+
+use crate::alerts::{self, Raise, Versions, next_id};
+use crate::events;
+use crate::proto::wardeon::v1::PushResponse;
+use crate::state::{Shared, now};
+
+/// Batches waiting for the thread. Each is at most a message.
+const QUEUE: usize = 16;
+/// Batches taken together.
+const MAX_TOGETHER: usize = 8;
+/// Events in one batch. A message could hold half a million empty ones.
+const MAX_EVENTS: u32 = 16 * 1024;
+/// Matches followed for the batches taken together; the rest are counted
+/// and dropped.
+const MAX_HITS: usize = 64 * 1024;
+/// Bytes of rows written at a time: well under TalusDB's buffer.
+const ROWS_BYTES: usize = 2 << 20;
+/// Buffers of rows kept between batches.
+const KEEP_ROWS: usize = 4;
+/// A sender's name, in bytes.
+const MAX_SENDER_BYTES: usize = 128;
+/// How far ahead of the hub's clock an event may be. Past it the sender's
+/// clock is wrong or lies, and an event from next year would outlive every
+/// other: it is filed under the time it came, with the time it gave kept
+/// beside it.
+const MAX_AHEAD: i64 = 5 * 60 * 1_000_000_000;
+/// How often open alerts are looked at for having gone quiet. With none
+/// open the thread sleeps until something comes.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// A batch and where to answer.
+struct Job {
+    batch: Batch,
+    reply: oneshot::Sender<Result<PushResponse, Refused>>,
+}
+
+enum Msg {
+    Take(Job),
+    Stop,
+}
+
+/// Why a batch was not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// It will never be taken.
+    Bad(&'static str),
+    /// It could be taken later.
+    Later,
+}
+
+/// The service: one per core that serves, all in front of one thread.
+#[derive(Clone)]
+pub struct Ingest {
+    queue: mpsc::Sender<Msg>,
+    shared: Arc<Shared>,
+}
+
+/// The thread that takes events.
+pub struct Taker {
+    queue: mpsc::Sender<Msg>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// Starts the thread. If the store breaks it triggers `shutdown`: opening
+/// the store again is what repairs it.
+///
+/// # Errors
+/// If the thread cannot be started.
+pub fn start(shared: Arc<Shared>, shutdown: Shutdown) -> std::io::Result<(Ingest, Taker)> {
+    let (queue, rx) = mpsc::channel(QUEUE);
+    let taker = Work::new(Arc::clone(&shared), shutdown);
+    // No spinning: an idle hub uses no CPU.
+    let runtime = kinetio::Builder::new().spin(Duration::ZERO).workers(1);
+    let thread = std::thread::Builder::new()
+        .name("wardeon-take".into())
+        .spawn(move || match runtime.build() {
+            Ok(rt) => rt.block_on(taker.run(rx)),
+            Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
+        })?;
+    let ingest = Ingest {
+        queue: queue.clone(),
+        shared,
+    };
+    Ok((ingest, Taker { queue, thread }))
+}
+
+impl Taker {
+    /// Finishes what is queued, stores the open alerts and ends the thread.
+    pub fn stop(self) {
+        kinetio::block_on(async {
+            let _ = self.queue.send(Msg::Stop).await;
+        });
+        let _ = self.thread.join();
+    }
+}
+
+impl Ingest {
+    async fn push(&self, batch: Batch) -> Result<PushResponse, Status> {
+        let (reply, answer) = oneshot::channel();
+        let gone = |_| Status::unavailable("the hub is stopping; send again later");
+        self.queue
+            .send(Msg::Take(Job { batch, reply }))
+            .await
+            .map_err(|_| gone(()))?;
+        match answer.await.map_err(|_| gone(()))? {
+            Ok(res) => Ok(res),
+            Err(Refused::Bad(what)) => Err(Status::invalid_argument(what)),
+            Err(Refused::Later) => Err(Status::unavailable(self.shared.problem().map_or_else(
+                || "the hub cannot store events now; send again later".to_owned(),
+                |p| format!("{p}; send again later"),
+            ))),
+        }
+    }
+}
+
+impl GrpcService for Ingest {
+    const NAME: &'static str = "wardeon.v1.IngestService";
+
+    async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
+        match method {
+            "Push" => {
+                call.unary(async |batch: Batch| self.push(batch).await)
+                    .await
+            }
+            _ => Err(Status::unimplemented("unknown method")),
+        }
+    }
+}
+
+/// How one of the batches taken together fared.
+struct Read {
+    /// The number of its first event.
+    first_id: u64,
+    /// When it was read.
+    now: i64,
+    result: Result<PushResponse, Refused>,
+}
+
+/// A rule matched an event of the batches taken together.
+#[derive(Clone, Copy)]
+struct Hit {
+    job: u32,
+    event: u32,
+    rule: u32,
+}
+
+/// Everything the thread works with. Buffers are kept between batches, so
+/// an event costs no allocation once they have grown.
+struct Work {
+    shared: Arc<Shared>,
+    shutdown: Shutdown,
+    event: Event,
+    text: String,
+    scratch: Scratch,
+    memory: Memory,
+    jobs: Vec<Job>,
+    reads: Vec<Read>,
+    hits: Vec<Hit>,
+    /// Rows to write, of which the first `used` are of these batches.
+    rows: Vec<WriteBatch>,
+    used: usize,
+    versions: Versions,
+    last_id: u64,
+    looked: Instant,
+}
+
+impl Work {
+    fn new(shared: Arc<Shared>, shutdown: Shutdown) -> Work {
+        Work {
+            memory: shared.rules.memory(),
+            shared,
+            shutdown,
+            event: Event::new(0, "", Limits::DEFAULT),
+            text: String::new(),
+            scratch: Scratch::new(),
+            jobs: Vec::with_capacity(MAX_TOGETHER),
+            reads: Vec::with_capacity(MAX_TOGETHER),
+            hits: Vec::new(),
+            rows: Vec::new(),
+            used: 0,
+            versions: Versions::default(),
+            last_id: 0,
+            looked: Instant::now(),
+        }
+    }
+
+    async fn run(mut self, mut queue: mpsc::Receiver<Msg>) {
+        let mut stopping = false;
+        while !stopping {
+            let open = self.shared.counts.open.load(Relaxed) > 0;
+            let next = if open {
+                kinetio::time::timeout(LOOK, queue.recv()).await.ok()
+            } else {
+                Some(queue.recv().await)
+            };
+            let mut next = match next {
+                Some(Some(m)) => Some(m),
+                Some(None) => break,
+                None => None,
+            };
+            while let Some(m) = next.take() {
+                match m {
+                    Msg::Take(job) => self.jobs.push(job),
+                    Msg::Stop => stopping = true,
+                }
+                if self.jobs.len() < MAX_TOGETHER && !stopping {
+                    next = queue.try_recv().ok().flatten();
+                }
+            }
+            self.take(now());
+            if open && self.looked.elapsed() >= LOOK {
+                self.looked = Instant::now();
+                self.close_quiet(now());
+            }
+        }
+        self.finish();
+    }
+
+    /// Takes the batches in `jobs` and answers each.
+    fn take(&mut self, now: i64) {
+        self.reads.clear();
+        self.hits.clear();
+        self.used = 0;
+        let jobs = std::mem::take(&mut self.jobs);
+        for (job, j) in (0u32..).zip(&jobs) {
+            let (rows, hits) = (self.used, self.hits.len());
+            let first_id = next_id(self.last_id, now, 1);
+            self.last_id = first_id.saturating_add(u64::from(j.batch.len()));
+            let result = self.read(job, &j.batch, first_id, now);
+            if result.is_err() {
+                // A batch is taken whole or not at all.
+                self.used = rows;
+                self.hits.truncate(hits);
+            }
+            self.reads.push(Read {
+                first_id,
+                now,
+                result,
+            });
+        }
+        if self.write() {
+            self.follow(&jobs);
+        } else {
+            for r in self.reads.iter_mut().filter(|r| r.result.is_ok()) {
+                r.result = Err(Refused::Later);
+            }
+        }
+        let counts = &self.shared.counts;
+        self.jobs = jobs;
+        for (job, read) in self.jobs.drain(..).zip(self.reads.drain(..)) {
+            match &read.result {
+                Ok(r) => {
+                    counts.batches.fetch_add(1, Relaxed);
+                    counts.events.fetch_add(u64::from(r.accepted), Relaxed);
+                    counts.trimmed.fetch_add(u64::from(r.trimmed), Relaxed);
+                }
+                Err(Refused::Bad(_)) => {
+                    counts.refused.fetch_add(1, Relaxed);
+                }
+                Err(Refused::Later) => {
+                    counts.delayed.fetch_add(1, Relaxed);
+                }
+            }
+            // A sender that has gone sends again; it has no other way to
+            // know.
+            let _ = job.reply.send(read.result);
+        }
+        // What an unusually large batch needed is given back.
+        self.rows.truncate(KEEP_ROWS);
+        if self.hits.capacity() > MAX_HITS / 8 {
+            self.hits = Vec::new();
+        }
+    }
+
+    /// Reads one batch into rows and hits.
+    fn read(
+        &mut self,
+        job: u32,
+        batch: &Batch,
+        first_id: u64,
+        now: i64,
+    ) -> Result<PushResponse, Refused> {
+        if batch.len() > MAX_EVENTS {
+            return Err(Refused::Bad(
+                "more than 16384 events in one batch; split it",
+            ));
+        }
+        let sender = sender(batch);
+        if sender.is_empty() {
+            return Err(Refused::Bad("the batch does not name its sender"));
+        }
+        let mut trimmed = 0;
+        let mut fresh = true;
+        for (n, raw) in (0u32..).zip(batch.events()) {
+            let raw = raw.map_err(|_| Refused::Bad("malformed batch"))?;
+            let (cut, given) = prepare(raw, &mut self.event, sender, now)?;
+            trimmed += u32::from(cut > 0);
+            if fresh || self.rows_full() {
+                fresh = false;
+                self.start_rows();
+            }
+            let at = self.used - 1;
+            if let Some(rows) = self.rows.get_mut(at) {
+                let id = first_id + u64::from(n);
+                events::put(rows, &self.event, id, sender, given, &mut self.text)
+                    .map_err(|_| Refused::Bad("an event is too large to store"))?;
+            }
+            let rules = &self.shared.rules;
+            for &rule in rules.matches(&self.event, &mut self.scratch) {
+                if !rules.matters(rule) {
+                    continue;
+                }
+                if self.hits.len() >= MAX_HITS {
+                    self.shared.counts.dropped.fetch_add(1, Relaxed);
+                    continue;
+                }
+                self.hits.push(Hit {
+                    job,
+                    event: n,
+                    rule,
+                });
+            }
+        }
+        Ok(PushResponse {
+            accepted: batch.len(),
+            trimmed,
+        })
+    }
+
+    fn rows_full(&self) -> bool {
+        self.rows
+            .get(self.used.wrapping_sub(1))
+            .is_none_or(|r| r.size() >= ROWS_BYTES)
+    }
+
+    fn start_rows(&mut self) {
+        if let Some(r) = self.rows.get_mut(self.used) {
+            r.clear();
+        } else {
+            self.rows.push(WriteBatch::new());
+        }
+        self.used += 1;
+    }
+
+    /// Writes the rows, and says whether they are stored. All but the last
+    /// go to the log's buffer, and the last takes them with it to the file,
+    /// so batches taken together cost one write.
+    fn write(&mut self) -> bool {
+        let mut result = Ok(());
+        for (i, r) in self.rows.iter().take(self.used).enumerate() {
+            let durability = if i + 1 == self.used {
+                Durability::Written
+            } else {
+                Durability::Buffered
+            };
+            result = self.shared.events.write_with(r, durability);
+            if result.is_err() {
+                break;
+            }
+        }
+        match result {
+            Ok(()) => {
+                if self.used > 0 {
+                    self.shared.set_problem(None);
+                }
+                true
+            }
+            Err(e) => {
+                self.broken(&e, "events");
+                false
+            }
+        }
+    }
+
+    /// Records that a store could not be written. A full disk is waited
+    /// out; after anything else the store takes nothing until it is opened
+    /// again, so the hub stops with an error for its supervisor to start it
+    /// again. Senders keep what was not taken either way.
+    fn broken(&self, e: &talus::Error, what: &str) {
+        if e.is_disk_full() {
+            self.shared
+                .set_problem(Some(format!("the hub's disk is full; {what} wait")));
+        } else {
+            self.shared
+                .set_problem(Some(format!("the store of {what} failed: {e}")));
+            self.shared.counts.broken.store(true, Relaxed);
+            self.shutdown.shutdown();
+        }
+    }
+
+    /// Follows what matched, now that the events are stored.
+    fn follow(&mut self, jobs: &[Job]) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        let mut open = alerts::lock(&shared.open);
+        let mut hits = self.hits.iter().copied().peekable();
+        let mut failed = None;
+        for (job, (j, read)) in (0u32..).zip(jobs.iter().zip(&self.reads)) {
+            let sender = sender(&j.batch);
+            for (n, raw) in (0u32..).zip(j.batch.events()) {
+                let Some(hit) = hits.peek() else { break };
+                if hit.job != job {
+                    break;
+                }
+                if hit.event != n {
+                    continue;
+                }
+                // Read again rather than kept: most events match nothing,
+                // and a copy of each would cost more than this.
+                let ready = raw
+                    .ok()
+                    .and_then(|r| prepare(r, &mut self.event, sender, read.now).ok());
+                let at = EventRef {
+                    time: self.event.time_unix_nanos(),
+                    id: read.first_id + u64::from(n),
+                };
+                while let Some(hit) = hits.next_if(|h| h.job == job && h.event == n) {
+                    if ready.is_none() {
+                        continue;
+                    }
+                    let raise = Raise {
+                        rules: &shared.rules,
+                        event: &self.event,
+                        sender,
+                        now: read.now,
+                    };
+                    let (scratch, versions) = (&mut self.scratch, &mut self.versions);
+                    shared
+                        .rules
+                        .follow(hit.rule, &self.event, at, &mut self.memory, |m| {
+                            if shared.rules.raises(m.rule)
+                                && let Err(e) = open.raise(&raise, &m, scratch, versions)
+                            {
+                                failed = Some(e);
+                            }
+                        });
+                }
+            }
+        }
+        shared.counts.open.store(open.len(), Relaxed);
+        drop(open);
+        if let Some(e) = failed {
+            eprintln!("wardeon-hub: an alert could not be stored: {e}");
+        }
+        self.write_alerts();
+    }
+
+    fn write_alerts(&mut self) {
+        if let Err(e) = self.versions.write(&self.shared.alerts) {
+            alerts::lock(&self.shared.open).unsaved();
+            self.broken(&e, "alerts");
+        }
+    }
+
+    fn close_quiet(&mut self, now: i64) {
+        let mut open = alerts::lock(&self.shared.open);
+        let result = open.close_quiet(now, &mut self.versions);
+        self.shared.counts.open.store(open.len(), Relaxed);
+        drop(open);
+        if let Err(e) = result {
+            eprintln!("wardeon-hub: an alert could not be stored: {e}");
+        }
+        self.write_alerts();
+    }
+
+    /// Stores what is only in memory. The events' log is already written;
+    /// this makes it survive a power cut as well.
+    fn finish(&mut self) {
+        let result = alerts::lock(&self.shared.open).save_all(&mut self.versions);
+        if let Err(e) = result {
+            eprintln!("wardeon-hub: an alert could not be stored: {e}");
+        }
+        self.write_alerts();
+        for db in [&self.shared.events, &self.shared.alerts] {
+            if let Err(e) = db.sync() {
+                eprintln!("wardeon-hub: the last writes may not survive a power cut: {e}");
+            }
+        }
+    }
+}
+
+/// Who sent `batch`.
+fn sender(batch: &Batch) -> &str {
+    let s = batch.sender();
+    let mut end = s.len().min(MAX_SENDER_BYTES);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.get(..end).unwrap_or("")
+}
+
+/// Reads one event and names what is in it. Gives how much was cut, and the
+/// time the sender gave if it was not believed.
+fn prepare(
+    raw: &[u8],
+    event: &mut Event,
+    sender: &str,
+    now: i64,
+) -> Result<(u32, Option<i64>), Refused> {
+    let cut = decode_event(raw, event).map_err(|_| Refused::Bad("malformed event"))?;
+    decode(event);
+    if event.field(ecs::HOST_NAME).is_none() {
+        event.push_field(ecs::HOST_NAME, sender);
+    }
+    let time = event.time_unix_nanos();
+    let given = (time <= 0 || time > now.saturating_add(MAX_AHEAD)).then_some(time);
+    if given.is_some() {
+        event.set_time_unix_nanos(now);
+    }
+    Ok((cut, given))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+    use crate::testing::Dir;
+    use std::io::ErrorKind;
+
+    fn work(dir: &Dir) -> Work {
+        let settings =
+            Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.path().display().to_string()));
+        let shared = Shared::open(settings.unwrap(), now()).unwrap();
+        Work::new(Arc::new(shared), Shutdown::new())
+    }
+
+    fn job(events: u32) -> (Job, oneshot::Receiver<Result<PushResponse, Refused>>) {
+        let mut batch = Batch::new();
+        batch.clear("web-1");
+        for _ in 0..events {
+            batch.push(&Event::new(now(), "app", Limits::DEFAULT));
+        }
+        let (reply, answer) = oneshot::channel();
+        (Job { batch, reply }, answer)
+    }
+
+    #[test]
+    fn a_full_disk_is_waited_out_and_anything_else_ends_the_hub() {
+        let dir = Dir::new();
+        let mut w = work(&dir);
+        w.broken(&talus::Error::Io(ErrorKind::StorageFull), "events");
+        assert!(w.shared.problem().unwrap().contains("disk is full"));
+        assert!(!w.shutdown.is_shutdown());
+        // The next batch that is stored says the trouble is over.
+        let (j, answer) = job(3);
+        w.jobs.push(j);
+        w.take(now());
+        assert_eq!(
+            kinetio::block_on(answer).unwrap().map(|r| r.accepted),
+            Ok(3)
+        );
+        assert_eq!(w.shared.problem(), None);
+        w.broken(&talus::Error::Io(ErrorKind::Other), "events");
+        assert!(w.shutdown.is_shutdown());
+        assert!(w.shared.counts.broken.load(Relaxed));
+    }
+
+    #[test]
+    fn a_batch_the_store_did_not_take_is_given_back() {
+        let dir = Dir::new();
+        let mut w = work(&dir);
+        // The disk goes away. The hub notices when it needs a new file.
+        std::fs::remove_dir_all(dir.path()).unwrap();
+        let mut taken = 0;
+        let later = (0..500).find_map(|_| {
+            let (mut good, answer) = job(1);
+            let mut e = Event::new(now(), "app", Limits::DEFAULT);
+            e.set_message(&"m".repeat(16 << 10));
+            for _ in 0..50 {
+                good.batch.push(&e);
+            }
+            let (bad, refused) = job(0);
+            w.jobs.push(good);
+            w.jobs.push(Job {
+                batch: Batch::new(),
+                ..bad
+            });
+            w.take(now());
+            // What is wrong with a batch is wrong with it whatever the
+            // store.
+            let refused = kinetio::block_on(refused).unwrap();
+            assert!(matches!(refused, Err(Refused::Bad(_))), "{refused:?}");
+            match kinetio::block_on(answer).unwrap() {
+                Ok(r) => {
+                    taken += u64::from(r.accepted);
+                    None
+                }
+                Err(e) => Some(e),
+            }
+        });
+        assert_eq!(later, Some(Refused::Later));
+        assert_eq!(w.shared.counts.delayed.load(Relaxed), 1);
+        assert_eq!(w.shared.counts.events.load(Relaxed), taken);
+        assert!(w.shutdown.is_shutdown());
+        assert!(w.shared.problem().is_some());
+    }
+
+    #[test]
+    fn batches_taken_together_are_told_apart() {
+        let dir = Dir::new();
+        let mut w = work(&dir);
+        let (mut answers, mut want) = (Vec::new(), Vec::new());
+        for n in [3, 0, 5] {
+            let (j, a) = job(n);
+            w.jobs.push(j);
+            answers.push(a);
+            want.push(Ok(n));
+        }
+        w.take(now());
+        let got: Vec<_> = answers
+            .into_iter()
+            .map(|a| kinetio::block_on(a).unwrap().map(|r| r.accepted))
+            .collect();
+        assert_eq!(got, want);
+        let s = w.shared.events.stats();
+        assert_eq!(s.memory_rows + s.file_rows, 8);
+    }
+}

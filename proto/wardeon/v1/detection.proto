@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// What the hub's rules found, and the rules themselves.
+service DetectionService {
+  // Alerts, the most recently active first.
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+  // One alert with the events behind it.
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+  // Every rule the hub knows, those that cannot run included.
+  rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+}
+
+// A rule that matched, once or many times, about one thing: one address,
+// one host, or whatever the rule groups by.
+message Alert {
+  uint64 id = 1;
+  // The rule, as it was when the alert was raised.
+  string rule_id = 2;
+  string title = 3;
+  string description = 4;
+  Severity severity = 5;
+  // Sigma tags, such as "attack.t1110.001".
+  repeated string tags = 6;
+  // What else may cause it.
+  repeated string false_positives = 7;
+  // What the alert is about, such as source.ip = 203.0.113.7. Empty when
+  // the rule matched about too many things at once to list them apart; then
+  // many is true.
+  repeated Field about = 8;
+  bool many = 9;
+  // Why the rule matched: each value of the latest event that counted.
+  repeated Matched matched = 10;
+  // The latest event's message and source.
+  string message = 11;
+  string source = 12;
+  // Who sent the events, at most 10 of them.
+  repeated string senders = 13;
+  // Events behind the alert, and when the first and the latest happened.
+  uint64 count = 14;
+  int64 first_unix_nanos = 15;
+  int64 last_unix_nanos = 16;
+  // The latest of them, at most 10, oldest first.
+  repeated EventRef events = 17;
+  // When the hub last added to the alert.
+  int64 updated_unix_nanos = 18;
+}
+
+// One value that made a rule match.
+message Matched {
+  string field = 1;
+  string value = 2;
+  // What the rule asked of it, such as `contains "union select"`.
+  string test = 3;
+}
+
+// A stored event, by when it happened and its id.
+message EventRef {
+  int64 time_unix_nanos = 1;
+  uint64 id = 2;
+}
+
+message ListAlertsRequest {
+  // How many to return: 1 to 200, and 50 when unset.
+  uint32 limit = 1;
+  // Only alerts at least this severe.
+  Severity min_severity = 2;
+  // Only alerts last active before this time: the previous response's
+  // next_before_unix_nanos, for the next page. An alert that was active on
+  // both sides of it may come again; keep the first of each id.
+  int64 before_unix_nanos = 3;
+  // Only alerts last active at or after this time; 0 for all.
+  int64 after_unix_nanos = 4;
+}
+
+message ListAlertsResponse {
+  repeated Alert alerts = 1;
+  // Where to go on from for older alerts; 0 when there are none.
+  int64 next_before_unix_nanos = 2;
+}
+
+message GetAlertRequest {
+  uint64 id = 1;
+}
+
+message GetAlertResponse {
+  Alert alert = 1;
+  // The stored events alert.events names, those since deleted left out.
+  repeated Event events = 2;
+}
+
+enum RuleState {
+  RULE_STATE_UNSPECIFIED = 0;
+  RULE_STATE_RUNNING = 1;
+  // Turned off by its author.
+  RULE_STATE_OFF = 2;
+  // It cannot run; reason says why.
+  RULE_STATE_FAILED = 3;
+}
+
+message Rule {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  Severity severity = 4;
+  repeated string tags = 5;
+  repeated string false_positives = 6;
+  // The file it came from, or "built in".
+  string origin = 7;
+  RuleState state = 8;
+  string reason = 9;
+  // Test cases it passed before it was let run. None means nobody has
+  // shown what it catches or leaves alone.
+  uint32 attack_tests = 10;
+  uint32 benign_tests = 11;
+  // Whether it follows other rules rather than events.
+  bool correlation = 12;
+  // Whether a match raises an alert, rather than only feeding other rules.
+  bool raises = 13;
+}
+
+message ListRulesRequest {
+  // How many to return: 1 to 500, and 100 when unset.
+  uint32 limit = 1;
+  // How many to leave out first.
+  uint32 offset = 2;
+  // Only rules with this in their title, id, tags or origin, whatever its
+  // capitals; at most 256 bytes.
+  string filter = 3;
+}
+
+message ListRulesResponse {
+  // Those that failed first, then in the order they were loaded.
+  repeated Rule rules = 1;
+  // How many there are with the filter, on every page.
+  uint32 total = 2;
+}

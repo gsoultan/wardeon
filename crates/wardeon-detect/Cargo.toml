@@ -1,0 +1,15 @@
+[package]
+name = "wardeon-detect"
+description = "Sigma rules compiled to a matcher that allocates nothing per event, with bounded correlation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinex.workspace = true
+wardeon-core = { path = "../wardeon-core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,144 @@
+# What Gateon's gateway and firewall report, alone and with the hosts' logs.
+title: Gateon stopped or saw an attack
+id: b2e5378d-ff74-4c28-9c41-42b41138d053
+name: gateon_threat
+status: stable
+level: informational
+description: One threat Gateon recorded. Gateon has dealt with it; other rules follow it.
+logsource:
+  product: gateon
+  service: waf
+detection:
+  selection:
+    source.ip: '*'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: gateon.waf
+        message: SQL injection blocked
+        severity: high
+        fields: {source.ip: 203.0.113.7, event.action: blocked}
+    benign:
+      - source: nginx
+        fields: {source.ip: 203.0.113.7}
+---
+title: One address attacking through Gateon again and again
+id: 1268e01b-bb1d-4f51-8e88-d7856d7859af
+name: gateon_repeat
+status: stable
+level: medium
+description: >-
+  Gateon recorded 20 threats from one address within 5 minutes. Gateon is
+  holding; blocking the address outright saves it the work.
+tags: [attack.reconnaissance, attack.t1595]
+falsepositives:
+  - A rule in Gateon that is too strict for one of your applications
+correlation:
+  type: event_count
+  rules: [gateon_threat]
+  group-by: [source.ip]
+  timespan: 5m
+  condition:
+    gte: 20
+wardeon:
+  tests:
+    attack:
+      - source: gateon.waf
+        fields: {source.ip: 203.0.113.7}
+        repeat: 20
+        every: 5s
+    benign:
+      - source: gateon.waf
+        fields: {source.ip: '203.0.113.{n}'}
+        repeat: 30
+        every: 5s
+---
+title: Serious threat passed through Gateon
+id: 8c7517ab-8698-4820-8de9-f39df8b69263
+status: stable
+level: high
+description: >-
+  Gateon recorded a high or critical threat but did not stop it, because
+  that rule or route only watches. The request reached the application.
+tags: [attack.initial-access, attack.t1190]
+logsource:
+  product: gateon
+  service: waf
+detection:
+  serious:
+    log.level: [high, critical]
+  watched:
+    event.action: [detected, flagged]
+  condition: serious and watched
+wardeon:
+  tests:
+    attack:
+      - source: gateon.waf
+        severity: critical
+        fields: {source.ip: 203.0.113.7, event.action: detected}
+    benign:
+      - source: gateon.waf
+        severity: critical
+        fields: {source.ip: 203.0.113.7, event.action: blocked}
+      - source: gateon.waf
+        severity: low
+        fields: {source.ip: 203.0.113.7, event.action: detected}
+---
+title: Incident reported by Gateon
+id: ec67b37a-5e72-437d-93c4-bc6681a38dac
+status: stable
+level: high
+description: Gateon joined several threats from one source into an incident.
+logsource:
+  product: gateon
+  service: correlation
+detection:
+  selection:
+    log.level: [high, critical]
+  condition: selection
+wardeon:
+  group-by: [source.ip]
+  tests:
+    attack:
+      - source: gateon.correlation
+        severity: critical
+        message: 14 correlated signals (sqli,xss) from 203.0.113.7
+        fields: {source.ip: 203.0.113.7}
+    benign:
+      - source: gateon.correlation
+        severity: medium
+        fields: {source.ip: 203.0.113.7}
+---
+title: Address that attacked the website logged in over SSH
+id: 4d022bbe-b594-4868-8cbe-058fe469c4d5
+status: stable
+level: critical
+description: >-
+  An address Gateon caught attacking the website later logged in to a server
+  over SSH. Neither log shows this alone. Treat the account as stolen.
+tags: [attack.initial-access, attack.lateral-movement, attack.t1078, attack.t1190]
+falsepositives:
+  - An administrator whose own requests Gateon blocked
+correlation:
+  type: temporal_ordered
+  rules: [gateon_threat, ssh_login]
+  group-by: [source.ip]
+  timespan: 1d
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: gateon.waf
+            message: SQL injection blocked
+            fields: {source.ip: 203.0.113.7}
+            every: 2h
+          - source: sshd
+            message: Accepted password for deploy from 203.0.113.7 port 5999 ssh2
+    benign:
+      - events:
+          - source: gateon.waf
+            message: SQL injection blocked
+            fields: {source.ip: 203.0.113.7}
+          - source: sshd
+            message: Accepted password for deploy from 198.51.100.4 port 5999 ssh2

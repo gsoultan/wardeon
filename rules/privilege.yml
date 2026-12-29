@@ -1,0 +1,139 @@
+# sudo and su: trying to become someone else.
+title: sudo refused a user who may not use it
+id: 6c81de7a-8eb9-4217-a932-ce962d12c755
+status: stable
+level: high
+description: >-
+  A user who is not in sudoers tried to run a command as another user. On a
+  server this is rare, and often the first thing done with a stolen account.
+tags: [attack.privilege-escalation, attack.t1548.003]
+falsepositives:
+  - A new administrator whose rights are not set up yet
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    - 'user NOT in sudoers'
+    - 'command not allowed'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: sudo
+        message: 'eve : user NOT in sudoers ; TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/bin/bash'
+    benign:
+      - source: sudo
+        message: 'alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/apt update'
+---
+title: Wrong sudo password three times
+id: fc0570f3-33dc-4a25-811a-19ac4be4e400
+status: stable
+level: medium
+description: Someone at a user's session does not know that user's password.
+tags: [attack.privilege-escalation, attack.t1548.003, attack.t1110.001]
+falsepositives:
+  - A user who changed their password lately
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    message|re: '\d incorrect password attempts?'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: sudo
+        message: 'bob : 3 incorrect password attempts ; TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/bin/bash'
+    benign:
+      - source: sudo
+        message: 'bob : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/bin/ls incorrect'
+---
+title: Failed to become root with su
+id: d1830a81-6afe-488f-9de1-bd45e46d95ad
+name: su_root_failed
+status: stable
+level: low
+description: Someone gave a wrong password for root to su.
+tags: [attack.privilege-escalation, attack.t1548]
+logsource:
+  product: linux
+  service: su
+detection:
+  selection:
+    event.outcome: failure
+    user.effective.name: root
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: su
+        message: FAILED SU (to root) eve on pts/1
+      - source: su
+        message: 'pam_unix(su-l:auth): authentication failure; logname=eve uid=1001 euid=0 tty=/dev/pts/1 ruser=eve rhost=  user=root'
+    benign:
+      - source: su
+        message: (to root) alice on pts/1
+      - source: su
+        message: FAILED SU (to postgres) alice on pts/1
+---
+title: Root's password being guessed with su
+id: 76ae441d-266d-479f-a756-2fb0f73db8bc
+status: stable
+level: high
+description: >-
+  Five wrong passwords for root were given to su on one host within 5
+  minutes. Whoever does this already has an account there.
+tags: [attack.privilege-escalation, attack.t1110.001]
+correlation:
+  type: event_count
+  rules: [su_root_failed]
+  group-by: [host.name]
+  timespan: 5m
+  condition:
+    gte: 5
+  generate: true
+wardeon:
+  tests:
+    attack:
+      - source: su
+        message: FAILED SU (to root) eve on pts/1
+        repeat: 5
+        every: 10s
+    benign:
+      - source: su
+        message: FAILED SU (to root) alice on pts/1
+        repeat: 2
+---
+title: Root shell opened with sudo
+id: fcb374cb-a51a-42ff-a62d-508da840fecb
+status: stable
+level: low
+description: >-
+  A user opened a shell as root rather than running one command. What is
+  done in that shell is not in the sudo log.
+tags: [attack.privilege-escalation, attack.t1548.003]
+falsepositives:
+  - Administrators who work this way
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    event.outcome: success
+    user.effective.name: root
+    process.command_line|re: '^(/usr)?/bin/(ba|z|k|da|fi)?sh( -[il])?$|^/usr/bin/su( -.*)?$'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: sudo
+        message: 'alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/bin/bash'
+      - source: sudo
+        message: 'alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/su -'
+    benign:
+      - source: sudo
+        message: 'alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/bin/bash /opt/backup.sh'
+      - source: sudo
+        message: 'alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx'

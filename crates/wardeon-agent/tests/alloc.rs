@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+//! Once warm, reading a line from a file or the journal and adding it to a
+//! batch allocates nothing. Counted with a global
+//! allocator, which is the only unsafe code in the workspace and exists
+//! only in this test.
+
+#![allow(unsafe_code, missing_docs, clippy::unwrap_used)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use std::io::Write;
+
+use wardeon_agent::journal::Reader;
+use wardeon_agent::tail::{Start, Tail};
+use wardeon_agent::watch::Watch;
+use wardeon_core::wire::Batch;
+use wardeon_core::{Event, Limits};
+
+struct Counting;
+
+// Per thread, so tests running side by side do not count each other.
+thread_local! {
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+    static ON: Cell<bool> = const { Cell::new(false) };
+}
+
+fn count() {
+    if ON.get() {
+        ALLOCS.set(ALLOCS.get() + 1);
+    }
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        count();
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        count();
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+/// Runs `f` a few times to warm up, then counts what 100 more runs allocate.
+fn allocs(mut f: impl FnMut(usize)) -> u64 {
+    for i in 0..5 {
+        f(i);
+    }
+    ALLOCS.set(0);
+    ON.set(true);
+    for i in 5..105 {
+        f(i);
+    }
+    ON.set(false);
+    ALLOCS.get()
+}
+
+#[test]
+fn following_a_file_allocates_nothing_per_line() {
+    let dir = std::env::temp_dir().join(format!("wardeon-alloc-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("auth.log");
+    let mut file = std::fs::File::create(&path).unwrap();
+    let mut tail = Tail::new(&path, 16 * 1024, Start::End, None);
+    let mut event = Event::new(0, "", Limits::DEFAULT);
+    let mut batch = Batch::new();
+    let label = path.to_string_lossy().into_owned();
+    // The lines are written before counting starts: the count is the
+    // agent's, not the test's.
+    let line = b"Dec 28 11:00:00 web-01 sshd[812]: Failed password for root from 203.0.113.7 port 52144 ssh2\n";
+    // Opened before the first lines, so it starts at their beginning.
+    tail.poll(|_, _| true).unwrap();
+    let mut lines = 0usize;
+    let n = allocs(|_| {
+        ON.set(false);
+        for _ in 0..100 {
+            file.write_all(line).unwrap();
+        }
+        ON.set(true);
+        batch.clear("web-01");
+        tail.poll(|l, cut| {
+            wardeon_agent::line::build(&mut event, "web-01", &label, l, cut);
+            batch.push(&event);
+            lines += 1;
+            true
+        })
+        .unwrap();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(n, 0, "following a file allocated {n} times");
+    assert_eq!(lines, 105 * 100);
+}
+
+#[test]
+fn waiting_for_a_line_allocates_nothing() {
+    let dir = std::env::temp_dir().join(format!("wardeon-alloc-watch-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("auth.log");
+    let mut file = std::fs::File::create(&path).unwrap();
+    let n = kinetio::block_on(async {
+        let mut watch = Watch::new(std::slice::from_ref(&path));
+        for i in 0..105 {
+            // Counted once warm. The task runs on this thread.
+            ON.set(i >= 5);
+            // Now and then it looks at what is there, too.
+            if i % 10 == 0 {
+                watch.look();
+            }
+            while watch.take(0) {}
+            file.write_all(b"line\n").unwrap();
+            watch.changed().await;
+            assert!(watch.any());
+        }
+        ON.set(false);
+        ALLOCS.get()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(n, 0, "waiting for 100 lines allocated {n} times");
+}
+
+#[test]
+fn reading_the_journal_allocates_nothing_per_entry() {
+    let mut input = Vec::new();
+    for i in 0..10_000 {
+        input.extend_from_slice(
+            format!(
+                "__CURSOR=s=abc;i={i}\n__REALTIME_TIMESTAMP=1767000000000001\nPRIORITY=3\n\
+                 _HOSTNAME=web-01\nSYSLOG_IDENTIFIER=sshd\n_PID=812\n\
+                 MESSAGE=Failed password for root from 203.0.113.7 port 52144 ssh2\n\n"
+            )
+            .as_bytes(),
+        );
+    }
+    let mut reader = Reader::new(&input[..], 16 * 1024, Limits::DEFAULT);
+    let mut batch = Batch::new();
+    let mut entries = 0usize;
+    let n = allocs(|_| {
+        batch.clear("web-01");
+        for _ in 0..90 {
+            if let Some((e, _cursor)) = reader.next_entry().unwrap() {
+                batch.push(e);
+                entries += 1;
+            }
+        }
+    });
+    assert_eq!(n, 0, "reading the journal allocated {n} times");
+    assert_eq!(entries, 105 * 90);
+}

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+use std::ops::Range;
+
 use crate::Severity;
 
 /// The ceilings on one event. Every part of an event is written by a host,
@@ -115,6 +117,28 @@ impl Event {
         self.lost = u32::from(cut);
     }
 
+    /// Sets what wrote the event, cut to the name limit. Returns whether it
+    /// was cut.
+    pub fn set_source(&mut self, source: &str) -> bool {
+        let (kept, cut) = cut_to(source, self.limits.max_name_bytes);
+        self.source.clear();
+        self.source.push_str(kept);
+        if cut {
+            self.lost = self.lost.saturating_add(1);
+        }
+        cut
+    }
+
+    /// Sets when the event was recorded.
+    pub fn set_time_unix_nanos(&mut self, time_unix_nanos: i64) {
+        self.time_unix_nanos = time_unix_nanos;
+    }
+
+    /// Adds parts a sender already dropped or cut before the event got here.
+    pub fn add_lost(&mut self, lost: u32) {
+        self.lost = self.lost.saturating_add(lost);
+    }
+
     /// Sets the message, cut to the limit. Returns whether it was cut.
     pub fn set_message(&mut self, message: &str) -> bool {
         let (kept, cut) = cut_to(message, self.limits.max_message_bytes);
@@ -134,35 +158,39 @@ impl Event {
     /// Adds a field, within the limits. A dropped or cut field is counted in
     /// [`Event::lost`].
     pub fn push_field(&mut self, name: &str, value: &str) -> Push {
-        let limits = self.limits;
-        if name.is_empty()
-            || name.len() > limits.max_name_bytes
-            || self.fields.len() >= limits.max_fields
-        {
-            self.lost = self.lost.saturating_add(1);
-            return Push::Dropped;
-        }
-        let (kept, cut) = cut_to(value, limits.max_value_bytes);
-        // The limits bound `text` far below 4 GiB, but a field that would
-        // not fit a u32 offset is dropped rather than recorded wrongly.
-        let (Ok(name_end), Ok(value_end)) = (
-            u32::try_from(self.text.len() + name.len()),
-            u32::try_from(self.text.len() + name.len() + kept.len()),
-        ) else {
-            self.lost = self.lost.saturating_add(1);
+        push(
+            &mut self.text,
+            &mut self.fields,
+            &mut self.lost,
+            self.limits,
+            name,
+            value,
+        )
+    }
+
+    /// Adds a field whose value is `part` of the message, as a decoder does
+    /// with an address or a user name it found there. A part that is not a
+    /// whole piece of the message adds nothing.
+    pub fn push_message_part(&mut self, name: &str, part: Range<usize>) -> Push {
+        let Some(value) = self.message.get(part) else {
             return Push::Dropped;
         };
-        self.text.push_str(name);
-        self.text.push_str(kept);
-        self.fields.push(Span {
-            name_end,
-            value_end,
-        });
-        if cut {
-            self.lost = self.lost.saturating_add(1);
-            Push::Truncated
-        } else {
-            Push::Stored
+        push(
+            &mut self.text,
+            &mut self.fields,
+            &mut self.lost,
+            self.limits,
+            name,
+            value,
+        )
+    }
+
+    /// Sets what wrote the event to `part` of the message.
+    pub fn set_source_from_message(&mut self, part: Range<usize>) {
+        if let Some(s) = self.message.get(part) {
+            let (kept, _) = cut_to(s, self.limits.max_name_bytes);
+            self.source.clear();
+            self.source.push_str(kept);
         }
     }
 
@@ -204,6 +232,20 @@ impl Event {
         })
     }
 
+    /// The name and value of the field added `i`th, from 0.
+    pub fn field_at(&self, i: usize) -> Option<(&str, &str)> {
+        let span = self.fields.get(i)?;
+        let start = match i.checked_sub(1) {
+            Some(p) => self.fields.get(p)?.value_end as usize,
+            None => 0,
+        };
+        let name_end = span.name_end as usize;
+        Some((
+            self.text.get(start..name_end)?,
+            self.text.get(name_end..span.value_end as usize)?,
+        ))
+    }
+
     /// How many fields the event holds.
     pub fn field_count(&self) -> usize {
         self.fields.len()
@@ -213,6 +255,44 @@ impl Event {
     /// Zero means the event is stored as it arrived.
     pub fn lost(&self) -> u32 {
         self.lost
+    }
+}
+
+/// Adds a field to `text` and `fields`, which an event keeps apart from its
+/// message so a value can be copied from one to the other.
+fn push(
+    text: &mut String,
+    fields: &mut Vec<Span>,
+    lost: &mut u32,
+    limits: Limits,
+    name: &str,
+    value: &str,
+) -> Push {
+    if name.is_empty() || name.len() > limits.max_name_bytes || fields.len() >= limits.max_fields {
+        *lost = lost.saturating_add(1);
+        return Push::Dropped;
+    }
+    let (kept, cut) = cut_to(value, limits.max_value_bytes);
+    // The limits bound `text` far below 4 GiB, but a field that would not
+    // fit a u32 offset is dropped rather than recorded wrongly.
+    let (Ok(name_end), Ok(value_end)) = (
+        u32::try_from(text.len() + name.len()),
+        u32::try_from(text.len() + name.len() + kept.len()),
+    ) else {
+        *lost = lost.saturating_add(1);
+        return Push::Dropped;
+    };
+    text.push_str(name);
+    text.push_str(kept);
+    fields.push(Span {
+        name_end,
+        value_end,
+    });
+    if cut {
+        *lost = lost.saturating_add(1);
+        Push::Truncated
+    } else {
+        Push::Stored
     }
 }
 
@@ -339,5 +419,21 @@ mod tests {
         assert_eq!(e.field("bb"), Some(""));
         assert_eq!(e.field("ccc"), Some("333"));
         assert_eq!(e.field("c"), None);
+        assert_eq!(e.field_at(0), Some(("a", "1")));
+        assert_eq!(e.field_at(2), Some(("ccc", "333")));
+        assert_eq!(e.field_at(3), None);
+    }
+
+    #[test]
+    fn part_of_the_message_becomes_a_field() {
+        let mut e = Event::new(1, "file", Limits::DEFAULT);
+        e.set_message("sshd: from é 10.0.0.1");
+        assert_eq!(e.push_message_part(ecs::SOURCE_IP, 14..22), Push::Stored);
+        assert_eq!(e.field(ecs::SOURCE_IP), Some("10.0.0.1"));
+        // Inside a character, or past the end: nothing, not a panic.
+        assert_eq!(e.push_message_part("x", 12..14), Push::Dropped);
+        assert_eq!(e.push_message_part("x", 14..99), Push::Dropped);
+        e.set_source_from_message(0..4);
+        assert_eq!(e.source(), "sshd");
     }
 }

@@ -10,6 +10,10 @@ repository.workspace = true
 [dependencies]
 kinetio.workspace = true
 kinetio-http.workspace = true
+looma.workspace = true
+talus.workspace = true
+wardeon-core = { path = "../wardeon-core" }
+wardeon-detect = { path = "../wardeon-detect" }
 
 [lints]
 workspace = true
