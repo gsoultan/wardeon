@@ -292,7 +292,12 @@ impl Access {
 
     /// Who is signed in with this request.
     pub fn session(&self, req: &Request<'_>) -> Option<Who> {
-        let id = digest(cookie(req)?);
+        self.whose(cookie(req)?)
+    }
+
+    /// Who has the session with this secret, unless it is over.
+    fn whose(&self, secret: &str) -> Option<Who> {
+        let id = digest(secret);
         let mut live = self.live();
         let Live { sessions, book, .. } = &mut *live;
         let s = sessions.get_mut(&id)?;
@@ -390,9 +395,13 @@ impl Access {
     /// else than signing in.
     #[cfg(test)]
     pub fn let_in(&self, account: &str) -> String {
+        format!("cookie: {COOKIE}={}\r\n", self.secret_of(account))
+    }
+
+    #[cfg(test)]
+    fn secret_of(&self, account: &str) -> String {
         let a = self.live().book.account(account).cloned();
-        let secret = a.and_then(|a| self.begin(a).ok());
-        format!("cookie: {COOKIE}={}\r\n", secret.unwrap_or_default())
+        a.and_then(|a| self.begin(a).ok()).unwrap_or_default()
     }
 
     /// Whether `password` is that of the account `name`. Takes about 70 ms.
@@ -635,20 +644,26 @@ fn bearer<'a>(req: &Request<'a>) -> Option<&'a str> {
     scheme.eq_ignore_ascii_case("bearer").then_some(key.trim())
 }
 
-/// Where the request came from. A proxy on this host is believed about who
-/// it speaks for: the last address in `X-Forwarded-For` is the one it saw
-/// itself. One on another host is not, because the hub cannot tell it from
-/// anybody else there.
+/// Where the request came from.
 pub fn address(req: &Request<'_>) -> Option<IpAddr> {
-    let peer = req.peer()?.ip().to_canonical();
+    let peer = req.peer()?.ip();
+    Some(behind(peer, values(req, "x-forwarded-for")))
+}
+
+/// Who `peer` speaks for, by the values of its `X-Forwarded-For` headers. A
+/// proxy on this host is believed about that: the last address is the one it
+/// saw itself. One on another host is not, because the hub cannot tell it
+/// from anybody else there.
+fn behind<'a>(peer: IpAddr, mut forwarded: impl DoubleEndedIterator<Item = &'a str>) -> IpAddr {
+    let peer = peer.to_canonical();
     if peer.is_loopback()
-        && let Some(last) = values(req, "x-forwarded-for").next_back()
+        && let Some(last) = forwarded.next_back()
         && let Some(a) = last.rsplit(',').next()
         && let Ok(a) = a.trim().parse::<IpAddr>()
     {
-        return Some(a.to_canonical());
+        return a.to_canonical();
     }
-    Some(peer)
+    peer
 }
 
 /// What one person can hold many addresses of: in IPv6 a /64.
@@ -778,6 +793,76 @@ mod tests {
         access.look(&mut access.raw());
         let l = access.raw();
         assert!(l.sessions.values().all(|s| s.account == "gembit"));
+    }
+
+    #[test]
+    fn only_a_proxy_on_this_host_is_believed_about_who_it_speaks_for() {
+        for (peer, headers, from) in [
+            ("127.0.0.1", &["203.0.113.9"][..], "203.0.113.9"),
+            ("::1", &["2001:db8::1"], "2001:db8::1"),
+            ("::ffff:127.0.0.1", &["::ffff:203.0.113.9"], "203.0.113.9"),
+            // What came before the last is the client's own word.
+            ("127.0.0.1", &["192.0.2.1, 203.0.113.9"], "203.0.113.9"),
+            ("127.0.0.1", &["192.0.2.1", "203.0.113.9"], "203.0.113.9"),
+            ("127.0.0.1", &["192.0.2.1", "nonsense"], "127.0.0.1"),
+            ("127.0.0.1", &[], "127.0.0.1"),
+            // Anybody can say anything.
+            ("198.51.100.7", &["203.0.113.9"], "198.51.100.7"),
+            ("::ffff:198.51.100.7", &["127.0.0.1"], "198.51.100.7"),
+        ] {
+            let got = behind(peer.parse().unwrap(), headers.iter().copied());
+            assert_eq!(got, from.parse::<IpAddr>().unwrap(), "{peer} {headers:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_is_over_lets_nobody_in() {
+        let (_dir, access) = live();
+        let old = |change: fn(&mut Session)| {
+            let secret = access.secret_of("eve");
+            assert_eq!(access.whose(&secret).unwrap().name, "eve");
+            change(access.raw().sessions.get_mut(&digest(&secret)).unwrap());
+            access.whose(&secret).is_none() && access.raw().sessions.is_empty()
+        };
+        assert!(old(|s| s.used = s.used.checked_sub(SESSION_IDLE).unwrap()));
+        assert!(old(|s| s.began = s.began.checked_sub(SESSION_AGE).unwrap()));
+
+        // The password was changed while somebody signed in with the old one.
+        let eve = access.live().book.account("eve").cloned().unwrap();
+        let new = Password::new("quite another password").unwrap();
+        access.change(|b| b.set_password("eve", new)).unwrap();
+        let secret = access.begin(eve).unwrap();
+        assert_eq!(access.whose(&secret), None);
+    }
+
+    #[test]
+    fn who_gets_the_password_right_starts_afresh() {
+        let (_dir, access) = live();
+        let access = Arc::new(access);
+        for _ in 0..3 {
+            for _ in 1..FREE_TRIES {
+                access.admit(ip(1)).unwrap();
+            }
+            let last = access.admit(ip(1)).unwrap();
+            assert!(access.sign_in(&last, "eve", PASSWORD).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn an_agent_that_was_removed_leaves_nothing_behind() {
+        let (_dir, access) = live();
+        let seen = |n: &str| {
+            let seen = Seen {
+                events: 7,
+                ..Seen::default()
+            };
+            access.raw().seen.insert(n.to_owned(), seen);
+        };
+        seen("web-01");
+        seen("web-02");
+        access.change(|b| b.remove_agent("web-01")).unwrap();
+        let left: Vec<_> = access.raw().seen.keys().cloned().collect();
+        assert_eq!(left, ["web-02"]);
     }
 
     #[test]

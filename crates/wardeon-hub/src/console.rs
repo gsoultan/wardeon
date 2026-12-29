@@ -143,6 +143,7 @@ mod tests {
         );
         assert_eq!(header(&js, "content-encoding"), "gzip");
         assert!(header(&js, "cache-control").contains("immutable"));
+        assert_eq!(header(&js, "x-content-type-options"), "nosniff");
         for page in ["/", "/alerts/5", "/search", "/index.html"] {
             let r = get(page);
             assert_eq!(r.body_ref().as_bytes(), b"<p>", "{page}");

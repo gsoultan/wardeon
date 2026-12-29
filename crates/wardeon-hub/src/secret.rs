@@ -195,6 +195,9 @@ mod tests {
         let again = Password::with("correct horse battery", NonZeroU32::MIN).unwrap();
         assert_ne!(p, again);
         assert!(!Password::none().is(""));
+        // Or how long a sign-in takes would say which accounts there are.
+        let real = Password::new("correct horse battery").unwrap();
+        assert_eq!(Password::none().rounds, real.rounds);
     }
 
     #[test]
