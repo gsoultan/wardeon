@@ -162,7 +162,7 @@ fn page(all: &[&str]) -> Page {
     }
 }
 
-/// What each event says, and its fields after the first two.
+/// What each event says, and how bad it is with its fields after the first.
 fn told(events: &Batch) -> Vec<(String, String)> {
     assert_eq!(events.sender(), crate::accounts::HUB);
     let mut event = Event::new(0, "", Limits::DEFAULT);
@@ -173,7 +173,8 @@ fn told(events: &Batch) -> Vec<(String, String)> {
         let fields: Vec<String> = { event.fields().skip(1) }
             .map(|(n, v)| format!("{n}={v}"))
             .collect();
-        (event.message().to_owned(), fields.join(" "))
+        let fields = format!("{:?} {}", event.severity(), fields.join(" "));
+        (event.message().to_owned(), fields)
     };
     events.events().map(read).collect()
 }
@@ -227,13 +228,13 @@ fn the_first_time_only_what_to_do_something_about_is_told() {
                 "web-1 was compared with the list of known vulnerabilities for the first time: \
                  it has 5, of which 2 can be fixed, and attackers use 1"
                     .to_owned(),
-                "event.action=host-compared host.name=web-1 event.count=5".to_owned()
+                "Info event.action=host-compared host.name=web-1 event.count=5".to_owned()
             ),
             (
                 "web-1 has CVE-2026-1002, which attackers use, in libssl3t64, openssl \
                  3.5.1-1+deb13u1; there is no fix yet"
                     .to_owned(),
-                "event.action=vulnerability-found host.name=web-1 vulnerability.id=CVE-2026-1002 \
+                "Critical event.action=vulnerability-found host.name=web-1 vulnerability.id=CVE-2026-1002 \
                  vulnerability.severity=medium vulnerability.score.base=5.5 \
                  vulnerability.exploited=yes vulnerability.fix=none package.name=openssl \
                  package.version=3.5.1-1+deb13u1"
@@ -243,7 +244,7 @@ fn the_first_time_only_what_to_do_something_about_is_told() {
                 "web-1 has CVE-2026-1001 in libssl3t64, openssl 3.5.1-1+deb13u1; \
                  3.5.1-1+deb13u2 fixes it"
                     .to_owned(),
-                "event.action=vulnerability-found host.name=web-1 vulnerability.id=CVE-2026-1001 \
+                "Critical event.action=vulnerability-found host.name=web-1 vulnerability.id=CVE-2026-1001 \
                  vulnerability.severity=critical vulnerability.score.base=9.8 \
                  vulnerability.exploited=no vulnerability.fix=update package.name=openssl \
                  package.version=3.5.1-1+deb13u1 package.fixed_version=3.5.1-1+deb13u2"
@@ -316,6 +317,39 @@ fn what_is_new_is_told_and_what_is_gone() {
 }
 
 #[test]
+fn a_new_kernel_that_does_not_run_yet_asks_for_a_restart() {
+    let hub = Hub::new();
+    let kernel = |name, version| (name, version, "linux-signed-amd64");
+    let old = kernel("linux-image-6.12.57+deb13-amd64", "6.12.57-1");
+    let new = kernel("linux-image-6.12.60+deb13-amd64", "6.12.60-1");
+    hub.host("web-1", DEBIAN, &[old, new]);
+    let list = Published::new(1_798_000_000)
+        .about(&[("CVE-2026-1001", 98, false), ("CVE-2026-1002", 95, false)])
+        .list(
+            "debian-13",
+            &[
+                ("linux", "CVE-2026-1001", "6.12.60-1"),
+                ("linux", "CVE-2026-1002", "6.12.63-1"),
+            ],
+        );
+    hub.publish(&list);
+    let told = hub.compare("web-1", NOW);
+    let image = "linux-image-6.12.57+deb13-amd64 6.12.57-1";
+    assert_eq!(
+        says(&told)[1..],
+        [
+            format!(
+                "web-1 has CVE-2026-1001 in {image}; 6.12.60-1 fixes it and is installed, so \
+                 restart the host"
+            ),
+            format!("web-1 has CVE-2026-1002 in {image}; 6.12.63-1 fixes it"),
+        ]
+    );
+    let head = Found::head(&hub.all.path("web-1")).unwrap().unwrap();
+    assert_eq!((head.total, head.fixable, head.restart), (2, 2, 1));
+}
+
+#[test]
 fn of_very_many_the_worst_are_told_and_how_many_more_there_are() {
     let hub = Hub::new();
     hub.host("web-1", DEBIAN, &PACKAGES);
@@ -338,6 +372,81 @@ fn of_very_many_the_worst_are_told_and_how_many_more_there_are() {
     let last = "205 more changes of what is known of web-1 are not told of";
     assert_eq!(told[500].0, last);
     assert!(told[500].1.ends_with("event.count=205"));
+}
+
+#[test]
+fn a_new_host_tells_of_a_hundred_at_most() {
+    let hub = Hub::new();
+    hub.host("web-1", DEBIAN, &PACKAGES);
+    let names: Vec<String> = (0..150).map(|n| format!("CVE-2026-{}", 3000 + n)).collect();
+    let about: Vec<_> = names.iter().map(|n| (n.as_str(), 50, true)).collect();
+    let rows: Vec<_> = names.iter().map(|n| ("bash", n.as_str(), "")).collect();
+    let list = Published::new(1_798_000_000).about(&about);
+    hub.publish(&list.list("debian-13", &rows));
+    let told = hub.compare("web-1", NOW);
+    assert_eq!(told.len(), 102);
+    assert!(told[101].0.starts_with("50 more changes"), "{told:?}");
+}
+
+/// What did not fit may have been there before, or be there still.
+#[test]
+fn of_what_did_not_fit_nobody_says_that_it_is_new_or_gone() {
+    let hub = Hub::new();
+    hub.host("web-1", DEBIAN, &PACKAGES);
+    let number = |n: usize| format!("CVE-2026-{}", 1000 + n);
+    let many: Vec<String> = (0..wardeon_vuln::MAX_MATCHES + 10).map(number).collect();
+    let last = number(wardeon_vuln::MAX_MATCHES + 5);
+    let compare = |names: &[String]| {
+        let rows: Vec<_> = names.iter().map(|n| ("bash", n.as_str(), "")).collect();
+        hub.publish(
+            &Published::new(1_798_000_000)
+                .about(&[])
+                .list("debian-13", &rows),
+        );
+        let told = hub.compare("web-1", NOW);
+        let of = |what: &str| told.iter().filter(|(t, _)| t.starts_with(what)).count();
+        let left = told.last().map(|(t, _)| t.clone()).unwrap_or_default();
+        (of("web-1 has"), of("web-1 no longer has"), left)
+    };
+    compare(&many);
+    let head = Found::head(&hub.all.path("web-1")).unwrap().unwrap();
+    assert_eq!(head.left_out, 10);
+    let few = [number(0), last.clone()];
+    let more = |n: usize| format!("{n} more changes of what is known of web-1 are not told of");
+    let most = wardeon_vuln::MAX_MATCHES;
+    assert_eq!(compare(&few), (0, 500, more(most - 1 - 500)));
+    assert_eq!(compare(&many), (500, 0, more(most - 1 - 500)));
+}
+
+#[test]
+fn a_package_is_compared_with_its_own_module() {
+    let hub = Hub::new();
+    hub.host("web-1", ("almalinux", "9.4"), &[]);
+    let php = Package {
+        name: "php".into(),
+        version: "8.2.5-1.module_el9.4.0".into(),
+        module: "php:8.2".into(),
+        format: "rpm".into(),
+        ..Package::default()
+    };
+    let packages = Inventory {
+        packages: vec![php],
+        ..Inventory::default()
+    };
+    hub.tell("web-1", InventoryPart::Packages, &packages);
+    let list = Published::new(1_798_000_000)
+        .about(&[("CVE-2026-1001", 98, true), ("CVE-2026-1002", 98, true)])
+        .list(
+            "almalinux-9",
+            &[
+                ("php", "CVE-2026-1001", "8.2.9-1.module_el9.4.0|php:8.2"),
+                ("php", "CVE-2026-1002", "8.3.9-1.module_el9.4.0|php:8.3"),
+            ],
+        );
+    hub.publish(&list);
+    let told = hub.compare("web-1", NOW);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[1].0.contains("CVE-2026-1001"));
 }
 
 #[test]

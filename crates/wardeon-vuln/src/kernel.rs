@@ -320,6 +320,12 @@ mod tests {
         assert_eq!(runs, ["kernel-rt"]);
         let k = Kernels::of(Kind::Rpm, "", &all);
         assert_eq!(k.newest("kernel"), Some("5.14.0-503.11.1.el9_5"));
+        // That of 9.4 is another, though it begins the same.
+        assert!(
+            split(Kind::Rpm, "5.14.0-427.el9_4.x86_64", &all)
+                .0
+                .is_empty()
+        );
         assert!(!k.is_part("kernel-srpm-macros") && !k.is_part("kernelshark"));
 
         let rt = [p(

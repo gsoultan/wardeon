@@ -59,15 +59,16 @@ impl Published {
 
     /// Adds the list of `system`: of each vulnerability the package, its
     /// number and the version it is gone in, if it is in any. One that ends
-    /// with `$` is for those who pay.
+    /// with `$` is for those who pay, and the module of one comes after `|`.
     pub fn list(self, system: &str, all: &[(&str, &str, &str)]) -> Published {
         let mut by: BTreeMap<&str, Vec<_>> = BTreeMap::new();
         for (package, cve, version) in all {
+            let (version, module) = version.split_once('|').unwrap_or((version, ""));
             let plain = version.trim_end_matches('$');
             let fix = (!version.is_empty()).then_some(Fix {
                 version: plain,
-                module: "",
-                paid: plain != *version,
+                module,
+                paid: plain != version,
             });
             by.entry(package)
                 .or_default()
