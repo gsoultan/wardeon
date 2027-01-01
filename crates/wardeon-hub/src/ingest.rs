@@ -689,7 +689,7 @@ impl Work {
         self.unsaved = result.is_err();
         let mut open = alerts::lock(&shared.open);
         match result {
-            Ok(()) => self.notices.opened(open.opened()),
+            Ok(()) => self.notices.opened(open.opened(), open.last_id()),
             Err(e) => {
                 open.unsaved();
                 self.broken(&e, "alerts");
