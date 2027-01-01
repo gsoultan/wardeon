@@ -38,8 +38,11 @@ on a small host, and searchable. ADR 0001 chose TalusDB for that.
   5 minutes ahead; the time it claimed is kept as `wardeon.time`.
 
 TalusDB is tuned for a small host rather than for a server: blocks of 4,096
-rows and eight small files before merging instead of its defaults. That took
-the hub from 128 MiB resident at full speed to 80 MiB.
+rows, eight small files before merging, and files of at most 64 MiB instead of
+its defaults. A merge holds the words of the whole new file, and a block of each
+file that goes into it. The hub runs with `MALLOC_MMAP_THRESHOLD_` and
+`MALLOC_TRIM_THRESHOLD_` set by its systemd unit, because the C library would
+otherwise keep what a merge has freed.
 
 ## Measured (release build, this container, one worker)
 
@@ -47,8 +50,9 @@ the hub from 128 MiB resident at full speed to 80 MiB.
   answered in 0.7 ms at the median and 1.4 ms at p99.
 - 1,000 events a second take 0.3% of a core in batches of 500.
 - An idle hub uses less than 0.1% of a core.
-- 12 MiB resident at start, 65 to 80 MiB at full speed. (Before this, 4 MiB:
-  the rules and TalusDB's buffers are the rest.)
+- 14 MiB resident at start. At full speed about 80 MiB after a million events
+  and at most 120 MiB after 12 million, when stored files are merged while
+  more come. What merging took is given back.
 - 25 to 30 bytes on disk for an event of about 140 bytes. The events are
   made up and alike; real logs take more.
 - On a disk that filled up, senders got `UNAVAILABLE`, and the hub went on by

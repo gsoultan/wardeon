@@ -119,13 +119,8 @@ still taken for it.
 | On disk, once merged | 20 to 35 bytes a line |
 | CPU while nobody sends | 0 |
 | Memory with syslog on, before the first line | +0.5 MiB |
-| Memory after 1 million lines as fast as they come | 95 MiB |
-| The same after 6 million, when stored files are merged | 185 MiB at most |
-
-The last one is above the 100 MiB the hub should stay under. It is not syslog's:
-events of agents take it there as well (120 MiB after 12 million). Merging files
-keeps the words of the whole new file in memory, and the allocator keeps what
-was freed. That is to be put right in the store.
+| Memory after 1 million lines as fast as they come | 78 MiB |
+| The same after 12 million, when stored files are merged | 116 MiB at most, 75 to 87 MiB afterwards |
 
 About a fifth of a core at 10,000 lines a second, which is more than a few
 hundred busy firewalls of small offices send together. Once warm, a line costs no
