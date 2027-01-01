@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! Taking the log lines of devices that cannot run an agent: syslog over UDP,
-//! TCP and TLS (ADR 0017).
+//! Taking the log lines of devices that cannot run an agent: syslog and
+//! Graylog's GELF over UDP, TCP and TLS (ADR 0017 and 0019).
 //!
 //! One thread does it, and only in a hub that was told where to listen. Over
 //! UDP nobody waits: what the thread does not read in time the system throws
@@ -14,6 +14,7 @@
 
 mod desk;
 mod frames;
+mod gelf;
 mod net;
 mod overrun;
 mod watch;
@@ -34,6 +35,8 @@ use crate::state::Shared;
 use crate::{door, tls};
 
 use desk::Desk;
+#[cfg(test)]
+pub use gelf::tests::{cut, zipped};
 use net::{Listener, Seats};
 use watch::Watch;
 
@@ -122,11 +125,30 @@ impl Syslog {
     }
 }
 
+/// Shown for what somebody sent who is no device, and is not unpacked.
+const PACKED: &str = "GELF, packed or in pieces. Wardeon reads it once its sender is a device.";
+
 /// What wrote `line`, such as "Cisco ASA", or nothing if it does not say.
 fn kind(line: &str) -> &'static str {
     use wardeon_core::{Event, Limits, source};
     let mut e = Event::new(crate::state::now(), source::SYSLOG, Limits::DEFAULT);
     e.set_message(line);
     wardeon_detect::decode::decode(&mut e, &mut Default::default());
-    device(e.source())
+    named(line.as_bytes(), e.source())
+}
+
+/// The same for a line that was read and is of this `source`.
+fn named(line: &[u8], source: &str) -> &'static str {
+    match device(source) {
+        "" if is_gelf(line) => "GELF",
+        kind => kind,
+    }
+}
+
+/// Whether `line` is in Graylog's format, as far as its beginning says.
+fn is_gelf(line: &[u8]) -> bool {
+    let start = line.get(..256).unwrap_or(line);
+    let has = |name: &[u8]| start.windows(name.len()).any(|w| w == name);
+    line == PACKED.as_bytes()
+        || line.starts_with(b"{") && (has(b"\"short_message\"") || has(b"\"version\":\"1.1\""))
 }

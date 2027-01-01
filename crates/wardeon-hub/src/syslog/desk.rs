@@ -20,10 +20,10 @@ use kinetio::sync::Notify;
 use kinetio::sync::oneshot::Receiver;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits, Severity, ecs, source};
-use wardeon_detect::decode::{Spare, decode, device};
+use wardeon_detect::decode::{Spare, decode, decode_long};
 
-use super::kind;
 use super::overrun::Count;
+use super::{MAX_LINE, kind, named};
 use crate::devices::{Device, Devices, Table};
 use crate::ingest::{Back, Ingest, Refused};
 use crate::proto::wardeon::v1::SyslogTransport as Way;
@@ -59,12 +59,21 @@ type Filled = (Arc<Device>, Batch);
 /// Lines lost since somebody was told.
 #[derive(Default)]
 struct Lost {
-    lines: u64,
-    /// How many of whom, for some of them.
-    of: Vec<(String, u64)>,
+    /// For which there was no room.
+    fast: Gone,
+    /// Of which a piece did not come, or that could not be unpacked.
+    broken: Gone,
     /// Thrown away before they were read.
     overrun: u64,
     told: Option<Instant>,
+}
+
+/// Lines lost for one reason.
+#[derive(Default)]
+struct Gone {
+    lines: u64,
+    /// How many of whom, for some of them.
+    of: Vec<(String, u64)>,
 }
 
 struct State {
@@ -103,7 +112,7 @@ pub struct Desk {
     look: Cell<Option<Instant>>,
 }
 
-impl Lost {
+impl Gone {
     fn add(&mut self, device: &str, lines: u64) {
         self.lines += lines;
         if let Some((_, n)) = self.of.iter_mut().find(|(n, _)| n == device) {
@@ -113,9 +122,37 @@ impl Lost {
         }
     }
 
+    /// Who lost most.
+    fn first(&self) -> Option<&str> {
+        self.of.first().map(|(name, _)| name.as_str())
+    }
+
+    /// Adds to `text` how many there were, `why`, and of whom.
+    fn say(&mut self, why: &str, text: &mut String) {
+        if self.lines == 0 {
+            return;
+        }
+        self.of.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let _ = write!(text, "{} {} {why}", mark(text), self.lines);
+        for (name, n) in self.of.iter().take(MAX_NAMED) {
+            let _ = write!(text, ", {n} of {name}");
+        }
+    }
+}
+
+/// What goes before the next reason.
+fn mark(text: &str) -> char {
+    if text.contains(':') { ';' } else { ':' }
+}
+
+impl Lost {
+    fn all(&self) -> u64 {
+        self.fast.lines + self.broken.lines + self.overrun
+    }
+
     /// How long until it is told, if there is anything to tell.
     fn due(&self, now: Instant) -> Option<Duration> {
-        let any = self.lines + self.overrun > 0;
+        let any = self.all() > 0;
         let wait = self.told.map_or(Duration::ZERO, |t| {
             (t + APART).saturating_duration_since(now)
         });
@@ -123,22 +160,18 @@ impl Lost {
     }
 
     fn event(&mut self) -> Event {
-        let (lines, overrun) = (self.lines, self.overrun);
-        let word = |n: u64| if n == 1 { "line" } else { "lines" };
-        self.of.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        let all = lines + overrun;
-        let mut text = format!("Lost {all} log {} of devices", word(all));
-        if lines > 0 {
-            let _ = write!(text, ": {lines} came faster than the hub could store them");
-            for (name, n) in self.of.iter().take(MAX_NAMED) {
-                let _ = write!(text, ", {n} of {name}");
-            }
-        }
-        if overrun > 0 {
+        let all = self.all();
+        let word = if all == 1 { "line" } else { "lines" };
+        let mut text = format!("Lost {all} log {word} of devices");
+        self.fast
+            .say("came faster than the hub could store them", &mut text);
+        self.broken
+            .say("came broken or not with all their pieces", &mut text);
+        if self.overrun > 0 {
+            let (mark, n) = (mark(&text), self.overrun);
             let _ = write!(
                 text,
-                "{} {overrun} the system threw away before the hub could read them",
-                if lines > 0 { ";" } else { ":" }
+                "{mark} {n} the system threw away before the hub could read them"
             );
         }
         let mut e = Event::new(state::now(), source::HUB, Limits::DEFAULT);
@@ -147,7 +180,7 @@ impl Lost {
         e.push_field(ecs::EVENT_CATEGORY, "host");
         e.push_field(ecs::EVENT_ACTION, "device-lines-lost");
         // The one there is, or the one that lost most.
-        if let Some((name, _)) = self.of.first() {
+        if let Some(name) = self.fast.first().or(self.broken.first()) {
             e.push_field(ecs::HOST_NAME, name);
         }
         e
@@ -249,8 +282,9 @@ impl Desk {
         s.table.find(from.to_canonical()).is_some()
     }
 
-    /// Takes one line that came from `from`. `cut` says that it was longer.
-    /// Says whether it was a device's.
+    /// Takes one line that came from `from`. `cut` says that it was longer. Only
+    /// one that is an object may be longer than [`MAX_LINE`]. Says whether it
+    /// was a device's.
     pub fn line(&self, from: IpAddr, over: Way, line: &[u8], cut: bool) -> bool {
         // A socket for both kinds has those of IPv4 as ::ffff:10.0.0.1.
         let from = from.to_canonical();
@@ -274,7 +308,7 @@ impl Desk {
         };
         if s.waiting.saturating_add(line.len()) > MAX_WAITING {
             d.live.lose(1);
-            s.lost.add(&d.name, 1);
+            s.lost.fast.add(&d.name, 1);
             return true;
         }
         if s.from != Some(from) {
@@ -284,7 +318,6 @@ impl Desk {
         }
         let e = &mut s.event;
         e.reset(now, source::SYSLOG);
-        e.set_message_bytes(line);
         if cut {
             e.add_lost(1);
         }
@@ -292,6 +325,11 @@ impl Desk {
         // What the line says of it is believed of a relay only.
         if !d.relay {
             e.push_field(ecs::HOST_NAME, &d.name);
+        }
+        if line.len() > MAX_LINE {
+            decode_long(e, &String::from_utf8_lossy(line), &mut s.spare);
+        } else {
+            e.set_message_bytes(line);
         }
         let mut before = batch.encoded_len();
         if batch.is_empty() {
@@ -305,7 +343,7 @@ impl Desk {
         // A device stays what it is, so a look now and then is enough.
         if n.is_power_of_two() || n.is_multiple_of(1024) {
             decode(e, &mut s.spare);
-            match device(e.source()) {
+            match named(line, e.source()) {
                 "" => {}
                 what => d.live.is(what),
             }
@@ -316,6 +354,24 @@ impl Desk {
         }
         self.more.notify_one();
         true
+    }
+
+    /// Counts a line that came from `from` and cannot be read.
+    pub fn broken(&self, from: IpAddr) {
+        let s = &mut *self.state.borrow_mut();
+        s.renew(&self.devices);
+        let at = s.table.find(from.to_canonical());
+        // It may have been removed while the rest was waited for.
+        let Some(d) = at.and_then(|at| s.table.devices.get(at)) else {
+            return;
+        };
+        d.live.count(Way::Udp, state::now(), self.devices.clock());
+        if d.live.silent.load(Relaxed) {
+            self.devices.look();
+        }
+        d.live.lose(1);
+        s.lost.broken.add(&d.name, 1);
+        self.more.notify_one();
     }
 
     /// Waits until a connection may be read from.
@@ -745,6 +801,8 @@ pub mod tests {
         assert_eq!(told.try_recv(), Ok(None), "it is another");
         desk.send(1, "two");
         assert_eq!(told.try_recv(), Ok(Some(())));
+        desk.broken(IpAddr::from([10, 0, 0, 1]));
+        assert_eq!(told.try_recv(), Ok(Some(())), "it is there, if badly");
     }
 
     /// The places of devices in the table change with it.
@@ -784,13 +842,27 @@ pub mod tests {
                     read them";
         assert_eq!((e.message(), e.field(ecs::HOST_NAME)), (want, None));
         for i in 0..100 {
-            lost.add(&format!("d{i}"), i + 1);
+            lost.fast.add(&format!("d{i}"), i + 1);
         }
-        lost.add("d3", 1000);
+        lost.fast.add("d3", 1000);
         let e = lost.event();
         let want = "Lost 6051 log lines of devices: 6050 came faster than the hub could store \
                     them, 1004 of d3, 20 of d19, 19 of d18, 18 of d17, 17 of d16; 1 the system \
                     threw away before the hub could read them";
         assert_eq!((e.message(), e.field(ecs::HOST_NAME)), (want, Some("d3")));
+        let mut lost = Lost::default();
+        lost.broken.add("docker-1", 2);
+        assert_eq!(lost.due(Instant::now()), Some(Duration::ZERO));
+        let e = lost.event();
+        let want = "Lost 2 log lines of devices: 2 came broken or not with all their pieces, \
+                    2 of docker-1";
+        let who = e.field(ecs::HOST_NAME);
+        assert_eq!((e.message(), who), (want, Some("docker-1")));
+        (lost.fast.lines, lost.overrun) = (1, 1);
+        let e = lost.event();
+        let want = "Lost 4 log lines of devices: 1 came faster than the hub could store them; \
+                    2 came broken or not with all their pieces, 2 of docker-1; 1 the system \
+                    threw away before the hub could read them";
+        assert_eq!(e.message(), want);
     }
 }

@@ -575,14 +575,15 @@ id: fef83486-d4b1-4d47-bc59-43f75610e91e
 status: stable
 level: medium
 description: >-
-  Devices sent lines faster than the hub could store them, and some are gone.
-  An attack may be among them, and a flood of harmless lines is a way to hide
-  one. If it happens in everyday use, let the busiest devices send over TCP,
-  which waits, or send less, such as no line for each connection that was let
-  through.
+  Devices sent lines faster than the hub could store them, or in pieces of
+  which not all arrived, and some are gone. An attack may be among them, and a
+  flood of harmless lines is a way to hide one. If it happens in everyday use,
+  let the busiest devices send over TCP, which waits, or send less, such as no
+  line for each connection that was let through.
 tags: [attack.defense-evasion, attack.t1562, attack.impact, attack.t1499]
 falsepositives:
   - More lines than the hub's host can take
+  - A network that loses packets
 logsource:
   product: wardeon
   service: hub

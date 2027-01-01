@@ -127,7 +127,8 @@ in reach the port. Over TLS nobody on the way can read or change a line:
 Wardeon reads the lines of Cisco ASA, Firepower, IOS and NX-OS, Fortinet
 FortiGate, Palo Alto, Sophos, SonicWall, Juniper, MikroTik, UniFi, pfSense and
 OPNsense, and CEF and LEEF, which many others can write. It stores and finds
-those of any other device too, without naming what is in them.
+those of any other device too, without naming what is in them. Graylog's GELF
+is taken at the same address, packed and in pieces or not, and so is JSON.
 
 A device can raise an alert when it sends nothing for as long as you say. For
 a server that passes on the syslog of others, say so when you add it: its
@@ -156,6 +157,13 @@ Containers of Docker send their output themselves, each under its name:
 
     docker run --log-driver=splunk --log-opt splunk-url=https://siem.example.com \
       --log-opt splunk-token=KEY --log-opt tag={{.Name}} ...
+
+In a network of your own they can send it as GELF to where
+[syslog](#firewalls-routers-and-switches) goes. That needs no key, but the host
+of Docker has to be on the Devices page, and nothing on the way is secret:
+
+    docker run --log-driver=gelf --log-opt gelf-address=udp://siem.example.com:514 \
+      --log-opt gelf-compression-type=none ...
 
 Fluent Bit:
 
@@ -284,7 +292,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |
 | `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
-| `WARDEON_HUB_SYSLOG` | none | Where devices send their log, over UDP and TCP, such as `0.0.0.0:514` |
+| `WARDEON_HUB_SYSLOG` | none | Where devices send their log as syslog or GELF, over UDP and TCP, such as `0.0.0.0:514` |
 | `WARDEON_HUB_SYSLOG_TLS` | none | Where they send it over TLS, such as `0.0.0.0:6514` |
 | `WARDEON_HUB_SYSLOG_TLS_CERT` | the hub's | The certificate for that, if the hub itself has none or another |
 | `WARDEON_HUB_SYSLOG_TLS_KEY` | the hub's | Its private key |

@@ -19,14 +19,17 @@ use kinetio::net::{TcpListener, TcpStream, UdpSocket};
 use kinetio::sync::CancellationToken;
 use kinetio_http_tls::{Connection, ServerConfig};
 
-use super::MAX_LINE;
 use super::desk::Desk;
 use super::frames::{Frames, trim};
+use super::gelf::{Came, Pieces, is_no_text};
+use super::{MAX_LINE, PACKED};
 use crate::proto::wardeon::v1::SyslogTransport as Way;
 
 /// Connections of one address. A device needs one, and has two while it
 /// makes a new one; several may share an address behind a NAT.
 const EACH: usize = 20;
+/// The longest datagram there is.
+const DATAGRAM: usize = 65_535;
 /// Read from a connection at once.
 const READ: usize = 8 * 1024;
 /// How long TLS may take to begin, and what the hub has to say to get out.
@@ -37,24 +40,60 @@ const LINE: Duration = Duration::from_secs(5);
 /// file.
 const BREATHE: Duration = Duration::from_millis(250);
 
-/// Takes what comes as datagrams, each of which is one line.
+/// Takes what comes as datagrams, each of which is one line or a part of one.
 pub async fn datagrams(desk: Rc<Desk>, socket: UdpSocket) {
-    // One byte more, to see that a line was longer.
-    let mut buf = Vec::with_capacity(MAX_LINE + 1);
+    let mut buf = Vec::with_capacity(DATAGRAM);
+    let mut pieces = Pieces::default();
     loop {
-        let (got, back) = socket.recv_from(buf).await;
+        let (got, back) = {
+            let mut next = pin!(socket.recv_from(buf));
+            loop {
+                let Some(until) = pieces.until() else {
+                    break next.await;
+                };
+                let now = Instant::now();
+                if until > now
+                    && let Ok(r) = kinetio::time::timeout(until - now, next.as_mut()).await
+                {
+                    break r;
+                }
+                pieces.expire(Instant::now(), |from| desk.broken(from));
+            }
+        };
         buf = back;
         match got {
-            Ok((_, from)) => {
-                let cut = buf.len() > MAX_LINE;
-                let line = trim(buf.get(..MAX_LINE).unwrap_or(&buf));
-                if !line.is_empty() {
-                    desk.line(from.ip(), Way::Udp, line, cut);
-                }
-            }
+            Ok((_, from)) => datagram(&desk, &mut pieces, from.ip(), &buf),
             Err(_) => kinetio::time::sleep(BREATHE).await,
         }
         buf.clear();
+    }
+}
+
+fn datagram(desk: &Desk, pieces: &mut Pieces, from: IpAddr, bytes: &[u8]) {
+    let came = if !is_no_text(bytes) {
+        Came::Text(bytes, false)
+    } else if desk.still(from) {
+        pieces.take(from, bytes, Instant::now(), |from| desk.broken(from))
+    } else {
+        Came::Text(PACKED.as_bytes(), false)
+    };
+    match came {
+        Came::Text(text, cut) => {
+            let line = trim(text);
+            // An object is read before it is cut, so that what comes last in
+            // it is not lost.
+            let most = if line.starts_with(b"{") {
+                usize::MAX
+            } else {
+                MAX_LINE
+            };
+            let kept = line.get(..most).unwrap_or(line);
+            if !kept.is_empty() {
+                desk.line(from, Way::Udp, kept, cut || kept.len() < line.len());
+            }
+        }
+        Came::Piece => {}
+        Came::Broken => desk.broken(from),
     }
 }
 
