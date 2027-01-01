@@ -91,6 +91,14 @@ pub fn private(open: &mut OpenOptions) -> &mut OpenOptions {
     open.mode(0o600)
 }
 
+/// Has the names in `dir` reach the disk.
+///
+/// # Errors
+/// If that fails.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
 /// Puts what was written to `file`, which is at `from`, in place of what is
 /// at `to`. After a crash either is there, whole.
 ///

@@ -127,6 +127,14 @@ pub fn private(open: &mut OpenOptions) -> &mut OpenOptions {
     open
 }
 
+/// Nothing to do: NTFS writes down a change to a name before it makes it.
+///
+/// # Errors
+/// None.
+pub fn sync_dir(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Puts what was written to `file`, which is at `from`, in place of what is
 /// at `to`. After a crash either is there, whole.
 ///

@@ -31,20 +31,25 @@ pub struct Stand {
     pub id: u64,
     /// When it ends, in nanoseconds since 1970.
     pub until: i64,
+    /// What it is.
     pub way: Way,
 }
 
+/// What is done to whom.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Way {
+    /// Nothing comes from this address, and nothing goes there.
     Blocked(IpAddr),
     /// But for these addresses and ports of the hub.
     Alone(Vec<(IpAddr, u16)>),
-    /// An account, and when it would have ended by itself, as the file with
-    /// it has that.
+    /// Nobody can sign in to an account.
     Locked {
+        /// What it is called.
         name: String,
+        /// How it was before, in one word of the system's.
         was: String,
     },
+    /// A process was ended.
     Stopped,
 }
 
@@ -179,7 +184,7 @@ impl Standing {
             os::private(OpenOptions::new().create(true).write(true).truncate(true)).open(&new)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&new, self.dir.join(FILE))?;
-        File::open(&self.dir)?.sync_all()
+        os::replace(file, &new, &self.dir.join(FILE))?;
+        os::sync_dir(&self.dir)
     }
 }

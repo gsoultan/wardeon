@@ -11,6 +11,7 @@ use std::path::Path;
 use super::NETWORK;
 use super::body::Body;
 use super::read::{Reader, hex, words};
+use crate::inventory::Around;
 
 const MAX_INTERFACES: usize = 200;
 const MAX_ADDRESSES: usize = 1_000;
@@ -179,17 +180,6 @@ fn dns(root: &Path, reader: &mut Reader) -> Vec<Vec<u8>> {
         }
     }
     all
-}
-
-/// The addresses that something has to get through to or this host is lost.
-#[derive(Clone, Debug, Default)]
-pub struct Around {
-    /// Those of this host.
-    pub own: Vec<IpAddr>,
-    /// Where it sends what is for other networks.
-    pub gateways: Vec<IpAddr>,
-    /// Whom it asks for names.
-    pub resolvers: Vec<IpAddr>,
 }
 
 /// What is around the host whose files are below `root`.

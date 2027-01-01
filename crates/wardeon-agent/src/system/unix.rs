@@ -13,8 +13,8 @@ use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
 use wardeon_agent::inventory::{self, Host};
-use wardeon_agent::respond::linux::{self, Helper, Rules, System};
-use wardeon_agent::respond::{self, Allowed, Ask};
+use wardeon_agent::respond::linux::{self, Linux, System};
+use wardeon_agent::respond::{self, Allowed, Ask, Helper, Rules};
 use wardeon_agent::say;
 use wardeon_core::service;
 
@@ -43,7 +43,7 @@ pub fn command(args: &[&str], _: fn() -> u8) -> Option<ExitCode> {
         });
         let hub = var("WARDEON_AGENT_HUB").unwrap_or_else(|| HUB.into());
         let rules = Rules { allowed, hub };
-        Helper::new("/".as_ref(), dir.as_ref(), rules, System)
+        Helper::new(Linux::new("/".as_ref(), System), dir.as_ref(), rules)
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |t| i64::try_from(t.as_nanos()).unwrap_or(i64::MAX));
@@ -164,7 +164,7 @@ pub fn respond(channel: &Channel, config: &Config) {
         drop(kinetio::spawn(respond::run(
             channel,
             name,
-            respond::SOCKET.into(),
+            linux::at(linux::SOCKET.into()),
         )));
     }
 }

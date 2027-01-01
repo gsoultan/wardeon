@@ -14,16 +14,18 @@
 //! and looks itself whether what it is asked for makes sense.
 
 mod allowed;
+mod helper;
 #[cfg(unix)]
 pub mod linux;
+mod standing;
 mod talk;
-#[cfg(unix)]
 mod teller;
 
 pub use allowed::{Allowed, Network};
+pub use helper::{Helper, Host, Rules};
+pub use standing::{Stand, Way};
 pub use talk::{Answer, Ask, MAX_LINE_BYTES, What};
-#[cfg(unix)]
-pub use teller::{SOCKET, run};
+pub use teller::{Asks, run};
 
 /// What can be asked for, numbered as in `ActionKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -5,11 +5,14 @@
 
 use std::cell::RefCell;
 use std::fs;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::*;
-use crate::respond::Network;
+use crate::respond::helper::{MAX_SECONDS, NANOS, host_of};
+use crate::respond::standing::{self, Standing};
+use crate::respond::{Allowed, Network, Way};
 
 const NOW: i64 = 1_800_000_000 * NANOS;
 const HOUR: u64 = 3600;
@@ -148,9 +151,10 @@ impl Host {
         }
     }
 
-    fn helper(&self) -> Helper<Fake> {
+    fn helper(&self) -> Helper<Linux<Fake>> {
         let dir = self.root.join("state");
-        Helper::new(&self.root, &dir, self.rules.clone(), self.fake.clone())
+        let linux = Linux::new(&self.root, self.fake.clone());
+        Helper::new(linux, &dir, self.rules.clone())
     }
 
     fn ask(&self, ask: &str, at: i64) -> Answer {
