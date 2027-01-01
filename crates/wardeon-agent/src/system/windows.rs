@@ -235,6 +235,7 @@ pub fn integrity_paths() -> String {
         format!(r"{system}\System32\WindowsPowerShell\v1.0\profile.ps1"),
         format!(r"{system}\System32\WindowsPowerShell\v1.0\Microsoft.PowerShell_profile.ps1"),
         format!(r"{programs}\Wardeon"),
+        format!(r"{data}\Wardeon\agent.env"),
         format!(r"{data}\{start}"),
         format!(r"{data}\ssh"),
         format!(r"{disk}\Users\*\AppData\Roaming\{start}"),
@@ -258,10 +259,10 @@ pub fn integrity_skip() -> String {
 }
 
 /// The logs that are read unless the settings say otherwise. Not every host
-/// has all of them: Sysmon and the SSH server bring their own.
+/// has all of them: Sysmon, PowerShell 7 and the SSH server bring their own.
 pub const EVENT_LOGS: &str = "\
 Security,System,Application,Windows PowerShell,\
-Microsoft-Windows-PowerShell/Operational,\
+Microsoft-Windows-PowerShell/Operational,PowerShellCore/Operational,\
 Microsoft-Windows-Windows Defender/Operational,\
 Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,\
 Microsoft-Windows-Sysmon/Operational,\
@@ -280,6 +281,7 @@ Security:4627,4634,4656,4658,4673,4674,4690,4703,4907,4985,\
 System:16,7036,10016,\
 Windows PowerShell:600,\
 Microsoft-Windows-PowerShell/Operational:4105,4106,40961,40962,53504,\
+PowerShellCore/Operational:4105,4106,40961,40962,53504,\
 Microsoft-Windows-Windows Defender/Operational:1000,1001,1002,1150,1151,2000,2002,2010,\
 Microsoft-Windows-TaskScheduler/Operational:\
 100,102,107,108,109,110,114,118,119,129,153,200,201,322,325,\

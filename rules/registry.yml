@@ -1,0 +1,558 @@
+# The registry of Windows: what the agent tells of values that are created,
+# changed or deleted. Which it looks at is set on each host,
+# WARDEON_AGENT_REGISTRY_PATHS. Numbers are as Sysmon writes them.
+title: Something starts at sign-in that did not before
+id: 8eb9067b-46f9-4125-96cd-597c779caa08
+status: stable
+level: medium
+description: >-
+  A program was added to what Windows starts when somebody signs in. Nearly
+  all malware does this to come back after a restart. Look at the program.
+tags: [attack.persistence, attack.t1547.001, attack.t1547.014, attack.t1037.001]
+falsepositives:
+  - A program being installed or updated
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  run:
+    registry.path|contains:
+      - '\CurrentVersion\Run\'
+      - '\CurrentVersion\RunOnce\'
+      - '\CurrentVersion\RunOnceEx\'
+      - '\CurrentVersion\Policies\Explorer\Run\'
+  value:
+    registry.path|endswith:
+      - '\StubPath'
+      - '\Windows NT\CurrentVersion\Windows\Load'
+      - '\Windows NT\CurrentVersion\Windows\Run'
+      - '\Environment\UserInitMprLogonScript'
+      - '\Control Panel\Desktop\SCRNSAVE.EXE'
+  condition: what and (run or value)
+wardeon:
+  group-by: [host.name, registry.key]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Updater', registry.data.strings: 'C:\Users\Public\a.exe'}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKU\S-1-5-21-1-2-3-1001\Environment\UserInitMprLogonScript', registry.data.strings: 'C:\Users\bob\a.bat', user.id: S-1-5-21-1-2-3-1001}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Updater', registry.data.strings: 'C:\Users\Public\a.exe'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler\ImagePath', registry.data.strings: '%SystemRoot%\System32\spoolsv.exe'}
+---
+title: What handles passwords at sign-in to Windows changed
+id: 967e043b-5196-4ce9-b6e2-76d17f5a52dc
+status: stable
+level: critical
+description: >-
+  The programs and libraries that take part in signing in to Windows are not
+  what they were. One that an attacker adds here gets every password as it is
+  typed, or runs for everybody who signs in.
+tags: [attack.persistence, attack.credential-access, attack.t1547.004, attack.t1547.005, attack.t1556.002, attack.t1556.008]
+falsepositives:
+  - Software for signing in with a card or a second factor being installed
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  value:
+    registry.path|endswith:
+      - '\Winlogon\Shell'
+      - '\Winlogon\Userinit'
+      - '\Winlogon\Taskman'
+      - '\Winlogon\AppSetup'
+      - '\Winlogon\System'
+      - '\Winlogon\VmApplet'
+      - '\Policies\System\Shell'
+      - '\Control\Lsa\Authentication Packages'
+      - '\Control\Lsa\Security Packages'
+      - '\Control\Lsa\Notification Packages'
+      - '\Control\Lsa\OSConfig\Security Packages'
+      - '\Control\SecurityProviders\SecurityProviders'
+      - '\Control\NetworkProvider\Order\ProviderOrder'
+  condition: what and value
+wardeon:
+  group-by: [host.name, registry.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit', registry.data.strings: 'C:\Windows\system32\userinit.exe,C:\Temp\a.exe'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages', registry.data.strings: 'scecli, evil'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\AutoAdminLogon', registry.data.strings: '0'}
+---
+title: Windows starts something else than it is asked to
+id: b85ae878-66d0-4219-a037-ad31fc242ecc
+status: stable
+level: high
+description: >-
+  A setting was added that has Windows start a program in place of another
+  one, or load a library into programs that are not its own. Debuggers and
+  printers use some of these; attackers use all of them.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1546.012, attack.t1546.010, attack.t1546.009, attack.t1546.007, attack.t1547.010, attack.t1546.008, attack.t1574.012]
+falsepositives:
+  - A printer, a debugger or a profiler being installed
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  program:
+    registry.path|contains: ['\Image File Execution Options\', '\SilentProcessExit\']
+    registry.path|endswith: ['\Debugger', '\VerifierDlls', '\MonitorProcess']
+  library:
+    registry.path|endswith:
+      - '\CurrentVersion\Windows\AppInit_DLLs'
+      - '\Command Processor\AutoRun'
+      - '\Control\SafeBoot\AlternateShell'
+      - '\Session Manager\BootExecute'
+      - '\Session Manager\SetupExecute'
+      - '\Session Manager\Execute'
+      - '\Session Manager\S0InitialCommand'
+      - '\Environment\COR_PROFILER_PATH'
+      - '\WinStations\RDP-Tcp\InitialProgram'
+  any_name:
+    registry.path|contains:
+      - '\Session Manager\AppCertDlls\'
+      - '\Session Manager\KnownDLLs\'
+      - '\Control\Print\Monitors\'
+      - '\SOFTWARE\Microsoft\NetSh\'
+  nothing:
+    registry.data.strings: ''
+  condition: what and (program or library or any_name) and not nothing
+wardeon:
+  group-by: [host.name, registry.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe\Debugger', registry.data.strings: 'C:\Windows\System32\cmd.exe'}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Microsoft\NetSh\helper', registry.data.strings: 'C:\Temp\h.dll'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\AppInit_DLLs', registry.data.strings: 'C:\Temp\h.dll'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\app.exe\GlobalFlag', registry.data.strings: 'DWORD (0x00000000)'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\AppInit_DLLs', registry.data.strings: ''}
+---
+title: A way around the consent of an administrator
+id: 0610bacd-3de9-43d0-b2e8-483cf91cc187
+status: stable
+level: critical
+description: >-
+  An account changed what its own ms-settings, mscfile or exefile opens. A
+  program of Windows that has all rights and asks nobody then starts that, in
+  place of a page of settings. No program needs to do this.
+tags: [attack.privilege-escalation, attack.defense-evasion, attack.t1548.002, attack.t1546.001]
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    event.action: [created, modified]
+    registry.path|startswith: HKU\
+    registry.path|contains:
+      - '\Software\Classes\ms-settings\'
+      - '\Software\Classes\mscfile\'
+      - '\Software\Classes\exefile\'
+      - '\Software\Classes\Folder\shell\open\command\'
+  condition: selection
+wardeon:
+  group-by: [host.name, user.id]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKU\S-1-5-21-1-2-3-1001\Software\Classes\ms-settings\shell\open\command\(Default)', registry.data.strings: 'cmd.exe', user.id: S-1-5-21-1-2-3-1001}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, registry.path: 'HKU\S-1-5-21-1-2-3-1001\Software\Classes\ms-settings\shell\open\command\(Default)', registry.data.strings: 'cmd.exe', user.id: S-1-5-21-1-2-3-1001}
+---
+title: Service of Windows set to run a command
+id: efcbf9e8-0741-4afb-97b2-b1c0be942d75
+status: stable
+level: critical
+description: >-
+  What a service runs is a shell with a command, or a program from a folder
+  anybody can write to. It runs with the rights of the service, mostly all
+  there are, the next time it starts or fails.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1543.003, attack.t1574.011]
+falsepositives:
+  - A tool that unpacks its driver to a temporary folder
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+    registry.path|contains: '\CurrentControlSet\Services\'
+  value:
+    registry.path|endswith:
+      - '\ImagePath'
+      - '\FailureCommand'
+      - '\Parameters\ServiceDll'
+      - '\Parameters\Application'
+      - '\Parameters\AppParameters'
+  command:
+    registry.data.strings|contains:
+      - '%COMSPEC%'
+      - 'cmd /'
+      - 'cmd.exe /'
+      - 'cmd.exe" /'
+      - powershell
+      - pwsh
+      - mshta
+      - regsvr32
+      - rundll32
+      - certutil
+      - '\127.0.0.1\'
+      - 'ADMIN$'
+      - '\Temp\'
+      - '\AppData\'
+      - '\Users\Public\'
+      - '\PerfLogs\'
+      - '$Recycle.Bin'
+  condition: what and value and command
+wardeon:
+  group-by: [host.name, registry.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler\ImagePath', registry.data.strings: 'cmd.exe /c C:\Users\Public\a.bat'}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\ServiceDll', registry.data.strings: 'C:\Windows\Temp\x.dll'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Updater\ImagePath', registry.data.strings: 'C:\Program Files\Updater\updater.exe'}
+---
+title: Service of Windows runs another program than before
+id: 0f69b7f1-fb58-4261-b58b-c2a0c3d30184
+status: stable
+level: medium
+description: >-
+  The program or library of a service that was there already is another one.
+  Updates do that too; look at whether the new one belongs to the same maker.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1543.003, attack.t1574.011]
+falsepositives:
+  - An update of the program that the service belongs to
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: modified
+    registry.path|contains: '\CurrentControlSet\Services\'
+    registry.path|endswith: ['\ImagePath', '\Parameters\ServiceDll', '\Parameters\Application', '\ObjectName']
+  # These have their version in the path, so each update changes it.
+  versions:
+    registry.data.strings|re|i: '^"?(c:|%programdata%|%programfiles%)\\.*(\\microsoft\\windows defender\\(platform|definition updates)\\|\\microsoft\\edge|\\google\\(chrome|update|googleupdater)\\)'
+  condition: what and not versions
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler\ImagePath', registry.data.strings: 'C:\Windows\spoolsv.exe'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\MyApp\ObjectName', registry.data.strings: LocalSystem}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\WinDefend\ImagePath', registry.data.strings: '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.1-0\MsMpEng.exe"'}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\Updater\ImagePath', registry.data.strings: 'C:\Program Files\Updater\updater.exe'}
+---
+title: A protection of passwords in Windows turned off
+id: 2df55ec5-9826-44b9-878a-800e22378895
+status: stable
+level: high
+description: >-
+  A switch was set so that Windows keeps passwords where they can be read,
+  lets a stolen hash be used in place of one, or asks nobody before a program
+  becomes an administrator.
+tags: [attack.defense-evasion, attack.credential-access, attack.t1112, attack.t1003.001, attack.t1548.002, attack.t1562.001]
+falsepositives:
+  - Old software whose maker asks for it
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  on:
+    registry.path|endswith:
+      - '\WDigest\UseLogonCredential'
+      - '\Policies\System\LocalAccountTokenFilterPolicy'
+    registry.data.strings: DWORD (0x00000001)
+  off:
+    registry.path|endswith:
+      - '\Control\Lsa\RunAsPPL'
+      - '\Control\Lsa\NoLMHash'
+      - '\Control\Lsa\LimitBlankPasswordUse'
+      - '\Control\Lsa\DisableRestrictedAdmin'
+      - '\Policies\System\EnableLUA'
+      - '\Policies\System\ConsentPromptBehaviorAdmin'
+    registry.data.strings: DWORD (0x00000000)
+  gone:
+    event.action: deleted
+    registry.path|endswith: '\Control\Lsa\RunAsPPL'
+  condition: (what and (on or off)) or gone
+wardeon:
+  group-by: [host.name, registry.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential', registry.data.strings: DWORD (0x00000001)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA', registry.data.strings: DWORD (0x00000000)}
+      - source: wardeon.integrity
+        fields: {event.action: deleted, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RunAsPPL', registry.data.strings: DWORD (0x00000002)}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential', registry.data.strings: DWORD (0x00000000)}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RunAsPPL', registry.data.strings: DWORD (0x00000001)}
+---
+title: Defender turned off in the registry
+id: 4e9998ec-57b3-4627-9a9f-90c71c53e535
+status: stable
+level: high
+description: >-
+  A setting was written that turns Microsoft Defender off, or the protection
+  that keeps others from changing its settings.
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1112]
+falsepositives:
+  - Another antivirus being installed, or a group policy of yours
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+    registry.path|contains: '\Windows Defender\'
+  on:
+    registry.path|endswith:
+      - '\DisableAntiSpyware'
+      - '\DisableAntiVirus'
+      - '\DisableRealtimeMonitoring'
+      - '\DisableBehaviorMonitoring'
+      - '\DisableIOAVProtection'
+      - '\DisableOnAccessProtection'
+      - '\DisableScriptScanning'
+      - '\DisableBlockAtFirstSeen'
+    registry.data.strings: DWORD (0x00000001)
+  tamper:
+    registry.path|endswith: '\Features\TamperProtection'
+    registry.data.strings: [DWORD (0x00000000), DWORD (0x00000004)]
+  condition: what and (on or tamper)
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\DisableAntiSpyware', registry.data.strings: DWORD (0x00000001)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows Defender\Features\TamperProtection', registry.data.strings: DWORD (0x00000004)}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection\DisableRealtimeMonitoring', registry.data.strings: DWORD (0x00000000)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows Defender\Features\TamperProtection', registry.data.strings: DWORD (0x00000005)}
+---
+title: Firewall of Windows turned off
+id: 83f25d4a-bf2c-4255-a9b1-8cab81e9cb23
+status: stable
+level: high
+description: >-
+  The firewall of Windows is off for one kind of network, or lets in
+  whatever no rule forbids. Every port of the host can then be reached from
+  there.
+tags: [attack.defense-evasion, attack.t1562.004]
+falsepositives:
+  - Another firewall in front of the host, and somebody who knows it
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+    registry.path|contains: ['\FirewallPolicy\', '\WindowsFirewall\']
+    registry.path|endswith: ['\EnableFirewall', '\DefaultInboundAction']
+    registry.data.strings: DWORD (0x00000000)
+  condition: what
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile\EnableFirewall', registry.data.strings: DWORD (0x00000000)}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile\EnableFirewall', registry.data.strings: DWORD (0x00000001)}
+---
+title: Remote Desktop opened up
+id: c104079e-1e0a-4f06-b1b3-75ff577e8ed0
+status: stable
+level: medium
+description: >-
+  Remote Desktop was turned on, no longer asks who somebody is before it
+  shows the screen of the host, or lets one watch or use the session of
+  another without asking.
+tags: [attack.persistence, attack.lateral-movement, attack.t1021.001, attack.t1563.002, attack.t1112]
+falsepositives:
+  - An administrator who needs it
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  off:
+    registry.path|endswith:
+      - '\fDenyTSConnections'
+      - '\RDP-Tcp\UserAuthentication'
+      - '\Terminal Services\UserAuthentication'
+    registry.data.strings: DWORD (0x00000000)
+  shadow:
+    registry.path|endswith: '\Terminal Services\Shadow'
+    registry.data.strings: [DWORD (0x00000002), DWORD (0x00000004)]
+  condition: what and (off or shadow)
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\fDenyTSConnections', registry.data.strings: DWORD (0x00000000)}
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Shadow', registry.data.strings: DWORD (0x00000002)}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\fDenyTSConnections', registry.data.strings: DWORD (0x00000001)}
+---
+title: What Windows writes down was cut in the registry
+id: ce8e5f50-1455-4333-9482-0281a1ec28da
+status: stable
+level: high
+description: >-
+  PowerShell no longer writes down the scripts it runs, or the Security log
+  goes to another file or may only be small. What follows is then not seen.
+tags: [attack.defense-evasion, attack.t1562.002, attack.t1112]
+falsepositives:
+  - An administrator or a group policy that changed it
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  scripts:
+    registry.path|endswith:
+      - '\ScriptBlockLogging\EnableScriptBlockLogging'
+      - '\ModuleLogging\EnableModuleLogging'
+      - '\Transcription\EnableTranscripting'
+  zero:
+    registry.data.strings: DWORD (0x00000000)
+  gone:
+    event.action: deleted
+  file:
+    event.action: [created, modified]
+    registry.path|endswith: ['\EventLog\Security\File', '\EventLog\System\File']
+  size:
+    event.action: [created, modified]
+    registry.path|endswith: ['\EventLog\Security\MaxSize', '\EventLog\System\MaxSize']
+    # Less than 1 MiB.
+    registry.data.strings|re|i: '^DWORD \(0x000[0-9a-f]{5}\)$'
+  condition: (scripts and (zero or gone)) or file or size
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging', registry.data.strings: DWORD (0x00000000)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security\MaxSize', registry.data.strings: DWORD (0x00010000)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security\File', registry.data.strings: 'C:\Temp\x.evtx'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging', registry.data.strings: DWORD (0x00000001)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security\MaxSize', registry.data.strings: DWORD (0x40000000)}
+---
+title: Windows lets others in more easily
+id: 7a9fef9d-8b3a-4270-a106-349c6f917ce9
+status: stable
+level: medium
+description: >-
+  Windows was set to sign somebody in by itself, to let people without an
+  account ask about shares and accounts, or to speak the old SMB 1, which
+  WannaCry came in by.
+tags: [attack.defense-evasion, attack.credential-access, attack.t1112, attack.t1552.002, attack.t1210]
+falsepositives:
+  - A kiosk, or an old device that knows nothing newer
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  what:
+    event.action: [created, modified]
+  by_itself:
+    registry.path|endswith: '\Winlogon\AutoAdminLogon'
+    registry.data.strings: '1'
+  on:
+    registry.path|endswith: '\LanmanServer\Parameters\SMB1'
+    registry.data.strings: DWORD (0x00000001)
+  off:
+    registry.path|endswith:
+      - '\LanmanServer\Parameters\RestrictNullSessAccess'
+      - '\LanmanServer\Parameters\RequireSecuritySignature'
+      - '\Control\Lsa\RestrictAnonymous'
+    registry.data.strings: DWORD (0x00000000)
+  condition: what and (by_itself or on or off)
+wardeon:
+  group-by: [host.name, registry.path]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters\SMB1', registry.data.strings: DWORD (0x00000001)}
+      - source: wardeon.integrity
+        fields: {event.action: modified, registry.path: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\AutoAdminLogon', registry.data.strings: '1'}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters\SMB1', registry.data.strings: DWORD (0x00000000)}
+---
+title: Something more runs when Windows starts in safe mode
+id: d2df56ab-0a82-4147-8272-8bce2d6029d1
+status: stable
+level: medium
+description: >-
+  A service or driver was added to those that run in safe mode, where most
+  antivirus programs do not. Some ransomware restarts the host in it to
+  encrypt without being stopped.
+tags: [attack.defense-evasion, attack.t1562.009]
+falsepositives:
+  - A backup program, a driver or an antivirus being installed
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    event.action: created
+    registry.path|contains: ['\Control\SafeBoot\Minimal\', '\Control\SafeBoot\Network\']
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: created, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Updater\(Default)', registry.data.strings: Service}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, registry.path: 'HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Updater\(Default)', registry.data.strings: Service}

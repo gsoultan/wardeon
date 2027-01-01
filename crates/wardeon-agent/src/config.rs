@@ -13,7 +13,7 @@ use wardeon_agent::integrity::Scope;
 use wardeon_agent::registry::{self, Pattern, USUAL};
 use wardeon_agent::tail::Start;
 use wardeon_agent::update::AGENT;
-use wardeon_agent::winlog::Log;
+use wardeon_core::winlog::Log;
 use wardeon_update::command;
 
 use crate::system;
@@ -382,7 +382,7 @@ mod tests {
         let default = scope(&[]).ok().flatten().unwrap_or_default();
         let (keys, skipped, number, own) = if cfg!(windows) {
             let tasks = r"C:\Windows\System32\Tasks\Microsoft\Windows\UpdateOrchestrator";
-            (r"C:\Users\*\.ssh", tasks, 40, r"D:\www")
+            (r"C:\Users\*\.ssh", tasks, 41, r"D:\www")
         } else {
             ("/home/*/.ssh", "/etc/mtab", 12, "/srv/www")
         };
@@ -405,6 +405,88 @@ mod tests {
                 assert!(e.is_some_and(|e| e.contains(&name)), "{name} {wrong}");
             }
         }
+    }
+
+    /// The value of `name` in a test event of a rule.
+    fn value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+        let (_, rest) = line.split_once(&format!("{name}: "))?;
+        let end = match rest.strip_prefix('\'') {
+            Some(quoted) => return quoted.split('\'').next(),
+            None => rest.find([',', '}']).unwrap_or(rest.len()),
+        };
+        rest.get(..end)
+    }
+
+    /// The lines with the events that the rules in `text` are to find.
+    fn attacks(text: &str) -> impl Iterator<Item = &str> {
+        let mut attack = false;
+        text.lines().filter(move |l| {
+            match l.trim() {
+                "attack:" => attack = true,
+                "benign:" => attack = false,
+                _ => return attack && l.contains('{'),
+            }
+            false
+        })
+    }
+
+    /// Whether `path` is `of` or below it. A part that is `*` is any one.
+    fn is_in(path: &str, of: &std::path::Path) -> bool {
+        let of = of.to_string_lossy();
+        let mut is = path.split(['/', '\\']);
+        let same = |p: &str| {
+            is.next()
+                .is_some_and(|i| p == "*" || p.eq_ignore_ascii_case(i))
+        };
+        of.split(['/', '\\']).all(same)
+    }
+
+    /// A rule about something that no agent sends looks as if it watched and
+    /// does not.
+    #[test]
+    fn our_rules_are_about_what_an_agent_sends_by_itself() {
+        let Ok(c) = with(&[]) else {
+            assert!(with(&[]).is_ok(), "the defaults cannot be used");
+            return;
+        };
+        let scope = c.integrity.unwrap_or_default();
+        let mut seen = [0; 3];
+        for l in attacks(include_str!("../../../rules/integrity.yml")) {
+            let Some(path) = value(l, "file.path") else {
+                continue;
+            };
+            if path.starts_with("C:") == cfg!(windows) {
+                seen[0] += 1;
+                let some = scope.paths.iter().any(|p| is_in(path, p));
+                assert!(some, "{path} is not checked");
+            }
+        }
+        for l in attacks(include_str!("../../../rules/registry.yml")) {
+            let path = value(l, "registry.path").unwrap_or_default();
+            let (key, name) = path.rsplit_once('\\').unwrap_or_default();
+            let usual = registry::USUAL.iter().flat_map(|p| p.parse::<Pattern>());
+            seen[1] += 1;
+            assert!(
+                usual.into_iter().any(|p| p.covers(key, name)),
+                "{path} is not checked"
+            );
+        }
+        for l in attacks(include_str!("../../../rules/windows.yml")) {
+            seen[2] += 1;
+            if !cfg!(windows) {
+                continue;
+            }
+            let log = value(l, "Channel").unwrap_or_default();
+            let id = value(l, "EventID")
+                .and_then(|i| i.parse().ok())
+                .unwrap_or(0);
+            let read = c.logs.iter().find(|l| l.name == log);
+            assert!(
+                read.is_some_and(|l| !l.skip.contains(&id)),
+                "{log} {id} is not read"
+            );
+        }
+        assert!(seen[0] > 9 && seen[1] > 20 && seen[2] > 50, "{seen:?}");
     }
 
     #[test]

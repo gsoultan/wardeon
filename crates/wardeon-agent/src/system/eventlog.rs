@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use wardeon_agent::say;
 use wardeon_agent::tail::Start;
-use wardeon_agent::winlog::{Place, Reader};
 use wardeon_core::Limits;
+use wardeon_core::winlog::{Place, Reader};
 use wardeon_windows::eventlog::{self, From, Log};
 
 use crate::config::Config;

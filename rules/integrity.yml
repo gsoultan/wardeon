@@ -114,9 +114,11 @@ logsource:
 detection:
   file:
     file.path: /etc/ssh/sshd_config
+  windows:
+    file.path|endswith: '\ProgramData\ssh\sshd_config'
   folder:
     file.path|startswith: /etc/ssh/sshd_config.d/
-  condition: file or folder
+  condition: file or folder or windows
 wardeon:
   group-by: [host.name, file.path]
   tests:
@@ -125,17 +127,20 @@ wardeon:
         fields: {event.action: modified, file.path: /etc/ssh/sshd_config, file.type: file, file.mode: '0644', file.changed: content}
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /etc/ssh/sshd_config.d/10-root.conf, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\ProgramData\ssh\sshd_config', file.type: file, file.changed: content}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /etc/ssh/ssh_config, file.type: file, file.mode: '0644', file.changed: content}
 ---
-title: SSH key of root changed
+title: SSH key of root or the administrators changed
 id: 0c4112ea-f6f1-490e-a9b5-d1ab8bfc6166
 status: stable
 level: high
 description: >-
-  The keys that let someone sign in as root changed. A key added here gives
-  lasting access that no change of password ends.
+  The keys that let someone sign in as root, or as any administrator of a
+  Windows host, changed. A key added here gives lasting access that no change
+  of password ends.
 tags: [attack.persistence, attack.t1098.004]
 falsepositives:
   - An administrator who added or removed a key, or a tool that manages them
@@ -147,15 +152,19 @@ detection:
     file.path:
       - /root/.ssh/authorized_keys
       - /root/.ssh/authorized_keys2
+  windows:
+    file.path|endswith: '\ProgramData\ssh\administrators_authorized_keys'
   gone:
     event.action: deleted
-  condition: selection and not gone
+  condition: (selection or windows) and not gone
 wardeon:
   group-by: [host.name, file.path]
   tests:
     attack:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /root/.ssh/authorized_keys, file.type: file, file.mode: '0600', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\ProgramData\ssh\administrators_authorized_keys', file.type: file}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /root/.ssh/known_hosts, file.type: file, file.mode: '0600', file.changed: content}
@@ -181,6 +190,8 @@ detection:
     file.path|endswith:
       - /.ssh/authorized_keys
       - /.ssh/authorized_keys2
+      - '\.ssh\authorized_keys'
+      - '\.ssh\authorized_keys2'
   root:
     file.path|startswith: /root/
   gone:
@@ -194,6 +205,8 @@ wardeon:
         fields: {event.action: created, file.path: /home/bob/.ssh/authorized_keys, file.type: file, file.mode: '0600'}
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /home/eve/.ssh/authorized_keys2, file.type: file, file.mode: '0600', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Users\bob\.ssh\authorized_keys', file.type: file}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /root/.ssh/authorized_keys, file.type: file, file.mode: '0600', file.changed: content}
@@ -205,11 +218,12 @@ id: 52e053e3-64e0-4be0-8ab4-11118399c473
 status: stable
 level: medium
 description: >-
-  A file of cron was added or changed. It is one of the most used ways to
-  stay on a host, for miners above all. Look at the command in it.
-tags: [attack.persistence, attack.execution, attack.t1053.003]
+  A file of cron, or a scheduled task of Windows, was added or changed. It is
+  one of the most used ways to stay on a host, for miners above all. Look at
+  the command in it.
+tags: [attack.persistence, attack.execution, attack.t1053.003, attack.t1053.005]
 falsepositives:
-  - A package that brings a schedule of its own, or an administrator
+  - A program that brings a schedule of its own, an update of Windows, or an administrator
 logsource:
   product: wardeon
   service: integrity
@@ -220,11 +234,16 @@ detection:
       - /etc/anacrontab
       - /var/spool/cron/
     file.type: file
+  windows:
+    file.path|contains:
+      - '\System32\Tasks\'
+      - '\Windows\Tasks\'
+    file.type: file
   gone:
     event.action:
       - deleted
       - attributes-modified
-  condition: selection and not gone
+  condition: (selection or windows) and not gone
 wardeon:
   group-by: [host.name]
   tests:
@@ -233,7 +252,11 @@ wardeon:
         fields: {event.action: created, file.path: /var/spool/cron/crontabs/www-data, file.type: file, file.mode: '0600'}
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /etc/crontab, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Windows\System32\Tasks\Updater', file.type: file}
     benign:
+      - source: wardeon.integrity
+        fields: {event.action: deleted, file.path: 'C:\Windows\System32\Tasks\Updater', file.type: file}
       - source: wardeon.integrity
         fields: {event.action: deleted, file.path: /etc/cron.d/backup, file.type: file, file.mode: '0644'}
       - source: wardeon.integrity
@@ -281,9 +304,9 @@ id: b00e6774-c1ed-4855-bae0-a255014d8de5
 status: stable
 level: medium
 description: >-
-  These files run when the host starts or when anyone signs in, root as
-  well.
-tags: [attack.persistence, attack.t1037.004, attack.t1546.004]
+  These files run when the host starts or when anyone signs in, root and
+  administrators as well, or each time PowerShell starts.
+tags: [attack.persistence, attack.t1037.004, attack.t1546.004, attack.t1547.001, attack.t1546.013, attack.t1037.003]
 falsepositives:
   - A package being installed or updated, or an administrator
 logsource:
@@ -299,11 +322,23 @@ detection:
       - /etc/environment
       - /etc/update-motd.d/
     file.type: file
+  windows:
+    file.path|contains:
+      - '\Start Menu\Programs\Startup\'
+      - '\GroupPolicy\Machine\Scripts\'
+      - '\GroupPolicy\User\Scripts\'
+    file.type: file
+  powershell:
+    file.path|endswith: [profile.ps1]
+    file.path|contains: PowerShell
   gone:
     event.action:
       - deleted
       - attributes-modified
-  condition: selection and not gone
+  # Windows has one of these in each such folder.
+  own:
+    file.path|endswith: '\desktop.ini'
+  condition: (selection or windows or powershell) and not (gone or own)
 wardeon:
   group-by: [host.name]
   tests:
@@ -312,7 +347,13 @@ wardeon:
         fields: {event.action: created, file.path: /etc/rc.local, file.type: file, file.mode: '0755'}
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /etc/profile.d/lang.sh, file.type: file, file.mode: '0644'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Users\bob\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\a.lnk', file.type: file}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\Windows\System32\WindowsPowerShell\v1.0\profile.ps1', file.type: file, file.changed: content}
     benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Users\bob\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\desktop.ini', file.type: file}
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /etc/rc0.d/K01nginx, file.type: symlink, file.mode: '0777'}
       - source: wardeon.integrity
@@ -420,11 +461,17 @@ detection:
       - /sbin/
       - /boot/
     file.type: file
+  windows:
+    file.path|contains:
+      - '\System32\'
+      - '\Windows\explorer.exe'
+    file.path|endswith: [.exe, .sys, .dll]
+    file.type: file
   what:
     event.action:
       - modified
       - deleted
-  condition: where and what
+  condition: (where or windows) and what
 wardeon:
   group-by: [host.name]
   tests:
@@ -433,18 +480,23 @@ wardeon:
         fields: {event.action: modified, file.path: /usr/bin/ls, file.type: file, file.mode: '0755', file.changed: content}
       - source: wardeon.integrity
         fields: {event.action: deleted, file.path: /usr/sbin/auditd, file.type: file, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\Windows\System32\sethc.exe', file.type: file, file.changed: content}
     benign:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\Windows\System32\drivers\etc\hosts', file.type: file, file.changed: content}
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /usr/bin/htop, file.type: file, file.mode: '0755'}
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /etc/hosts, file.type: file, file.mode: '0644', file.changed: content}
 ---
-title: A new system program
+title: A new system program or driver
 id: e6952d2d-0860-49b1-acc8-0ef3491b6570
 status: stable
 level: low
 description: >-
-  Programs that were not there before appeared where the host keeps its own.
+  Programs, or drivers of Windows, that were not there before appeared where
+  the host keeps its own.
 tags: [attack.persistence, attack.t1105]
 falsepositives:
   - A package being installed or updated
@@ -461,15 +513,21 @@ detection:
       - /bin/
       - /sbin/
     file.type: file
+  windows:
+    file.path|contains: '\System32\'
+    file.path|endswith: [.exe, .sys, .dll]
+    file.type: file
   what:
     event.action: created
-  condition: where and what
+  condition: (where or windows) and what
 wardeon:
   group-by: [host.name]
   tests:
     attack:
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /usr/local/bin/kworkerds, file.type: file, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Windows\System32\drivers\evil.sys', file.type: file}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /usr/bin/ls, file.type: file, file.mode: '0755', file.changed: content}
@@ -530,15 +588,19 @@ detection:
     file.path:
       - /etc/hosts
       - /etc/nsswitch.conf
+  windows:
+    file.path|endswith: '\System32\drivers\etc\hosts'
   gone:
     event.action: attributes-modified
-  condition: selection and not gone
+  condition: (selection or windows) and not gone
 wardeon:
   group-by: [host.name, file.path]
   tests:
     attack:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /etc/hosts, file.type: file, file.mode: '0644', file.changed: content}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\Windows\System32\drivers\etc\hosts', file.type: file, file.changed: content}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /etc/hosts.allow, file.type: file, file.mode: '0644', file.changed: content}
@@ -601,7 +663,11 @@ detection:
       - /usr/bin/wardeon-
       - /usr/lib/systemd/system/wardeon-
       - /etc/systemd/system/wardeon-
-  condition: selection
+  windows:
+    file.path|contains:
+      - '\Program Files\Wardeon\'
+      - '\ProgramData\Wardeon\agent.env'
+  condition: selection or windows
 wardeon:
   group-by: [host.name]
   tests:
@@ -610,6 +676,8 @@ wardeon:
         fields: {event.action: modified, file.path: /etc/wardeon/agent.env, file.type: file, file.mode: '0640', file.changed: content}
       - source: wardeon.integrity
         fields: {event.action: created, file.path: /etc/systemd/system/wardeon-agent.service.d, file.type: dir, file.mode: '0755'}
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\ProgramData\Wardeon\agent.env', file.type: file, file.changed: content}
     benign:
       - source: wardeon.integrity
         fields: {event.action: modified, file.path: /usr/bin/gateon, file.type: file, file.mode: '0755', file.changed: content}
@@ -652,8 +720,8 @@ id: 3dd6de85-b537-4792-ac45-249c9fc04036
 status: stable
 level: low
 description: >-
-  The agent had no record of what the files on this host were like, and made
-  one. That is so the first time it runs and after its list of paths
+  The agent had no record of what the files on this host, or the values in
+  its registry, were like, and made one. That is so the first time it runs and after its list of paths
   changes. At any other time somebody deleted the record, and what they
   changed before is in the new one.
 tags: [attack.defense-evasion, attack.t1070.004]
@@ -676,13 +744,14 @@ wardeon:
       - source: wardeon.integrity
         fields: {event.action: not-checked, file.count: '12'}
 ---
-title: Some files are not checked
+title: Some files or values of the registry are not checked
 id: a029d085-0185-47a3-825c-2b69d71ac3c0
 status: stable
 level: low
 description: >-
-  There are more files than an agent keeps track of, for the host or for one
-  user. Shorten its list of paths, or look at who has so many files.
+  There are more files, or more values in the registry, than an agent keeps
+  track of, for the host or for one user. Shorten its list of paths, or look
+  at who has so many.
 tags: [attack.defense-evasion, attack.t1562.001]
 falsepositives:
   - A list of paths with too much below it
@@ -699,6 +768,40 @@ wardeon:
     attack:
       - source: wardeon.integrity
         fields: {event.action: not-checked, file.count: '12'}
+      - source: wardeon.integrity
+        message: 'Not all of the registry is checked: there are more values than an agent keeps track of'
+        fields: {event.action: not-checked}
     benign:
       - source: wardeon.integrity
         fields: {event.action: baseline, file.count: '3226'}
+---
+title: Settings of IIS changed
+id: 16532787-95b2-47f5-8a9c-a50ca9fde1b7
+status: stable
+level: medium
+description: >-
+  Which sites the web server of Windows has, where their files are, and which
+  modules see each request is in these files. A module added here reads every
+  password that is sent to a site.
+tags: [attack.persistence, attack.t1505.004]
+falsepositives:
+  - An administrator who changed a site, or a program that brings one
+logsource:
+  product: wardeon
+  service: integrity
+detection:
+  selection:
+    file.path|contains: '\inetsrv\config\'
+    file.path|endswith: .config
+  gone:
+    event.action: attributes-modified
+  condition: selection and not gone
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        fields: {event.action: modified, file.path: 'C:\Windows\System32\inetsrv\config\applicationHost.config', file.type: file, file.changed: content}
+    benign:
+      - source: wardeon.integrity
+        fields: {event.action: created, file.path: 'C:\Windows\System32\inetsrv\config\schema\x.xml', file.type: file}
