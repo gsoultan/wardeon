@@ -8,11 +8,11 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
 or a value in the registry that matters changes, syslog from firewalls, routers
-and switches, storage and search in TalusDB, detection with Sigma rules (172
-come with it), alerts that show what they are based on and go to Telegram,
-email and webhooks, and a console for all of it. People sign in, each agent has
-a key of its own, and both can use TLS. The hub and the agents update
-themselves from signed releases.
+and switches, events that containers and programs send over HTTP, storage and
+search in TalusDB, detection with Sigma rules (172 come with it), alerts that
+show what they are based on and go to Telegram, email and webhooks, and a
+console for all of it. People sign in, each agent has a key of its own, and both
+can use TLS. The hub and the agents update themselves from signed releases.
 
 ## Parts
 
@@ -136,6 +136,48 @@ events are then of the hosts its lines name.
 Over UDP a line is lost when the hub cannot read it in time. Wardeon counts
 those and raises an alert. If that happens in everyday use, send over TCP, or
 give the system more room with `net.core.rmem_default` in `/etc/sysctl.d`.
+
+### Containers, functions and your own programs
+
+What can send JSON over HTTP needs no agent. Add it on the Agents page, which
+gives a key, and have it send to the hub:
+
+    curl https://siem.example.com/intake -H "Authorization: Bearer KEY" \
+      -d '{"service":"shop","level":"warning","message":"login failed","user":"ann","client_ip":"203.0.113.9"}'
+
+One object, many after another, a list of them, or plain lines: all are taken,
+packed with gzip or not, up to 4 MiB at once. Time, host, level, program, user
+and addresses are recognised by the names that common loggers give them, and
+fields of ECS are kept as they are. Every other field can be searched for by its
+own name. If the message is a line that Wardeon knows, such as one of a web
+server, it is read as that.
+
+Containers of Docker send their output themselves, each under its name:
+
+    docker run --log-driver=splunk --log-opt splunk-url=https://siem.example.com \
+      --log-opt splunk-token=KEY --log-opt tag={{.Name}} ...
+
+Fluent Bit:
+
+    [OUTPUT]
+        Name    http
+        Match   *
+        Host    siem.example.com
+        Port    443
+        Tls     On
+        Uri     /intake
+        Format  json
+        Header  Authorization Bearer KEY
+
+| Address | Takes |
+| :--- | :--- |
+| `/intake` | JSON in any shape, and lines |
+| `/gelf` | Graylog's GELF, from its libraries for most languages |
+| `/services/collector`, `/services/collector/raw` | What Splunk's HTTP Event Collector takes. Anything that can send there can send here |
+
+The answer is 200, or 202 for GELF, once the events are stored. 503 means to
+send them again later. Give each program a key of its own: then each has its
+name on the Agents page, and one that was given away can be taken back alone.
 
 ## Notifications
 

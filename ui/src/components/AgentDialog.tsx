@@ -8,7 +8,7 @@ import { Code as Status } from '@connectrpc/connect'
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { agentSettings, isLoopback, MAX_NAME, nameProblem, RELEASES, windowsInstall } from '../lib/agents'
+import { agentSettings, isLoopback, MAX_NAME, nameProblem, programLine, RELEASES, windowsInstall } from '../lib/agents'
 import { agents, call, hub } from '../lib/hub'
 
 /** What the Agents page is asked to do, and to which agent. */
@@ -56,7 +56,7 @@ function Add({ close }: { close: () => void }) {
           {(field) => (
             <TextInput
               label="Name"
-              description="The host's name, or the name a Gateon gateway sends its events under. Its events carry this name."
+              description="The name of the host or program, or the one a Gateon gateway sends its events under. Its events carry this name."
               placeholder="web-01"
               autoComplete="off"
               spellCheck={false}
@@ -109,16 +109,20 @@ function Remove({ name, close }: { name: string; close: () => void }) {
   )
 }
 
-/** What the host of an agent runs. */
-type System = 'linux' | 'windows'
+/** What the host of an agent runs, or a program that sends by itself. */
+type System = 'linux' | 'windows' | 'program'
 
 const SYSTEMS: { value: System; label: string }[] = [
   { value: 'linux', label: 'Linux' },
   { value: 'windows', label: 'Windows' },
+  { value: 'program', label: 'Program' },
 ]
 
 /** How to have Windows write down more than it does by itself. */
 const WINDOWS_LOGS = 'https://github.com/gsoultan/wardeon#windows'
+
+/** How what is not ours sends its events. */
+const PROGRAMS = 'https://github.com/gsoultan/wardeon#containers-functions-and-your-own-programs'
 
 /** Where its settings are, and what has it read them again. */
 const SETTINGS = {
@@ -136,16 +140,17 @@ function Key({ name, value, isNew = false, close }: { name: string; value: strin
   const origin = window.location.origin
   const installs = isNew && system === 'windows'
   const waits = installs && status.isPending
-  const lines = installs ? windowsInstall(status.data?.version ?? 'VERSION', origin, name, value) : agentSettings(origin, name, value)
-  const { file, restart } = SETTINGS[system]
+  const lines = installs ? windowsInstall(status.data?.version ?? 'VERSION', origin, name, value) : system === 'program' ? programLine(origin, value) : agentSettings(origin, name, value)
 
   return (
     <Stack gap="md">
-      <SegmentedControl aria-label="System of the host" fullWidth value={system} onChange={(v) => setSystem(v as System)} data={SYSTEMS} />
+      <SegmentedControl aria-label="What sends the events" fullWidth value={system} onChange={(v) => setSystem(v as System)} data={SYSTEMS} />
       {installs ? (
         <Text>Run this line on <Text span fw={600}>{name}</Text> as an administrator. It downloads the installer from <Anchor href={RELEASES} target="_blank" rel="noreferrer">Wardeon's releases</Anchor>; on a host without internet, put the path of a copy in place of the installer's address. Then have Windows <Anchor href={WINDOWS_LOGS} target="_blank" rel="noreferrer">write down which programs are started</Anchor>, which many rules look at.</Text>
+      ) : system === 'program' ? (
+        <Text>This line sends one event as <Text span fw={600}>{name}</Text>, to try it. Have the program send its own to the same address, as JSON and with the same header. See <Anchor href={PROGRAMS} target="_blank" rel="noreferrer">how to set up Docker, Fluent Bit, and programs made for Splunk or Graylog</Anchor>.</Text>
       ) : (
-        <Text>Put these lines in <Code>{file}</Code> on <Text span fw={600}>{name}</Text>, then run <Code>{restart}</Code> there{system === 'windows' && ', in PowerShell as an administrator'}. For Gateon, use the same address, name and key.</Text>
+        <Text>Put these lines in <Code>{SETTINGS[system].file}</Code> on <Text span fw={600}>{name}</Text>, then run <Code>{SETTINGS[system].restart}</Code> there{system === 'windows' && ', in PowerShell as an administrator'}. For Gateon, use the same address, name and key.</Text>
       )}
       {waits ? (
         <Group gap="xs" role="status"><Loader size="xs" /><Text>Asking the hub for its version…</Text></Group>
@@ -161,10 +166,10 @@ function Key({ name, value, isNew = false, close }: { name: string; value: strin
       {isLoopback(origin) && (
         <Alert color="yellow" title="Only this computer reaches that address">On any other host, put the address at which it reaches the hub.</Alert>
       )}
-      <Alert color="gray" title="The key is not shown again">The hub keeps only a hash of it. If it is lost, give the agent another one.</Alert>
+      <Alert color="gray" title="The key is not shown again">The hub keeps only a hash of it. If it is lost, replace it on the Agents page.</Alert>
       <Group justify="flex-end">
         <CopyButton value={lines}>
-          {({ copied, copy }) => <Button variant="default" disabled={waits} onClick={copy}>{copied ? 'Copied' : installs ? 'Copy the line' : 'Copy the lines'}</Button>}
+          {({ copied, copy }) => <Button variant="default" disabled={waits} onClick={copy}>{copied ? 'Copied' : installs || system === 'program' ? 'Copy the line' : 'Copy the lines'}</Button>}
         </CopyButton>
         <Button onClick={close}>I have the key</Button>
       </Group>

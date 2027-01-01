@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from 'bun:test'
-import { agentSettings, isLoopback, nameProblem, windowsInstall } from './agents'
+import { agentSettings, isLoopback, nameProblem, programLine, windowsInstall } from './agents'
 
 test('a name is what the hub takes, and nothing that needs quoting', () => {
   for (const name of ['web-01', 'gateon@edge-1', 'db_2.example.com:1+x', 'a'.repeat(128)]) expect(nameProblem(name)).toBeUndefined()
@@ -18,6 +18,12 @@ test('a Windows host gets its agent and the settings with one line', () => {
   expect(windowsInstall('0.2.1', 'https://hub.example.com', 'web-01', 'wardeon_agent_1')).toBe(
     'msiexec /i https://github.com/gsoultan/wardeon/releases/download/v0.2.1/wardeon-agent_0.2.1_amd64.msi /qb ' +
       'WARDEON_AGENT_HUB=https://hub.example.com WARDEON_AGENT_NAME=web-01 WARDEON_AGENT_KEY=wardeon_agent_1',
+  )
+})
+
+test('a program is tried with one line', () => {
+  expect(programLine('https://hub.example.com', 'wardeon_agent_1')).toBe(
+    `curl https://hub.example.com/intake -H "Authorization: Bearer wardeon_agent_1" -d '{"service":"test","message":"It works"}'`,
   )
 })
 

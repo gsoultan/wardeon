@@ -13,7 +13,7 @@ access). The product requirements are in the Wardeon PRD; decisions live in
 | :--- | :--- | :--- |
 | Async runtime | [kinetio](https://github.com/gsoultan/kinetio) | tokio, async-std, smol |
 | HTTP, gRPC, WebSocket | [kinetio-http](https://github.com/gsoultan/kinetio-http) | hyper, axum, tonic, reqwest |
-| API | Connect RPC v2 from `proto/`: kinetio-http-build for the hub, protoc-gen-es with `@connectrpc/connect` v2 for the console (`bun run proto`) | REST handlers written by hand, a proxy in between |
+| API | Connect RPC v2 from `proto/`: kinetio-http-build for the hub, protoc-gen-es with `@connectrpc/connect` v2 for the console (`bun run proto`) | REST handlers written by hand, a proxy in between. What programs send events to in formats fixed by others (`intake.rs`, ADR 0018) is no API |
 | Event storage | [TalusDB](https://github.com/gsoultan/talusdb) | OpenSearch, Elasticsearch, ClickHouse |
 | Postgres and Redis | [dbio](https://github.com/gsoultan/dbio) | sqlx, tokio-postgres, redis-rs |
 | Console | TypeScript 7, React 19, Mantine 9, Vite, TanStack Query, Form and Router, Zustand, Tailwind CSS 4, Bun | another UI kit, npm or yarn |

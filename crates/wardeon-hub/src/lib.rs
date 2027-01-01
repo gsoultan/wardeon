@@ -28,6 +28,7 @@ mod exceptions;
 mod exceptions_api;
 mod factor;
 mod ingest;
+mod intake;
 mod notify;
 mod notify_api;
 mod outside;
@@ -58,6 +59,7 @@ use api::Api;
 pub use cli::{HELP, run as command};
 pub use config::{Settings, TlsFiles};
 use door::Door;
+use intake::Intake;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, DeviceServiceServer,
     ExceptionServiceServer, HubServiceServer, NotificationServiceServer, PackageServiceServer,
@@ -171,6 +173,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
         }
     };
     let api = Api::new(Arc::clone(&shared), Arc::clone(&access), ingest.clone());
+    let intake = Intake::new(&ingest, &access);
     let served = server.serve(move |core| {
         // Called once the core listens.
         if core == 0
@@ -181,7 +184,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
         let plain = Router::new()
             .route("/healthz", get(healthz))
             .fallback(console::serve);
-        Routes::new()
+        let services = Routes::new()
             .max_message_size(MAX_MESSAGE_BYTES)
             .add_service(Guard::new(HubServiceServer(api.clone()), &access))
             .add_service(Guard::new(DetectionServiceServer(api.clone()), &access))
@@ -193,7 +196,8 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
             .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
-            .fallback(plain)
+            .fallback(plain);
+        intake.before(services)
     });
     // The lines that wait are stored before the thread that stores ends.
     if let Some(d) = devices {
