@@ -176,6 +176,54 @@ impl Host {
         }
     }
 
+    /// Waits until the hub has every part of what is on this host, and looks
+    /// whether the service saw there what only it can see.
+    fn has_all(&self) {
+        let began = Instant::now();
+        let parts = loop {
+            let parts = self.offers.lock().unwrap().inventory.clone();
+            if (1..=6).all(|part| parts.iter().any(|(p, _)| *p == part)) {
+                break parts;
+            }
+            let came: Vec<u32> = parts.iter().map(|(p, _)| *p).collect();
+            assert!(began.elapsed() < LONG, "only these came: {came:?}");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        for (part, bytes) in &parts {
+            println!("part {part} of the inventory: {} bytes", bytes.len());
+        }
+        println!("all of it after {:?}", began.elapsed());
+        if eventlog::is_wine() {
+            return;
+        }
+        // The numbers are those of the parts.
+        for (part, what) in [
+            (1, "Windows"),
+            (2, "Ethernet"),
+            (3, "Wardeon"),
+            (3, "Cumulative Update"),
+            (4, "svchost.exe ("),
+            (5, r"C:\Windows\system32\svchost.exe -k"),
+            (6, "Administrators"),
+        ] {
+            let has = |bytes: &[u8]| {
+                let found = bytes.windows(what.len());
+                found
+                    .into_iter()
+                    .any(|w| w.eq_ignore_ascii_case(what.as_bytes()))
+            };
+            let all = parts.iter().filter(|(p, _)| *p == part);
+            assert!(all.into_iter().any(|(_, b)| has(b)), "no {what} in {part}");
+        }
+        let ask = "Get-Process wardeon-agent | Format-List CPU, WorkingSet64, \
+                   PrivateMemorySize64, PeakWorkingSet64";
+        let done = Command::new("powershell")
+            .args(["-NoProfile", "-Command", ask])
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&done.stdout).trim());
+    }
+
     /// Waits for what comes of an update.
     fn report(&mut self) -> Report {
         let (began, at) = (Instant::now(), command::report_of(AGENT));
@@ -281,6 +329,7 @@ fn an_agent_is_installed_updated_and_removed() {
     host.hears(FIRST);
     // It has to know what the files and the registry were like before.
     host.hears_all(vec!["files and folders".into(), "of the registry".into()]);
+    host.has_all();
     assert_eq!(listed(), FIRST);
     assert_eq!(service().program().unwrap(), program());
     if !eventlog::is_wine() {
