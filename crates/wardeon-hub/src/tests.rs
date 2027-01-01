@@ -1098,6 +1098,8 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "ListOwners",
             "RefreshHost",
             "CheckVulnerabilities",
+            "StartAction",
+            "EndAction",
         ];
         let works = works.contains(&method.as_str());
         let changes = [
@@ -1120,6 +1122,7 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "RemoveDevice",
             "AcceptRisk",
             "RemoveAcceptedRisk",
+            "DecideAction",
         ];
         let changes = changes.contains(&method.as_str());
         assert_eq!(denied(&eve), changes || works, "{path}");

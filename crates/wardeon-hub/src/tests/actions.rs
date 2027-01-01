@@ -183,7 +183,8 @@ fn an_administrator_decides_what_an_analyst_may_not() {
             name: "web-01".into(),
         };
         let _: pb::RemoveAgentResponse = hub.call(REMOVE, &gone.encode_to_vec()).unwrap();
-        assert!(waits.join().unwrap().is_err());
+        let e = waits.join().unwrap().unwrap_err();
+        assert!(e.contains("this agent was removed"), "{e}");
     });
     assert!(hub.responders().is_empty());
 }

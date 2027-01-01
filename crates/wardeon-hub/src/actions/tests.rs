@@ -222,6 +222,29 @@ fn nothing_waits_for_ever() {
 
 type Change<'a> = &'a dyn Fn(&mut StartActionRequest);
 
+/// A failure that is gone from the page at once looks like a success.
+#[test]
+fn what_was_not_done_is_shown_for_a_day() {
+    let day = 86_400 * SECOND;
+    let of = |state| Action {
+        state,
+        changed_unix_nanos: NOW,
+        ..Action::default()
+    };
+    for (state, soon, later) in [
+        (State::Failed, true, false),
+        (State::Dropped, true, false),
+        (State::InForce, true, true),
+        (State::Done, false, false),
+        (State::Ended, false, false),
+        (State::Declined, false, false),
+    ] {
+        let a = of(state);
+        let seen = (concerns(&a, NOW + day - 1), concerns(&a, NOW + day));
+        assert_eq!(seen, (soon, later), "{state:?}");
+    }
+}
+
 #[test]
 fn what_makes_no_sense_is_refused() {
     let dir = Dir::new();

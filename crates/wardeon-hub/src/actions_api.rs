@@ -97,10 +97,15 @@ impl ResponseService for Api {
                 return Ok(res);
             }
             desk.watch();
-            match call
+            let over = call
                 .over(until.saturating_duration_since(Instant::now()))
-                .await
-            {
+                .await;
+            // First, for the desk forgets one that is removed as it does one
+            // that is replaced.
+            if self.access.agent(&ctx).is_err() {
+                return Err(Status::unauthenticated("this agent was removed"));
+            }
+            match over {
                 // Nothing if the hub stops, or somebody took it back.
                 Over::Woken => {}
                 Over::Late => return Ok(res),
@@ -110,9 +115,6 @@ impl ResponseService for Api {
                     ));
                 }
             }
-            if self.access.agent(&ctx).is_err() {
-                return Err(Status::unauthenticated("this agent was removed"));
-            }
         }
     }
 
@@ -121,8 +123,10 @@ impl ResponseService for Api {
         _ctx: Context<'_>,
         req: ListActionsRequest,
     ) -> Result<ListActionsResponse, Status> {
-        let (all, waiting) = self.shared.actions.all(now(), |a| {
-            (req.host.is_empty() || a.host == req.host) && (!req.current || actions::is_current(a))
+        let now = now();
+        let (all, waiting) = self.shared.actions.all(now, |a| {
+            (req.host.is_empty() || a.host == req.host)
+                && (!req.current || actions::concerns(a, now))
         });
         let total = count(all.len());
         let skip = usize::try_from(req.offset).unwrap_or(usize::MAX);

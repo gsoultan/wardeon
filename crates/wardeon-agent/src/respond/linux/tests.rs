@@ -471,6 +471,18 @@ fn there_is_never_more_in_force_than_the_most() {
     assert_eq!(a.stands.len(), standing::MAX);
 }
 
+/// The folder was missing, and whoever looked was told of a file that is not
+/// there and not that nothing is in force.
+#[test]
+fn a_host_that_never_did_anything_has_nothing_in_force() {
+    let h = Host::new("never");
+    fs::remove_dir(h.root.join("state")).unwrap();
+    let none = "nothing is blocked, locked or cut off\n";
+    assert_eq!(h.helper().list(NOW).unwrap(), none);
+    h.helper().undo().unwrap();
+    assert!(h.told().is_empty());
+}
+
 #[test]
 fn a_person_can_see_and_undo_it_all() {
     let h = Host::new("undo");

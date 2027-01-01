@@ -381,8 +381,12 @@ pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io
     eventlog::spawn(Arc::clone(shared), config, state)
 }
 
-/// Nothing: the settings allow nothing here yet.
-pub fn respond(_: &Channel, _: &Config) {}
+/// Nothing yet, and says so to whoever allows it.
+pub fn respond(_: &Channel, config: &Config) {
+    if !config.respond.kinds.is_empty() {
+        say!("the hub cannot act on Windows yet; WARDEON_AGENT_RESPOND does nothing here");
+    }
+}
 
 /// Begins to tell the hub what is on this host, if it is to. What is given
 /// asks for all of it at once.

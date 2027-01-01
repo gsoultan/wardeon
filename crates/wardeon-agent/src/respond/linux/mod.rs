@@ -147,6 +147,11 @@ impl<T: Tools> Helper<T> {
     /// # Errors
     /// If nobody knows.
     pub fn list(&self, now: i64) -> io::Result<String> {
+        const NOTHING: &str = "nothing is blocked, locked or cut off\n";
+        // The folder comes with the first thing the hub asks for.
+        if !self.dir.try_exists()? {
+            return Ok(NOTHING.into());
+        }
         let all = Standing::open(&self.dir)?;
         let lines = all.list().iter().filter(|s| s.until > now);
         let lines = lines.filter_map(|s| {
@@ -155,7 +160,7 @@ impl<T: Tools> Helper<T> {
         });
         let text: String = lines.collect();
         Ok(if text.is_empty() {
-            "nothing is blocked, locked or cut off\n".into()
+            NOTHING.into()
         } else {
             text
         })
@@ -166,6 +171,9 @@ impl<T: Tools> Helper<T> {
     /// # Errors
     /// If some of it could not be undone.
     pub fn undo(&self) -> io::Result<()> {
+        if !self.dir.try_exists()? {
+            return Ok(());
+        }
         let mut all = Standing::open(&self.dir)?;
         let gone = all.take(|_| true);
         let opened = self.release(&all, &gone);

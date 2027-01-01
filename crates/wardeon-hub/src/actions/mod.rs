@@ -95,6 +95,14 @@ pub fn is_current(a: &Action) -> bool {
     matches!(a.state, Waiting | Asked | InForce | Ending)
 }
 
+/// Whether somebody who looks at `now` has to see it: what is not over, and
+/// for a day what a host did not do, for whoever asked may think it did.
+pub fn concerns(a: &Action, now: i64) -> bool {
+    const DAY: i64 = 86_400_000_000_000;
+    let undone = matches!(a.state, State::Failed | State::Dropped);
+    is_current(a) || (undone && now.saturating_sub(a.changed_unix_nanos) < DAY)
+}
+
 /// What `a` is, after "asked to" or "could not".
 pub fn what(a: &Action) -> String {
     let on = &a.host;

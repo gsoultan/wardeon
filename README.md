@@ -22,7 +22,7 @@ can use TLS. The hub and the agents update themselves from signed releases.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, what is on the host and how it is set up. Responses are to come |
+| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, what is on the host and how it is set up. On Linux it acts on the host too, if the host's owner lets it |
 | `wardeon-windows` | What the agent asks of Windows |
 | `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
 | `wardeon-vuln` | The list of known vulnerabilities, and which versions of a package have one |
@@ -401,6 +401,31 @@ back, and every change to them is itself an alert.
 [ADR 0016](doc/adr/0016-an-exception-holds-back-the-alert-and-not-the-event.md)
 says what an exception can and cannot cover.
 
+## Acting on a host
+
+From an alert, from the page of a host and on the Responses page the hub has a
+Linux host block an address, stop a process, lock an account, or cut itself off from
+all but the hub. Each host's owner has to allow it first, in `/etc/wardeon/agent.env`:
+
+    WARDEON_AGENT_RESPOND=all
+    WARDEON_AGENT_RESPOND_KEEP=198.51.100.0/24
+
+then `sudo systemctl restart wardeon-agent`. Instead of `all` it can be some of
+`block,stop,lock,isolate`. The second line names addresses that are never blocked and
+that still reach the host when it is cut off: put in where you administer it from.
+Blocking and cutting off need the package `nftables`.
+
+An analyst blocks an address alone. For all else an administrator has to agree. It is
+done about a second later and ends by itself after the time you choose, also if the hub
+is gone. The Responses page shows what is in force, and undoes it. So does the host
+itself:
+
+    sudo wardeon-agent respond --list
+    sudo wardeon-agent respond --undo
+
+[ADR 0024](doc/adr/0024-a-host-acts-on-what-the-hub-asks-if-its-owner-lets-it.md) says
+how it works, and what is refused whoever asks.
+
 ## Updates
 
 The hub looks for a new version once a day and raises an alert when one is
@@ -478,6 +503,8 @@ through it count for all its clients together.
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |
 | `WARDEON_AGENT_INVENTORY` | `on` | Whether to tell what is on the host |
+| `WARDEON_AGENT_RESPOND` | `off` | What the hub may have done here: `all`, or some of `block`, `stop`, `lock` and `isolate` with commas between them |
+| `WARDEON_AGENT_RESPOND_KEEP` | none | Addresses and networks that are never blocked, and that still reach the host when it is cut off |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
 | `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
