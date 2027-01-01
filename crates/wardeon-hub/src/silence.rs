@@ -81,13 +81,20 @@ struct Word {
 impl Seen {
     /// The agent called, as `client`. Says whether there is something to
     /// tell or to keep: it had not called before, or it was silent.
+    ///
+    /// Something else that has the key of an agent of ours is not it: what
+    /// collects logs on a host would hide that the agent there was stopped.
     pub fn called(&mut self, client: &str, at: i64, now: Instant) -> bool {
+        let ours = client.starts_with(AGENT);
+        if !ours && (self.due.is_some() || self.silent.is_some()) {
+            return false;
+        }
         (self.at, self.heard) = (at, Some(now));
         if self.client != client {
             client.clone_into(&mut self.client);
         }
         let was = self.due.is_some();
-        self.due = client.starts_with(AGENT).then(|| now + SILENT_AFTER);
+        self.due = ours.then(|| now + SILENT_AFTER);
         self.silent.is_some() || self.due.is_some() != was
     }
 
@@ -442,6 +449,24 @@ mod tests {
     }
 
     #[test]
+    fn what_else_has_its_key_does_not_hide_that_an_agent_is_silent() {
+        let start = Instant::now();
+        let mut s = Seen::default();
+        s.called("Fluent-Bit", SEC, start);
+        assert!(s.called(OURS, 2 * SEC, start), "from now on it is missed");
+        assert!(!s.called("Fluent-Bit", 170 * SEC, after(start, 170)));
+        let gone = s.word("a", after(start, 180)).unwrap();
+        assert_eq!((gone.back, gone.last), (false, 2 * SEC));
+        s.told(&gone, after(start, 180));
+        assert!(!s.called("Fluent-Bit", 190 * SEC, after(start, 190)));
+        assert_eq!(s.state(after(start, 190)), AgentState::Silent);
+        assert_eq!(s.word("a", after(start, 190)), None, "it is not back");
+        assert!(s.called(OURS, 200 * SEC, after(start, 200)));
+        assert!(s.word("a", after(start, 200)).unwrap().back);
+        assert_eq!(s.client, OURS);
+    }
+
+    #[test]
     fn an_agent_that_calls_while_its_silence_is_told_is_back() {
         let start = Instant::now();
         let mut s = Seen::default();
@@ -506,8 +531,11 @@ mod tests {
         let said = event(&gone[0]);
         let want = "The agent a has not called since the hub started";
         assert_eq!(said.message(), want);
-        // The one whose silence was told before is told to be back.
+        // The one whose silence was told before is told to be back, when it
+        // is the one that calls.
         let b = again.get_mut("b").unwrap();
+        assert!(!b.called("Fluent-Bit", 64 * SEC, start));
+        assert_eq!(b.word("b", start), None);
         assert!(b.called(OURS, 65 * SEC, start));
         let back = event(&b.word("b", start).unwrap());
         let want = "The agent b calls again, after 1 minute of silence";
