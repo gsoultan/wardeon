@@ -27,12 +27,11 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    DACL_SECURITY_INFORMATION, EqualSid, GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity,
-    GetSecurityDescriptorLength, GetSecurityDescriptorOwner, GetTokenInformation, IsWellKnownSid,
-    LookupAccountSidW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_QUALITY_OF_SERVICE, SecurityIdentification,
-    SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
-    WinLocalSystemSid,
+    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity,
+    GetSecurityDescriptorLength, GetSecurityDescriptorOwner, IsWellKnownSid,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    SECURITY_ATTRIBUTES, SECURITY_QUALITY_OF_SERVICE, SecurityIdentification, SetFileSecurityW,
+    WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -42,13 +41,12 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, READ_CONTROL, SYNCHRONIZE, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use crate::account::{self, Sid};
 use crate::wide::{EXACT, KERNEL, exact, narrow, wide};
-use crate::{Owned, check};
+use crate::{check, nanos};
 
-/// From 1601, where Windows begins to count, to 1970, in steps of 100 ns.
-const TO_1970: i64 = 116_444_736_000_000_000;
 /// The parts of a security descriptor that say who may do what: all but
 /// what is written down when somebody does.
 const SECURITY: u32 =
@@ -189,28 +187,10 @@ impl Security {
         if is(WinLocalSystemSid) || is(WinBuiltinAdministratorsSid) {
             return Ok(true);
         }
-        let mut token = null_mut();
-        // SAFETY: this process is always there, and Windows puts a handle at
-        // `token`, which is ours.
-        check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) })?;
-        let token = Owned(token);
-        // Room for the structure and the longest name (68 bytes) it leads to.
-        let mut me = [TOKEN_USER::default(); 8];
-        let mut needed = 0;
-        // SAFETY: the token is open, and there is as much room as is said.
-        check(unsafe {
-            GetTokenInformation(
-                token.0,
-                TokenUser,
-                me.as_mut_ptr().cast(),
-                u32::try_from(size_of_val(&me)).unwrap_or(0),
-                &raw mut needed,
-            )
-        })?;
-        // SAFETY: both lead to whole names, in buffers that are still there.
-        Ok(me
-            .first()
-            .is_some_and(|m| unsafe { EqualSid(sid, m.User.Sid) } != 0))
+        // SAFETY: this process is always there.
+        let me = unsafe { account::owner(GetCurrentProcess()) }?;
+        // SAFETY: as above.
+        Ok(unsafe { Sid::at(sid) } == Some(me))
     }
 
     fn owner(&self) -> Option<String> {
@@ -221,35 +201,14 @@ impl Security {
         if sid.is_null() {
             return None;
         }
-        // There are no longer names than these.
-        let (mut name, mut domain) = ([0u16; 257], [0u16; 257]);
-        let (mut a, mut b, mut kind) = (257, 257, 0);
-        // SAFETY: `sid` leads into the descriptor, which is still there, and
-        // both buffers have as much room as is said.
-        check(unsafe {
-            LookupAccountSidW(
-                null(),
-                sid,
-                name.as_mut_ptr(),
-                &raw mut a,
-                domain.as_mut_ptr(),
-                &raw mut b,
-                &raw mut kind,
-            )
-        })
-        .ok()?;
-        let [name, domain] = [name, domain].map(|b| narrow(&b).to_string_lossy().into_owned());
+        // SAFETY: `sid` leads into the descriptor, which is still there.
+        let (domain, name) = unsafe { account::name(sid) }?;
         Some(if domain.is_empty() {
             name
         } else {
             format!("{domain}\\{name}")
         })
     }
-}
-
-/// `at`, as Windows counts it, in nanoseconds since 1970.
-fn nanos(at: i64) -> i64 {
-    at.saturating_sub(TO_1970).saturating_mul(100)
 }
 
 /// One kind of information about a file that is open.

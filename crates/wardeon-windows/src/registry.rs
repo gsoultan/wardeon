@@ -15,20 +15,20 @@ use std::task::{Poll, Waker};
 
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_KEY_DELETED, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
-    HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
+    FILETIME, HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ,
-    REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_THREAD_AGNOSTIC, REG_SZ,
-    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
-    RegQueryValueExW, RegSetKeyValueW,
+    HKEY, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WOW64_64KEY, REG_DWORD, REG_EXPAND_SZ,
+    REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_THREAD_AGNOSTIC, REG_QWORD,
+    REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
+    RegQueryInfoKeyW, RegQueryValueExW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects,
 };
 
-use crate::Owned;
 use crate::wide::widen;
+use crate::{Owned, nanos};
 
 /// The letters in the longest name of a value, and a 0 after them.
 const MAX_NAME: usize = 16 * 1024;
@@ -80,10 +80,12 @@ pub fn text(path: &str, name: &str) -> io::Result<String> {
     if ![REG_SZ, REG_EXPAND_SZ].contains(&data.kind) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let (letters, _) = data.bytes.as_chunks::<2>();
-    let letters: Vec<u16> = letters.iter().map(|b| u16::from_le_bytes(*b)).collect();
-    let text = String::from_utf16_lossy(&letters);
-    Ok(text.trim_end_matches('\0').to_owned())
+    Ok(data.text())
+}
+
+fn since_1970(t: FILETIME) -> i64 {
+    let at = u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    nanos(at.cast_signed())
 }
 
 /// Puts `text` in the value `name` of the key at `path`, which is there
@@ -145,6 +147,15 @@ pub struct Data<'a> {
     pub size: usize,
 }
 
+impl Data<'_> {
+    fn text(&self) -> String {
+        let (letters, _) = self.bytes.as_chunks::<2>();
+        let letters: Vec<u16> = letters.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        let text = String::from_utf16_lossy(&letters);
+        text.trim_end_matches('\0').to_owned()
+    }
+}
+
 /// A key that is open.
 pub struct Key(HKEY);
 
@@ -182,11 +193,25 @@ impl Key {
     /// # Errors
     /// If they cannot be read. Some may have been given before that.
     pub fn keys(&self, room: &mut Room, mut each: impl FnMut(&str) -> bool) -> io::Result<()> {
+        self.keys_changed(room, |name, _| each(name))
+    }
+
+    /// As [`Key::keys`], with when each of them was changed, in nanoseconds
+    /// since 1970: when one of its values was, or which keys are in it.
+    ///
+    /// # Errors
+    /// As [`Key::keys`].
+    pub fn keys_changed(
+        &self,
+        room: &mut Room,
+        mut each: impl FnMut(&str, i64) -> bool,
+    ) -> io::Result<()> {
         for i in 0.. {
             let mut len = MAX_KEY_NAME as u32;
+            let mut changed = FILETIME::default();
             debug_assert!(room.name.len() >= MAX_KEY_NAME);
-            // SAFETY: `name` has room for `len` letters, and the rest may be
-            // left out.
+            // SAFETY: `name` has room for `len` letters, `changed` is ours to
+            // write to, and the rest may be left out.
             let read = check(unsafe {
                 RegEnumKeyExW(
                     self.0,
@@ -196,7 +221,7 @@ impl Key {
                     null(),
                     null_mut(),
                     null_mut(),
-                    null_mut(),
+                    &raw mut changed,
                 )
             });
             match read {
@@ -204,11 +229,57 @@ impl Key {
                 read => read?,
             }
             room.name_to_text(len);
-            if !each(&room.text) {
+            if !each(&room.text, since_1970(changed)) {
                 break;
             }
         }
         Ok(())
+    }
+
+    /// When this key was changed, as in [`Key::keys_changed`].
+    ///
+    /// # Errors
+    /// If Windows does not say.
+    pub fn changed(&self) -> io::Result<i64> {
+        let mut changed = FILETIME::default();
+        // SAFETY: `changed` is ours to write to, and the rest may be left out.
+        check(unsafe {
+            RegQueryInfoKeyW(
+                self.0,
+                null_mut(),
+                null_mut(),
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &raw mut changed,
+            )
+        })?;
+        Ok(since_1970(changed))
+    }
+
+    /// The text in the value called `name`, if there is one.
+    #[must_use]
+    pub fn text(&self, room: &mut Room, name: &str) -> Option<String> {
+        let data = self.value(room, name).ok()?;
+        [REG_SZ, REG_EXPAND_SZ]
+            .contains(&data.kind)
+            .then(|| data.text())
+    }
+
+    /// The number in the value called `name`, if there is one.
+    #[must_use]
+    pub fn number(&self, room: &mut Room, name: &str) -> Option<u64> {
+        let data = self.value(room, name).ok()?;
+        match (data.kind, data.bytes) {
+            (REG_DWORD, &[a, b, c, d]) => Some(u32::from_le_bytes([a, b, c, d]).into()),
+            (REG_QWORD, bytes) => Some(u64::from_le_bytes(bytes.try_into().ok()?)),
+            _ => None,
+        }
     }
 
     /// Gives `each` the name of every value in this key, and what is in it,
@@ -552,7 +623,7 @@ impl Shared {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use std::pin::pin;
@@ -592,6 +663,52 @@ mod tests {
         fn drop(&mut self) {
             self.reg("delete", "", &[]);
         }
+    }
+
+    #[test]
+    fn a_key_says_when_it_was_changed_and_what_is_in_it() {
+        let (mine, mut room) = (Mine::new("changed"), Room::default());
+        for name in ["a", "b"] {
+            let below = format!(r"\{name}");
+            mine.reg("add", &below, &["/v", "DisplayName", "/d", "Ä program"]);
+        }
+        let changed = |room: &mut Room| {
+            let mut all = Vec::new();
+            let key = mine.open("").unwrap();
+            key.keys_changed(room, |name, at| {
+                all.push((name.to_owned(), at));
+                true
+            })
+            .unwrap();
+            all
+        };
+        let before = changed(&mut room);
+        assert_eq!(before.len(), 2);
+        let now = std::time::SystemTime::now();
+        let now = now.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let now = i64::try_from(now.as_nanos()).unwrap();
+        for (_, at) in &before {
+            assert!((now - at).abs() < 600_000_000_000, "{at} {now}");
+        }
+        assert_eq!(mine.open(r"\a").unwrap().changed().unwrap(), before[0].1);
+        std::thread::sleep(Duration::from_millis(50));
+        mine.reg("add", r"\b", &["/v", "N", "/t", "REG_DWORD", "/d", "7"]);
+        mine.reg(
+            "add",
+            r"\b",
+            &["/v", "Q", "/t", "REG_QWORD", "/d", "4294967297"],
+        );
+        let after = changed(&mut room);
+        assert_eq!(after[0], before[0]);
+        assert!(after[1].1 > before[1].1, "{after:?} {before:?}");
+        let b = mine.open(r"\b").unwrap();
+        let text = b.text(&mut room, "DisplayName");
+        assert_eq!(text.as_deref(), Some("Ä program"));
+        assert_eq!(b.number(&mut room, "N"), Some(7));
+        assert_eq!(b.number(&mut room, "Q"), Some((1 << 32) + 1));
+        assert_eq!(b.number(&mut room, "DisplayName"), None);
+        assert_eq!(b.text(&mut room, "N"), None);
+        assert_eq!(b.text(&mut room, "none"), None);
     }
 
     #[test]
