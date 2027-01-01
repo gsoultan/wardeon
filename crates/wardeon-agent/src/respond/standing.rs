@@ -153,8 +153,10 @@ impl Standing {
     /// # Errors
     /// If it is there and cannot be read.
     pub fn open(dir: &Path) -> io::Result<Standing> {
-        let held =
-            os::private(OpenOptions::new().create(true).append(true)).open(dir.join(LOCK))?;
+        // Windows locks nothing for whoever can only add to it.
+        let mut open = OpenOptions::new();
+        open.create(true).read(true).append(true);
+        let held = os::private(&mut open).open(dir.join(LOCK))?;
         held.lock()?;
         let mut text = String::new();
         match File::open(dir.join(FILE)) {
