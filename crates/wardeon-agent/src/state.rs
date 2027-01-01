@@ -12,8 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use wardeon_agent::tail::Position;
-use wardeon_agent::winlog::Place;
 use wardeon_agent::{os, say};
+use wardeon_core::winlog::Place;
 
 pub struct State {
     path: Option<PathBuf>,

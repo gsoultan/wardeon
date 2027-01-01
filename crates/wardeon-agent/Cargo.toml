@@ -20,6 +20,7 @@ wardeon-update = { path = "../wardeon-update" }
 wardeon-windows = { path = "../wardeon-windows" }
 
 [dev-dependencies]
+wardeon-detect = { path = "../wardeon-detect" }
 wardeon-update = { path = "../wardeon-update", features = ["testing"] }
 
 [lints]

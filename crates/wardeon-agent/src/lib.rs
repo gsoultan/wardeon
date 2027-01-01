@@ -15,4 +15,3 @@ pub mod say;
 pub mod tail;
 pub mod update;
 pub mod watch;
-pub mod winlog;

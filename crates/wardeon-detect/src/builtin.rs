@@ -21,10 +21,12 @@ const FILES: &[(&str, &str)] = files![
     "gateon.yml",
     "integrity.yml",
     "privilege.yml",
+    "registry.yml",
     "ssh.yml",
     "system.yml",
     "wardeon.yml",
     "web.yml",
+    "windows.yml",
 ];
 
 /// The built-in rules, for [`crate::ruleset::Ruleset::load`].
@@ -79,7 +81,9 @@ mod tests {
             [
                 "SSH login failed",
                 "Sign-in to the console failed",
-                "Wrong code for the second factor"
+                "Wrong code for the second factor",
+                "Sign-in to Windows failed",
+                "Password of SQL Server wrong",
             ]
         );
     }

@@ -11,9 +11,10 @@
 use std::fmt;
 use std::net::IpAddr;
 
-use wardeon_core::{Severity, ecs};
+use wardeon_core::{Severity, ecs, source};
 
 use crate::pattern::{Part, Pattern};
+use crate::windows::{self, Named};
 use crate::yaml::{self, Kind, Node};
 
 /// The largest rule file, in bytes.
@@ -169,6 +170,8 @@ pub struct Step {
     pub fields: Vec<(String, String)>,
     /// Its severity.
     pub severity: Severity,
+    /// The same as Windows writes it, in place of all of those.
+    pub windows: Option<String>,
     /// How many times it happens; `{n}` in its text counts them from 1.
     pub repeat: u32,
     /// The time between one and the next.
@@ -339,7 +342,8 @@ fn rule(d: &Node) -> Res<Rule> {
         (Some(det), None) => {
             let mut all = source_tests(d)?;
             let mut budget = MAX_TESTS;
-            all.push(detection(det, &mut budget)?);
+            let windows = is_about_windows(d)?;
+            all.push(detection(det, &mut budget, windows)?);
             let e = Expr::And(all);
             if depth(&e) > MAX_DEPTH {
                 return err(det.line, "the condition is nested too deeply");
@@ -400,7 +404,7 @@ fn group_by(n: &Node) -> Res<Vec<Field>> {
     if names.len() > MAX_GROUP_BY {
         return err(n.line, format!("at most {MAX_GROUP_BY} fields to group by"));
     }
-    Ok(names.iter().map(|n| field(n)).collect())
+    Ok(names.iter().map(|n| counted(n)).collect())
 }
 
 fn cases(n: &Node) -> Res<Vec<Case>> {
@@ -425,6 +429,7 @@ fn step(n: &Node) -> Res<Step> {
         message: String::new(),
         fields: Vec::new(),
         severity: Severity::Info,
+        windows: None,
         repeat: 1,
         every_nanos: 1_000_000_000,
     };
@@ -432,6 +437,7 @@ fn step(n: &Node) -> Res<Step> {
         match k.as_str() {
             "source" => s.source = v.text().unwrap_or_default().to_owned(),
             "message" => s.message = v.text().unwrap_or_default().to_owned(),
+            "windows" => s.windows = Some(windows::written(entries(v)?)),
             "severity" => {
                 let Some(level) = v.text().and_then(Severity::parse) else {
                     return err(v.line, "not a severity");
@@ -504,17 +510,48 @@ const AUTH: &[&str] = &[
 ];
 
 fn source_is(names: &[&str]) -> Expr {
+    either(Field::Source, names)
+}
+
+/// `field` has one of these `texts`, as they are.
+pub(crate) fn either(field: Field, texts: &[&str]) -> Expr {
+    any_of(
+        &field,
+        texts.iter().map(|t| vec![Part::Text((*t).to_owned())]),
+    )
+}
+
+/// The same of the field called `name`.
+pub(crate) fn is(name: &str, texts: &[&str]) -> Expr {
+    either(Field::Named(name.to_owned()), texts)
+}
+
+/// The field called `name` begins with one of `patterns`, as Sigma writes
+/// them.
+pub(crate) fn starts(name: &str, patterns: &[&str]) -> Expr {
+    let parts = patterns.iter().map(|t| {
+        let mut parts = Pattern::split(t);
+        parts.push(Part::Any);
+        parts
+    });
+    any_of(&Field::Named(name.to_owned()), parts)
+}
+
+fn any_of(field: &Field, patterns: impl Iterator<Item = Vec<Part>>) -> Expr {
     Expr::Or(
-        names
-            .iter()
-            .filter_map(|n| {
-                Pattern::new(vec![Part::Text((*n).to_owned())], false)
-                    .ok()
-                    .flatten()
-            })
-            .map(|p| Expr::Test(Field::Source, Check::Text(p)))
+        patterns
+            .filter_map(|parts| Pattern::new(parts, false).ok().flatten())
+            .map(|p| Expr::Test(field.clone(), Check::Text(p)))
             .collect(),
     )
+}
+
+/// Whether a rule is about Windows, whose names for things it then uses.
+fn is_about_windows(d: &Node) -> Res<bool> {
+    let product = d.get("logsource").map(|l| string(l, "product"));
+    Ok(product
+        .transpose()?
+        .is_some_and(|p| p.eq_ignore_ascii_case("windows")))
 }
 
 /// The `logsource`, as tests on what wrote the event.
@@ -556,6 +593,10 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             });
             return Ok(tests);
         }
+        "windows" => {
+            tests.push(windows::sources(&service, &category).or_else(|what| err(l.line, what))?);
+            return Ok(tests);
+        }
         other => {
             return err(
                 l.line,
@@ -565,10 +606,21 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
     }
     match category.as_str() {
         "" => {}
-        "process_creation" => tests.push(Expr::Test(
-            Field::Named(ecs::PROCESS_COMMAND_LINE.to_owned()),
-            Check::Exists,
-        )),
+        "process_creation" => {
+            tests.push(Expr::Test(
+                Field::Named(ecs::PROCESS_COMMAND_LINE.to_owned()),
+                Check::Exists,
+            ));
+            if product == "linux" {
+                tests.push(Expr::Not(Box::new(windows::is_windows())));
+            }
+        }
+        // What the agent tells of the files it checks.
+        "file_event" if product == "linux" => tests.extend([
+            source_is(&[source::INTEGRITY]),
+            is(ecs::EVENT_ACTION, &["created", "modified"]),
+            starts(ecs::FILE_PATH, &["/"]),
+        ]),
         "webserver" => tests.push(source_is(&[crate::decode::WEB_ACCESS])),
         other => {
             return err(
@@ -619,7 +671,21 @@ pub fn field(name: &str) -> Field {
     Field::Named(ecs.to_owned())
 }
 
-fn detection(d: &Node, budget: &mut usize) -> Res<Expr> {
+/// The same where no log source says what the names are of: to count or to
+/// group by. Only Windows calls things `LikeThis`.
+fn counted(name: &str) -> Field {
+    match field(name) {
+        Field::Named(n) if n == name && name.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            match windows::named(name) {
+                Named::One(f) | Named::Either(f, _) => f,
+                Named::Account => Field::Named(ecs::USER_NAME.to_owned()),
+            }
+        }
+        f => f,
+    }
+}
+
+fn detection(d: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
     let mut names = Vec::new();
     let mut condition = None;
     for (k, v) in entries(d)? {
@@ -631,7 +697,7 @@ fn detection(d: &Node, budget: &mut usize) -> Res<Expr> {
                     "`timeframe` was replaced by correlation rules in Sigma 2; use one",
                 );
             }
-            _ => names.push((k.as_str(), selection(v, budget)?)),
+            _ => names.push((k.as_str(), selection(v, budget, windows)?)),
         }
     }
     let Some(c) = condition else {
@@ -645,12 +711,12 @@ fn detection(d: &Node, budget: &mut usize) -> Res<Expr> {
 
 /// A search identifier: a mapping (all of its fields), a list of mappings
 /// (any of them) or a list of keywords (any of them).
-fn selection(n: &Node, budget: &mut usize) -> Res<Expr> {
+fn selection(n: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
     match &n.kind {
         Kind::Map(m) => {
             let mut all = Vec::new();
             for (k, v) in m {
-                all.push(item(k, v, budget)?);
+                all.push(item(k, v, budget, windows)?);
             }
             if all.is_empty() {
                 return err(n.line, "this selection is empty");
@@ -661,8 +727,8 @@ fn selection(n: &Node, budget: &mut usize) -> Res<Expr> {
             let mut any = Vec::new();
             for i in items {
                 any.push(match &i.kind {
-                    Kind::Map(_) => selection(i, budget)?,
-                    _ => item("", i, budget)?,
+                    Kind::Map(_) => selection(i, budget, windows)?,
+                    _ => item("", i, budget, windows)?,
                 });
             }
             if any.is_empty() {
@@ -670,7 +736,7 @@ fn selection(n: &Node, budget: &mut usize) -> Res<Expr> {
             }
             Ok(Expr::Or(any))
         }
-        Kind::Scalar(_) => item("", n, budget),
+        Kind::Scalar(_) => item("", n, budget, windows),
         Kind::Null => err(n.line, "this selection is empty"),
     }
 }
@@ -736,7 +802,7 @@ fn modifiers(line: u32, list: &[&str]) -> Res<Mods> {
 }
 
 /// One `field|modifiers: values` entry, or keywords if the name is empty.
-fn item(key: &str, v: &Node, budget: &mut usize) -> Res<Expr> {
+fn item(key: &str, v: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
     let mut words = key.split('|');
     let name = words.next().unwrap_or("");
     let mods = modifiers(v.line, &words.collect::<Vec<_>>())?;
@@ -744,9 +810,11 @@ fn item(key: &str, v: &Node, budget: &mut usize) -> Res<Expr> {
         if mods.kind.is_some_and(|k| k != How::Regex) {
             return err(v.line, "keywords can only be text or `|re`");
         }
-        Field::Any
+        Named::One(Field::Any)
+    } else if windows {
+        windows::named(name)
     } else {
-        field(name)
+        Named::One(field(name))
     };
     let single = std::slice::from_ref(v);
     let values: &[Node] = match &v.kind {
@@ -760,7 +828,11 @@ fn item(key: &str, v: &Node, budget: &mut usize) -> Res<Expr> {
             Some(n) => n,
             None => return err(v.line, format!("the rule has more than {MAX_TESTS} values")),
         };
-        tests.push(test(&target, value, &mods)?);
+        tests.push(if windows {
+            windows_test(&target, value, &mods)?
+        } else {
+            named_test(&target, value, &mods)?
+        });
     }
     let mut e = match (tests.len(), mods.all) {
         (1, _) => tests.pop().unwrap_or(Expr::Or(Vec::new())),
@@ -771,6 +843,72 @@ fn item(key: &str, v: &Node, budget: &mut usize) -> Res<Expr> {
         e = Expr::Not(Box::new(e));
     }
     Ok(e)
+}
+
+/// The same as [`named_test`], where a value may be what Windows writes for
+/// nothing.
+fn windows_test(target: &Named, v: &Node, mods: &Mods) -> Res<Expr> {
+    let plain = mods.kind.is_none() && !mods.before && !mods.after;
+    let nothing = plain && v.text().is_some_and(windows::is_nothing);
+    if nothing && *target != Named::One(Field::Any) {
+        let none = Node {
+            line: v.line,
+            kind: Kind::Null,
+        };
+        return named_test(target, &none, mods);
+    }
+    named_test(target, v, mods)
+}
+
+/// What `v` asks of a field that may have one of several names.
+fn named_test(target: &Named, v: &Node, mods: &Mods) -> Res<Expr> {
+    match target {
+        Named::One(f) => test(f, v, mods),
+        Named::Either(a, b) => {
+            let (a, b) = (test(a, v, mods)?, test(b, v, mods)?);
+            // That something is not there is so of both.
+            Ok(if matches!(a, Expr::Not(_)) {
+                Expr::And(vec![a, b])
+            } else {
+                Expr::Or(vec![a, b])
+            })
+        }
+        Named::Account => account_test(v, mods),
+    }
+}
+
+/// What `v` asks of an account, which the agent keeps as a name and the
+/// domain it is in.
+fn account_test(v: &Node, mods: &Mods) -> Res<Expr> {
+    let name = Field::Named(ecs::USER_NAME.to_owned());
+    let domain = Field::Named(ecs::USER_DOMAIN.to_owned());
+    let (Some(text), None | Some(How::Regex)) = (v.text(), mods.kind) else {
+        return test(&name, v, mods);
+    };
+    let both = text.rsplit_once('\\').filter(|_| mods.kind.is_none());
+    let Some((of, who)) = both else {
+        let own = test(&name, v, mods)?;
+        // It may be in either, unless it has to be at the end.
+        return Ok(if mods.after || mods.kind.is_some() {
+            Expr::Or(vec![own, test(&domain, v, mods)?])
+        } else {
+            own
+        });
+    };
+    let part = |text: &str| Node {
+        line: v.line,
+        kind: Kind::Scalar(text.trim_end_matches('\\').to_owned()),
+    };
+    let only = |before, after| Mods {
+        cased: mods.cased,
+        before,
+        after,
+        ..Mods::default()
+    };
+    Ok(Expr::And(vec![
+        test(&domain, &part(of), &only(mods.before, false))?,
+        test(&name, &part(who), &only(false, mods.after))?,
+    ]))
 }
 
 fn test(target: &Field, v: &Node, mods: &Mods) -> Res<Expr> {
@@ -910,7 +1048,7 @@ fn correlation(c: &Node, d: &Node) -> Res<Correlation> {
             if name.is_empty() {
                 return err(c.line, "`value_count` needs a `field` in its condition");
             }
-            Counting::Values(at_least(c)?, field(&name))
+            Counting::Values(at_least(c)?, counted(&name))
         }
         "temporal" => Counting::Together,
         "temporal_ordered" => Counting::InOrder,
@@ -1230,8 +1368,17 @@ mod tests {
             assert!(e.what.contains(want), "{text}\n{e}");
             assert_eq!((e.id.as_str(), e.title.as_str()), ("I", "T"));
         }
-        let windows = "title: T\nid: I\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: 1\n  condition: s";
-        assert!(one(windows).unwrap_err().what.contains("`windows`"));
+        for (log, want) in [
+            ("product: macos", "`macos`"),
+            ("product: linux\n  category: dns_query", "`dns_query`"),
+            ("product: windows\n  service: nosuch", "`nosuch`"),
+            ("product: windows\n  category: nosuch", "`nosuch`"),
+        ] {
+            let rule = format!(
+                "title: T\nid: I\nlogsource:\n  {log}\ndetection:\n  s:\n    a: 1\n  condition: s"
+            );
+            assert!(one(&rule).unwrap_err().what.contains(want), "{log}");
+        }
     }
 
     #[test]
@@ -1263,12 +1410,17 @@ mod tests {
     #[test]
     fn correlations_are_read_and_checked() {
         let c = |body: &str| one(&format!("title: T\nid: I\ncorrelation:\n{body}"));
-        let r = c("  type: value_count\n  rules: [a]\n  group-by: [SourceIp]\n  timespan: 5m\n  condition:\n    gt: 9\n    field: User\n").unwrap();
+        let r = c("  type: value_count\n  rules: [a]\n  group-by: [SourceIp, Computer, WorkstationName, mine]\n  timespan: 5m\n  condition:\n    gt: 9\n    field: User\n").unwrap();
         assert_eq!(
             r.body,
             Body::Correlation(Correlation {
                 rules: vec!["a".into()],
-                group_by: vec![Field::Named("source.ip".into())],
+                group_by: vec![
+                    Field::Named("source.ip".into()),
+                    Field::Named("host.name".into()),
+                    Field::Named("winlog.event_data.WorkstationName".into()),
+                    Field::Named("mine".into()),
+                ],
                 span_nanos: 300_000_000_000,
                 counting: Counting::Values(10, Field::Named("user.name".into())),
                 generate: false,

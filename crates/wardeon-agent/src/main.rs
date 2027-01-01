@@ -46,7 +46,7 @@ use wardeon_agent::say;
 use wardeon_agent::tail::{Position, Tail};
 use wardeon_agent::update::{self, AGENT, Updates};
 use wardeon_agent::watch::{LOOK_EVERY, Watch};
-use wardeon_agent::winlog::Place;
+use wardeon_core::winlog::Place;
 use wardeon_update::{Keys, Version, arch, command};
 
 /// Files the system cannot watch (on Windows, or with no more watches to be

@@ -16,4 +16,5 @@ pub mod engine;
 pub mod pattern;
 pub mod ruleset;
 pub mod sigma;
+mod windows;
 pub mod yaml;
