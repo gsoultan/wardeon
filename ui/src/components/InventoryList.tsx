@@ -102,7 +102,7 @@ function columns(list: List, everywhere: boolean): Column[] {
   switch (list) {
     case 'packages':
       return [
-        { head: 'Package', w: '35%', cell: ({ package: p }) => p && <><Name list={list} name={p.name} everywhere={everywhere} />{p.vendor !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.vendor}</Text>}</> },
+        { head: 'Package', w: '35%', cell: ({ package: p }) => p && <><Name list={list} name={p.name} everywhere={everywhere} />{p.vendor !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.vendor}</Text>}{p.user !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Only for {p.user}</Text>}</> },
         { head: 'Version', w: '25%', cell: ({ package: p }) => p && <Machine>{p.version}</Machine> },
         { head: 'Made for', cell: ({ package: p }) => p && <Text size="sm">{[p.architecture, p.format].filter((t) => t !== '').join(', ')}</Text> },
         { head: 'Installed', cell: ({ package: p }) => p && <When nanos={p.installedUnixNanos} /> },
