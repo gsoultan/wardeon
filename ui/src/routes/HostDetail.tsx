@@ -19,6 +19,7 @@ import { ago, bytes, count, time } from '../lib/format'
 import { call, inventory } from '../lib/hub'
 import { changesOn, choice, LIST_NAMES, LISTS, machine, MAX_FILTER, notable, size, type List } from '../lib/inventory'
 import { useTyped } from '../lib/useTyped'
+import { hostQuery, standing, statusQuery } from '../lib/vulnerabilities'
 import { mayWork } from '../lib/work'
 import { sessionQuery } from '../queryClient'
 
@@ -75,9 +76,22 @@ function Head({ host: h }: { host: Host }) {
       <Group gap="xs">
         {works && h.state !== AgentState.SILENT && <Button variant="default" leftSection={<IconRefresh size={16} aria-hidden />} loading={again.isPending} onClick={() => again.mutate()}>Look again</Button>}
         <TextLink to="/search" search={{ q: changesOn(h.name) }} size="sm">What changed on it</TextLink>
+        <Weak host={h.name} />
       </Group>
     </Stack>
   )
+}
+
+/** What is known to be wrong with what is installed on it. Nothing where the hub does not look. */
+function Weak({ host: name }: { host: string }) {
+  const isOn = useQuery(statusQuery).data?.on ?? false
+  const host = useQuery({ ...hostQuery(name), enabled: isOn })
+  const h = host.data?.hosts[0]
+
+  if (!isOn) return null
+  if (host.isError) return <Text size="sm" c="red">Its vulnerabilities could not be counted</Text>
+  if (h === undefined) return null
+  return h.total === 0 ? <Text size="sm" c="dimmed">{standing(h)}</Text> : <TextLink to="/vulnerabilities" search={{ host: name }} size="sm">{standing(h)}</TextLink>
 }
 
 /** A card of what is known, by name. */

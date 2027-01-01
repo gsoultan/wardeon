@@ -44,9 +44,14 @@ export interface Choice {
   q?: string
 }
 
-/** The same from any address. The router reads ?q=500 as a number; a filter is text whatever it says. */
+/** Text from any address. The router reads ?q=500 as a number; a filter is text whatever it says. */
+export function textOf(v: unknown): string {
+  return v === undefined || typeof v === 'object' ? '' : String(v).slice(0, MAX_FILTER)
+}
+
+/** The same from any address. */
 export function choice(s: Record<string, unknown>): Choice {
-  const q = s.q === undefined || typeof s.q === 'object' ? '' : String(s.q).slice(0, MAX_FILTER)
+  const q = textOf(s.q)
   return { ...(isList(s.show) && { show: s.show }), ...(q !== '' && { q }) }
 }
 
