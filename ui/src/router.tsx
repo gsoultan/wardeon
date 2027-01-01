@@ -20,12 +20,13 @@ const search = createRoute({
 })
 const files = createRoute({ getParentRoute: () => root, path: '/files', component: lazyRouteComponent(() => import('./routes/Files')) })
 const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
+const devices = createRoute({ getParentRoute: () => root, path: '/devices', component: lazyRouteComponent(() => import('./routes/Devices')) })
 const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
 const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions', component: lazyRouteComponent(() => import('./routes/Exceptions')) })
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, agents, rules, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, agents, devices, rules, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {
