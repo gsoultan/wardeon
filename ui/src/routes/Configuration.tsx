@@ -21,7 +21,7 @@ const LIMIT = 100
 /** At most this many pages are held and drawn. */
 const MAX_PAGES = 20
 
-const UNTOLD = 'An agent on Linux tells how its host is set up within two minutes of its start, unless it is an older version or WARDEON_AGENT_INVENTORY is off there.'
+const UNTOLD = 'An agent tells how its host is set up within two minutes of its start, unless it is an older version or WARDEON_AGENT_INVENTORY is off there.'
 
 const SHOW = [
   { value: 'all', label: 'Checks' },

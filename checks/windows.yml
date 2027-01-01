@@ -1,0 +1,682 @@
+# How a host with Windows should be set up, in the words of those who have to do
+# it. Each check is about settings that the agent tells by name; doc/checks.md
+# has them all and says how to write checks of your own. The controls are those
+# of NIST SP 800-53, revision 5.
+id: windows-smb1-server
+title: No files are shared over the first version of SMB
+area: File sharing
+level: high
+controls: [CM-7, SI-2]
+why: >-
+  That is the version through which WannaCry and NotPetya went from host to
+  host. It has no protection against somebody in between, and Microsoft gave it
+  up in 2014.
+fix: >-
+  Run "Set-SmbServerConfiguration -EnableSMB1Protocol $false", or remove the
+  feature SMB 1.0/CIFS File Sharing Support. Only very old machines and
+  printers need it.
+applies: [windows.there]
+expect:
+  - {setting: smb.server.1, is: [0]}
+---
+id: windows-smb1-client
+title: This host does not speak the first version of SMB to others
+area: File sharing
+level: medium
+controls: [CM-7, SC-8]
+why: >-
+  Somebody in between can have this host fall back to it, and then reads and
+  changes what goes over the line.
+fix: >-
+  Remove the feature SMB 1.0/CIFS File Sharing Support and restart the host.
+applies: [windows.there]
+expect:
+  - {setting: smb.client.1, is: [0]}
+---
+id: windows-smb-server-signs
+title: Whoever uses files of this host has to sign what they send
+area: File sharing
+level: medium
+controls: [SC-8, IA-3]
+why: >-
+  Without it an attacker in the network passes on the sign-in of somebody else
+  to this host, and then has here what they have.
+fix: >-
+  Run "Set-SmbServerConfiguration -RequireSecuritySignature $true", or set
+  "Microsoft network server: Digitally sign communications (always)" in the
+  security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: smb.server.signs, is: [1]}
+---
+id: windows-smb-client-signs
+title: This host uses files only of servers that sign what they send
+area: File sharing
+level: low
+controls: [SC-8, IA-3]
+why: >-
+  Without it somebody in between can change a file or a script on its way here.
+fix: >-
+  Run "Set-SmbClientConfiguration -RequireSecuritySignature $true", or set
+  "Microsoft network client: Digitally sign communications (always)" in the
+  security options of a policy. A storage device that cannot sign stops
+  working then.
+applies: [windows.there]
+expect:
+  - {setting: smb.client.signs, is: [1]}
+---
+id: windows-smb-guests
+title: This host takes no files from a server that asks nobody who they are
+area: File sharing
+level: medium
+controls: [IA-3, CM-6]
+why: >-
+  Any machine can pass itself off as such a server, and what it gives out may
+  be a program.
+fix: >-
+  Run "Set-SmbClientConfiguration -EnableInsecureGuestLogons $false", or turn
+  off "Enable insecure guest logons" in a policy, under Network, Lanman
+  Workstation.
+applies: [windows.there]
+expect:
+  - {setting: smb.client.guests, is: [0]}
+---
+id: windows-ntlm-level
+title: This host proves who it is only in the newest way NTLM has
+area: Signing in
+level: high
+controls: [IA-2, IA-5]
+why: >-
+  The older ways are so weak that whoever listens finds the password in a few
+  hours.
+fix: >-
+  Set "Network security: LAN Manager authentication level" to "Send NTLMv2
+  response only. Refuse LM & NTLM" in the security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: lsa.lm-level, unset: 3, at-least: 3}
+---
+id: windows-lm-hashes
+title: Passwords are not kept in the way of LAN Manager
+area: Passwords
+level: high
+controls: [IA-5]
+why: >-
+  What is kept like that is turned back into the password within minutes.
+fix: >-
+  Set NoLMHash to 1 in HKLM\SYSTEM\CurrentControlSet\Control\Lsa. Then have
+  everybody change their password, for the old ones stay as they are.
+applies: [windows.there]
+expect:
+  - {setting: lsa.no-lm-hash, unset: 1, is: [1]}
+---
+id: windows-wdigest
+title: Windows does not keep passwords in memory as they are typed
+area: Passwords
+level: critical
+controls: [IA-5, SC-28]
+why: >-
+  Whoever administers this host for a moment reads there the password of
+  everybody who is signed in. Attackers turn this on and wait.
+fix: >-
+  Remove UseLogonCredential from
+  HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest. If nobody
+  here set it, find out who did.
+applies: [windows.there]
+expect:
+  - {setting: lsa.wdigest, unset: 0, is: [0]}
+---
+id: windows-lsa-protected
+title: No other program can look into the one that knows all passwords
+area: Passwords
+level: medium
+controls: [SC-3, SI-16]
+why: >-
+  Tools such as Mimikatz read there what gets an attacker from this host to
+  all others.
+fix: >-
+  Set "Configure LSASS to run as a protected process" in a policy, under
+  System, Local Security Authority, or RunAsPPL to 1 in
+  HKLM\SYSTEM\CurrentControlSet\Control\Lsa. Then restart the host. Try it
+  first on one of them if something adds to how people sign in, such as a
+  reader for cards.
+applies: [windows.there]
+expect:
+  - {setting: lsa.protected, is: [1, 2]}
+---
+id: windows-password-in-registry
+title: No password to sign in with is where everybody can read it
+area: Passwords
+level: critical
+controls: [IA-5]
+why: >-
+  Everybody who can sign in to this host can read DefaultPassword in the
+  registry.
+fix: >-
+  Remove DefaultPassword from HKLM\SOFTWARE\Microsoft\Windows
+  NT\CurrentVersion\Winlogon and change that password. If the host has to sign
+  somebody in by itself, use Autologon of Sysinternals, which hides it.
+applies: [windows.there]
+expect:
+  - {setting: sign-in.password-for-all, absent: yes}
+---
+id: windows-automatic-sign-in
+title: Nobody is signed in when the host starts
+area: Signing in
+level: medium
+controls: [AC-11, IA-2]
+why: >-
+  Whoever gets to the machine only has to turn it on.
+fix: >-
+  Set AutoAdminLogon to 0 in HKLM\SOFTWARE\Microsoft\Windows
+  NT\CurrentVersion\Winlogon.
+applies: [windows.there]
+expect:
+  - {setting: sign-in.automatic, absent: yes}
+---
+id: windows-password-length
+title: A new password has at least 12 characters
+area: Passwords
+level: medium
+controls: [IA-5]
+why: >-
+  Shorter ones are guessed in a short time by whoever gets hold of how they are
+  kept.
+fix: >-
+  Set "Minimum password length" in the password policy of this host or of its
+  domain, or run "net accounts /minpwlen:12".
+applies: [windows.there]
+expect:
+  - {setting: password.length, at-least: 12}
+---
+id: windows-password-lockout
+title: Wrong passwords lock an account for a while
+area: Passwords
+level: medium
+controls: [AC-7]
+why: >-
+  Otherwise an attacker may try one password after the other, as long as it
+  takes.
+fix: >-
+  Set "Account lockout threshold" to between 5 and 10 in the account lockout
+  policy of this host or of its domain, or run "net accounts
+  /lockoutthreshold:10".
+applies: [windows.there]
+expect:
+  - {setting: login.lockout.deny, at-least: 1, at-most: 20}
+---
+id: windows-empty-passwords
+title: An account without a password cannot be used from other hosts
+area: Accounts
+level: high
+controls: [IA-5, AC-17]
+why: >-
+  With this off, whoever can reach the host signs in to such an account.
+fix: >-
+  Turn on "Accounts: Limit local account use of blank passwords to console
+  logon only" in the security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: lsa.empty-passwords-here-only, unset: 1, is: [1]}
+---
+id: windows-account-no-password
+title: Every account that can sign in needs a password
+area: Accounts
+level: medium
+controls: [IA-5, AC-2]
+why: >-
+  Windows lets these accounts have none, whatever the password policy says.
+  Whether they have one, it does not tell.
+fix: >-
+  Give the account a password, then run "net user NAME /passwordreq:yes".
+applies: [windows.there]
+expect:
+  - {setting: account.may-have-no-password, absent: yes}
+---
+id: windows-account-guest
+title: The account for guests is turned off
+area: Accounts
+level: high
+controls: [AC-2, IA-2]
+why: >-
+  Through it somebody uses this host of whom nobody knows who they are.
+fix: >-
+  Run "net user Guest /active:no". Windows gives the account another name in
+  other languages.
+applies: [windows.there]
+expect:
+  - {setting: account.guest, absent: yes}
+---
+id: windows-anonymous-accounts
+title: Nobody gets a list of the accounts without signing in
+area: Accounts
+level: medium
+controls: [AC-3, AC-14]
+why: >-
+  With the names of all accounts an attacker has half of what it takes to sign
+  in.
+fix: >-
+  Turn on "Network access: Do not allow anonymous enumeration of SAM accounts"
+  and turn off "Network access: Let Everyone permissions apply to anonymous
+  users" in the security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: lsa.restrict-anonymous-accounts, unset: 1, is: [1]}
+  - {setting: lsa.everyone-is-anonymous-too, unset: 0, is: [0]}
+---
+id: windows-anonymous-shares
+title: Nobody gets a list of the shared folders without signing in
+area: File sharing
+level: low
+controls: [AC-3, AC-14]
+why: >-
+  It tells an attacker where to look first.
+fix: >-
+  Turn on "Network access: Do not allow anonymous enumeration of SAM accounts
+  and shares" in the security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: lsa.restrict-anonymous, unset: 0, at-least: 1}
+---
+id: windows-uac
+title: Programs get the rights of an administrator only when somebody says so
+area: Accounts
+level: high
+controls: [AC-6]
+why: >-
+  Otherwise whatever an administrator opens, a mail included, may change all of
+  Windows at once.
+fix: >-
+  Turn on "User Account Control: Run all administrators in Admin Approval Mode"
+  in the security options of a policy and restart the host.
+applies: [windows.there]
+expect:
+  - {setting: uac.on, unset: 1, is: [1]}
+---
+id: windows-uac-asks
+title: An administrator is asked before a program gets those rights
+area: Accounts
+level: medium
+controls: [AC-6]
+why: >-
+  If Windows does not ask, or other programs can press the button, a program
+  gives the rights to itself.
+fix: >-
+  Set "User Account Control: Behavior of the elevation prompt for
+  administrators" to "Prompt for consent on the secure desktop", and turn on
+  "Switch to the secure desktop when prompting for elevation", in the security
+  options of a policy.
+applies: [windows.there, {setting: uac.on, unset: 1, is: [1]}]
+expect:
+  - {setting: uac.administrators, unset: 5, is-not: [0]}
+  - {setting: uac.own-desktop, unset: 1, is: [1]}
+---
+id: windows-uac-from-afar
+title: An account of this host alone does not administer it from others
+area: Accounts
+level: medium
+controls: [AC-6, AC-17]
+why: >-
+  If several hosts have such an account with the same password, whoever has one
+  of them has all.
+fix: >-
+  Remove LocalAccountTokenFilterPolicy from
+  HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System. Some tools
+  that administer hosts turn it on; give them an account of the domain.
+applies: [windows.there]
+expect:
+  - {setting: uac.full-rights-from-afar, unset: 0, is: [0]}
+---
+id: windows-installer
+title: An installer does not get the rights of the system from anybody
+area: Accounts
+level: high
+controls: [AC-6, CM-11]
+why: >-
+  If this is on for an account too, whoever uses that account makes themselves
+  administrator with a package of their own.
+fix: >-
+  Turn off "Always install with elevated privileges" in a policy, under Windows
+  Components, Windows Installer, both for the computer and for users.
+applies: [windows.there]
+expect:
+  - {setting: installer.always-elevated, unset: 0, is: [0]}
+---
+id: windows-service-paths
+title: Windows cannot mistake another program for that of a service
+area: Services
+level: medium
+controls: [CM-6, SI-7]
+why: >-
+  The path of the program has spaces and no quotes, so Windows first tries what
+  is before each space. Whoever can put a file there has it run as the service.
+fix: >-
+  Put the path in ImagePath of the service in quotes, and tell whoever makes
+  that program.
+applies: [windows.there]
+expect:
+  - {setting: service.without-quotes, absent: yes}
+---
+id: windows-rdp-sign-in-first
+title: Remote Desktop shows nothing to who has not signed in
+area: Remote access
+level: high
+controls: [AC-17, IA-2]
+why: >-
+  Otherwise anybody who reaches the host talks to much more of Windows before
+  they say who they are. Flaws such as BlueKeep needed no more.
+fix: >-
+  Turn on "Require user authentication for remote connections by using Network
+  Level Authentication" in a policy, or the same under System, Remote Desktop,
+  in the settings.
+applies: [rdp.there]
+expect:
+  - {setting: rdp.sign-in-first, unset: 1, is: [1]}
+---
+id: windows-rdp-tls
+title: Remote Desktop shows which host it is
+area: Remote access
+level: medium
+controls: [SC-8, AC-17]
+why: >-
+  With the old way nobody notices somebody in between, who then sees what is
+  typed.
+fix: >-
+  Set "Require use of specific security layer for remote (RDP) connections" to
+  SSL in a policy.
+applies: [rdp.there]
+expect:
+  - {setting: rdp.security-layer, unset: 2, is-not: [0]}
+---
+id: windows-winrm
+title: PowerShell from other hosts sends no password that can be read
+area: Remote access
+level: high
+controls: [SC-8, AC-17]
+why: >-
+  Whoever listens then has the password of an administrator.
+fix: >-
+  Turn off "Allow Basic authentication" and "Allow unencrypted traffic" in a
+  policy, under Windows Components, Windows Remote Management, WinRM Service.
+applies: [windows.there]
+expect:
+  - {setting: winrm.basic, unset: 0, is: [0]}
+  - {setting: winrm.unencrypted, unset: 0, is: [0]}
+---
+id: windows-screen-lock
+title: The screen locks when nobody is there
+area: Signing in
+level: low
+controls: [AC-11]
+why: >-
+  Whoever walks by can use the host as the one who left it.
+fix: >-
+  Set "Interactive logon: Machine inactivity limit" to 900 seconds or less in
+  the security options of a policy.
+applies: [windows.there]
+expect:
+  - {setting: screen.locks-after, unset: 0, at-least: 1, at-most: 900}
+---
+id: windows-llmnr
+title: This host does not ask all others for a name it cannot find
+area: Network
+level: medium
+controls: [SC-20, CM-7]
+why: >-
+  Anybody in the network can answer that they are it, and then gets what proves
+  who the user of this host is. Attackers in a network try that first.
+fix: >-
+  Turn on "Turn off multicast name resolution" in a policy, under Network, DNS
+  Client.
+applies: [windows.there]
+expect:
+  - {setting: names.llmnr, unset: 1, is: [0]}
+---
+id: windows-firewall
+title: The firewall is on in every network
+area: Protection
+level: high
+controls: [SC-7]
+why: >-
+  It lets in only what somebody allowed. Without it each service of Windows is
+  open to everybody who can reach the host.
+fix: >-
+  Run "Set-NetFirewallProfile -All -Enabled True". If another firewall does
+  this here, accept the risk and say which.
+applies: [windows.there]
+expect:
+  - {setting: service.firewall, present: yes}
+  - {setting: firewall.domain, unset: 1, is: [1]}
+  - {setting: firewall.private, unset: 1, is: [1]}
+  - {setting: firewall.public, unset: 1, is: [1]}
+---
+id: windows-firewall-blocks
+title: The firewall keeps out what nobody allowed
+area: Protection
+level: high
+controls: [SC-7]
+why: >-
+  A firewall that is on and lets in everything there is no rule about keeps
+  nobody out.
+fix: >-
+  Run "Set-NetFirewallProfile -All -DefaultInboundAction Block".
+applies: [windows.there]
+expect:
+  - {setting: firewall.domain.blocks, unset: 1, is: [1]}
+  - {setting: firewall.private.blocks, unset: 1, is: [1]}
+  - {setting: firewall.public.blocks, unset: 1, is: [1]}
+---
+id: windows-antivirus
+title: Something looks for malware
+area: Protection
+level: high
+controls: [SI-3]
+why: >-
+  Most of what people are sent is known, and would be stopped.
+fix: >-
+  Turn on Microsoft Defender Antivirus, or the product you use in its place. If
+  that runs and Wardeon does not know it, accept the risk and say which it is.
+applies: [windows.there]
+expect:
+  - {setting: service.antivirus, present: yes}
+---
+id: windows-defender-watches
+title: Defender looks at what is opened
+area: Protection
+level: high
+controls: [SI-3]
+why: >-
+  Without that it finds malware only after it ran. Attackers turn it off
+  first.
+fix: >-
+  Run "Set-MpPreference -DisableRealtimeMonitoring $false", and remove "Turn
+  off real-time protection" from the policies. If nobody here turned it off,
+  find out who did.
+applies: [windows.there, {setting: service.antivirus, is: [WinDefend]}]
+expect:
+  - {setting: defender.does-not-watch, unset: 0, is: [0]}
+---
+id: windows-defender-guards-itself
+title: No program can turn off Defender
+area: Protection
+level: medium
+controls: [SI-3, CM-5]
+why: >-
+  Otherwise malware that has the rights of an administrator turns it off before
+  it does anything else.
+fix: >-
+  Turn on Tamper Protection in Windows Security, under Virus and threat
+  protection, or for many hosts in Intune or the Defender portal.
+applies: [windows.there, {setting: service.antivirus, is: [WinDefend]}]
+expect:
+  - {setting: defender.guards-itself, is: [yes]}
+---
+id: windows-defender-left-out
+title: Defender leaves out no place where malware would be
+area: Protection
+level: high
+controls: [SI-3, CM-6]
+why: >-
+  What is in a place that is left out is not looked at. Attackers add such a
+  place, or look for one that is there.
+fix: >-
+  Remove it with "Remove-MpPreference -ExclusionPath" or "-ExclusionExtension",
+  and leave out only the folder or the program that needs it.
+applies: [windows.there, {setting: service.antivirus, is: [WinDefend]}]
+expect:
+  - setting: defender.left-out.path
+    unset: none
+    is-not: ['*', '*.*', 'c:', 'c:\', 'c:\*', 'd:', 'd:\', 'd:\*', 'c:\windows', 'c:\windows\', 'c:\windows\temp', 'c:\windows\temp\', 'c:\windows\system32', 'c:\windows\system32\', 'c:\users', 'c:\users\', 'c:\users\*', 'c:\users\public', 'c:\users\public\', 'c:\programdata', 'c:\programdata\', 'c:\temp', 'c:\temp\', '%temp%', '%tmp%', '%appdata%', '%localappdata%', '%userprofile%', '%programdata%', '%public%', '%systemroot%', '%windir%', '%systemdrive%']
+  - setting: defender.left-out.extension
+    unset: none
+    is-not: ['*', bat, .bat, cmd, .cmd, dll, .dll, exe, .exe, hta, .hta, js, .js, lnk, .lnk, msi, .msi, ps1, .ps1, scr, .scr, vbs, .vbs]
+---
+id: windows-updates
+title: Windows installs its updates by itself
+area: Protection
+level: high
+controls: [SI-2]
+why: >-
+  Most attacks use flaws for which there has been an update for weeks.
+fix: >-
+  Remove "Configure Automatic Updates: Disabled" from the policies and have the
+  service Windows Update start on demand. If something else installs them here,
+  accept the risk and say what.
+applies: [windows.there]
+expect:
+  - {setting: updates.turned-off, unset: 0, is: [0]}
+  - {setting: service.updates, present: yes}
+---
+id: windows-printer-drivers
+title: Only administrators install drivers of printers
+area: Services
+level: high
+controls: [AC-6, CM-11]
+why: >-
+  With this off everybody who uses this host can have a driver of their own run
+  as the system. That is the flaw called PrintNightmare.
+fix: >-
+  Turn on "Limits print driver installation to Administrators" in a policy,
+  under Printers, or remove RestrictDriverInstallationToAdministrators from
+  the registry.
+applies: [service.printing]
+expect:
+  - {setting: printers.drivers-by-administrators, unset: 1, is: [1]}
+---
+id: windows-controller-printing
+title: A domain controller does not print
+area: Services
+level: high
+controls: [CM-7]
+why: >-
+  Anybody in the domain can have the print service sign in to a host of theirs
+  as the controller, and take over the domain with that.
+fix: >-
+  Run "Stop-Service Spooler" and "Set-Service Spooler -StartupType Disabled".
+applies: [{setting: windows.role, is: [domain controller]}]
+expect:
+  - {setting: service.printing, absent: yes}
+---
+id: windows-controller-ldap
+title: A domain controller answers only who signs what they ask
+area: Network
+level: high
+controls: [SC-8, IA-3]
+why: >-
+  Without it an attacker in the network passes on the sign-in of somebody else
+  to the controller, and changes the domain in their name.
+fix: >-
+  Set "Domain controller: LDAP server signing requirements" to "Require
+  signing" in the security options of a policy for the controllers. Look first
+  in the log Directory Service for events 2887 and 2889, which name who does
+  not sign yet.
+applies: [{setting: windows.role, is: [domain controller]}]
+expect:
+  - {setting: ldap.signs, at-least: 2}
+---
+id: windows-autorun
+title: Nothing starts by itself from a USB stick
+area: Protection
+level: low
+controls: [MP-7, SI-3]
+why: >-
+  Whoever finds a stick and looks what is on it would start what somebody put
+  there for them.
+fix: >-
+  Turn on "Turn off Autoplay" for all drives in a policy, under Windows
+  Components, AutoPlay Policies.
+applies: [windows.there]
+expect:
+  - {setting: autorun.off-for, unset: 145, is: [255]}
+---
+id: windows-secure-boot
+title: The host starts only what is signed
+area: Protection
+level: low
+controls: [SI-7]
+why: >-
+  What starts before Windows can hide from everything in it.
+fix: >-
+  Turn on Secure Boot in the settings of the machine. Have the key of BitLocker
+  at hand before you do.
+applies: [windows.there, kernel.secure-boot]
+expect:
+  - {setting: kernel.secure-boot, is: [on]}
+---
+id: windows-clock
+title: The clock is kept right
+area: Protection
+level: low
+controls: [AU-8]
+why: >-
+  If the clocks of hosts differ, nobody can tell what happened first, and
+  signing in to a domain fails.
+fix: >-
+  Run "Set-Service W32Time -StartupType Manual" and "w32tm /resync".
+applies: [windows.there]
+expect:
+  - {setting: service.clock, present: yes}
+---
+id: windows-powershell-recorded
+title: What PowerShell does is recorded
+area: Recording
+level: medium
+controls: [AU-2, AU-12]
+why: >-
+  Attackers do most of what they do with it. Wardeon shows it if Windows writes
+  it down.
+fix: >-
+  Turn on "Turn on PowerShell Script Block Logging" in a policy, under Windows
+  Components, Windows PowerShell.
+applies: [windows.there]
+expect:
+  - {setting: powershell.scripts-recorded, unset: 0, is: [1]}
+---
+id: windows-commands-recorded
+title: It is recorded with what programs are started
+area: Recording
+level: low
+controls: [AU-3, AU-12]
+why: >-
+  That a program ran says little. What it was told to do is what tells an
+  attacker from an administrator, and many rules of Wardeon need it.
+fix: >-
+  Turn on "Include command line in process creation events" in a policy, under
+  System, Audit Process Creation, and "Audit Process Creation" with it. Or
+  install Sysmon.
+applies: [windows.there]
+expect:
+  - {any: [{setting: audit.command-lines, unset: 0, is: [1]}, {setting: service.sysmon, present: yes}]}
+---
+id: windows-open-servers
+title: No server here sends passwords for all to read
+area: Services
+level: high
+controls: [CM-7, SC-8]
+why: >-
+  Whoever listens has the password of everybody who uses it.
+fix: >-
+  Remove the Telnet server, and use PowerShell or SSH in its place.
+applies: [windows.there]
+expect:
+  - {setting: server.open, absent: yes}

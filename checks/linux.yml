@@ -688,7 +688,7 @@ why: >-
   that no update and no check removes.
 fix: >-
   Turn on Secure Boot in the settings of the machine's firmware.
-applies: [kernel.secure-boot]
+applies: [linux.there, kernel.secure-boot]
 expect:
   - {setting: kernel.secure-boot, is: [on]}
 ---

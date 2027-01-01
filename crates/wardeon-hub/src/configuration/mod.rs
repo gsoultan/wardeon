@@ -32,7 +32,13 @@ pub use check::{Check, Outcome};
 use check::{MAX_CHECKS, Told};
 
 /// The checks Wardeon ships, from `checks/` at the root of the repository.
-const BUILT_IN: &[(&str, &str)] = &[("linux.yml", include_str!("../../../../checks/linux.yml"))];
+const BUILT_IN: &[(&str, &str)] = &[
+    ("linux.yml", include_str!("../../../../checks/linux.yml")),
+    (
+        "windows.yml",
+        include_str!("../../../../checks/windows.yml"),
+    ),
+];
 /// How many of the things that are new an event names.
 const MAX_NAMED: usize = 5;
 
@@ -69,6 +75,11 @@ impl Counts {
             CheckState::Accepted => self.accepted += 1,
             CheckState::NotApplicable | CheckState::Unspecified => {}
         }
+    }
+
+    /// How many hosts it is about.
+    fn about(&self) -> u32 {
+        self.passed + self.failed + self.unknown + self.accepted
     }
 
     fn of(&self, state: CheckState) -> u32 {
@@ -232,18 +243,25 @@ impl Configuration {
                 }
             }
         }
-        if ask.state != CheckState::Unspecified {
-            all.retain(|(_, counts, one)| match one {
-                Some(r) => r.outcome.state == ask.state,
-                None => counts.of(ask.state) > 0,
-            });
-        }
+        let any = ask.state == CheckState::Unspecified;
+        all.retain(|(_, counts, one)| match one {
+            // Half of them are about another system than that of the host.
+            Some(r) if any => r.outcome.state != CheckState::NotApplicable,
+            Some(r) => r.outcome.state == ask.state,
+            None => any || counts.of(ask.state) > 0,
+        });
         let severity = |c: &Check| std::cmp::Reverse(c.severity);
         if ask.one {
             let state = |r: &Option<Result>| r.as_ref().map_or(4, |r| order(r.outcome.state));
             all.sort_by_key(|(c, _, one)| (state(one), severity(c)));
         } else {
-            all.sort_by_key(|(c, n, _)| (n.failed == 0, severity(c), std::cmp::Reverse(n.failed)));
+            // At the end what is about none of them.
+            let place = |n: &Counts| match (n.failed, n.about()) {
+                (0, 0) => 2,
+                (0, _) => 1,
+                _ => 0,
+            };
+            all.sort_by_key(|(c, n, _)| (place(n), severity(c), std::cmp::Reverse(n.failed)));
         }
         Ok(Page {
             total: all.len(),

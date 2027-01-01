@@ -22,7 +22,7 @@ can use TLS. The hub and the agents update themselves from signed releases.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, and on Linux what is on the host. Responses are to come |
+| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, what is on the host and how it is set up. Responses are to come |
 | `wardeon-windows` | What the agent asks of Windows |
 | `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
 | `wardeon-vuln` | The list of known vulnerabilities, and which versions of a package have one |
@@ -260,11 +260,13 @@ the agent can then read all that is in memory, too.
 
 ## Configuration
 
-The Configuration page shows how each Linux host is set up, against 61 checks: who can
-sign in over SSH and how, who becomes root, how passwords are kept, who may
+The Configuration page shows how each host is set up. 61 checks are about Linux: who
+can sign in over SSH and how, who becomes root, how passwords are kept, who may
 read and change the files that matter, what the kernel and the network let
-through, and whether there is a firewall, updates and a log. Each check says why it
-matters, what to do, and which controls of NIST SP 800-53 it is part of. Those that
+through, and whether there is a firewall, updates and a log. 44 are about Windows:
+SMB, NTLM and Remote Desktop, what keeps passwords in memory, UAC, services,
+printing, domain controllers, and whether the firewall, Defender, updates and
+recording are on. Each check says why it matters, what to do, and which controls of NIST SP 800-53 it is part of. Those that
 fail come first, the worst before the others.
 
 Agents tell the settings and the hub judges them, so a new check holds at once for
@@ -279,7 +281,7 @@ the page with who decided it and why.
 
 To write checks of your own, or to change one of these, put them into the folder that
 `WARDEON_HUB_CHECKS` names. [doc/checks.md](doc/checks.md) says how, and names every
-setting that agents tell. Windows is to come.
+setting that agents tell.
 [ADR 0023](doc/adr/0023-the-hub-judges-settings-that-agents-tell.md) says how it works.
 
 ## Vulnerabilities

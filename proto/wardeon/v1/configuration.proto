@@ -98,7 +98,8 @@ message ListChecksRequest {
   string host = 1;
   // Words that must all be in the title, the area, a control or the ID.
   string filter = 2;
-  // Only those that are so on the host, or on one at least.
+  // Only those that are so on the host, or on one at least. Unspecified for
+  // all, and of one host all that are about it.
   CheckState state = 3;
   // 1 to 500; 0 means 100.
   uint32 limit = 4;

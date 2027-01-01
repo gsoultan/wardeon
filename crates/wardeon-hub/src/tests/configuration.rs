@@ -124,9 +124,12 @@ fn how_a_host_is_set_up_is_judged_shown_told_and_lived_with() {
     assert_eq!((hosts[2].told_unix_nanos, hosts[2].passed), (0, 0));
     assert_eq!(hub.checked("WEB 01").len(), 1);
 
-    let any = pb::ListChecksRequest::default();
+    let any = pb::ListChecksRequest {
+        limit: 500,
+        ..Default::default()
+    };
     let all = hub.checks(&any);
-    assert!(all.total >= 61 && all.checks.len() == all.total as usize);
+    assert!(all.total >= 105 && all.checks.len() == all.total as usize);
     let sudo = { all.checks.iter() }
         .find(|c| c.id == "sudo-password")
         .unwrap();
