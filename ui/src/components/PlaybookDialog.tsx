@@ -146,7 +146,7 @@ function Edit({ before, close }: { before: Playbook | undefined; close: () => vo
           {(field) => <Checkbox label="Ask an administrator each time" description="It waits on the page Responses, for up to a day, until one agrees." checked={field.state.value} onChange={(e) => field.handleChange(e.currentTarget.checked)} />}
         </form.Field>
         {!values.asks && <Alert color="yellow" title="It acts without asking anybody">{RISK[kind]}</Alert>}
-        {(trial.isSuccess || trial.isError) && trial.variables !== values && <Text size="sm" c="dimmed">It was changed since it was tried.</Text>}
+        {(trial.isSuccess || trial.isError) && trial.variables !== values && <Text size="sm" c="dimmed" role="status">It was changed since it was tried.</Text>}
         {trial.isSuccess && trial.variables === values && <Tried trial={trial.data} values={values} />}
         {trial.isError && trial.variables === values && <Alert color="red" title="It could not be tried" role="alert">{trial.error.message}</Alert>}
         {save.isError && <Alert color="red" title="The playbook is not saved" role="alert">{save.error.message}</Alert>}

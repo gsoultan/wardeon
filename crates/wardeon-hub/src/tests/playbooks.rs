@@ -131,6 +131,10 @@ fn an_address_that_guesses_is_blocked_where_it_did_without_anybody() {
         hub.guesses("192.0.2.9");
         hub.sees("left", |h| h.deeds("playbook-not-done").len() == 2);
         assert_eq!(hub.playbook().problem, "");
+        // What an agent kept while it was away is over by now.
+        let past = state::now() - 2 * 3_600_000_000_000;
+        hub.push(&failed_logins(20, "203.0.113.50", past)).unwrap();
+        hub.sees("too late", |h| h.playbook().problem.contains("an hour ago"));
         // It asks twice an hour at most, and says so once.
         for n in 1..=4 {
             hub.guesses(&format!("203.0.113.{}", 100 + n));
