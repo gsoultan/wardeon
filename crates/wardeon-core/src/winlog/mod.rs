@@ -11,6 +11,9 @@
 //!
 //! This is ordinary code with nothing of Windows in it, so it is tested on
 //! every system. It keeps its buffers: once warm, it allocates nothing.
+//!
+//! The hub has it too: a rule about Windows gives its test events as Windows
+//! writes them, and they are read in the same way as the agent does.
 
 mod words;
 mod xml;
@@ -18,8 +21,8 @@ mod xml;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 
-use wardeon_core::windows::{self, CODE, DATA, PROVIDER, RECORD_ID, WRITTEN_BY};
-use wardeon_core::{Event, Limits, Severity, ecs, source, time};
+use crate::windows::{self, CODE, DATA, PROVIDER, RECORD_ID, WRITTEN_BY};
+use crate::{Event, Limits, Severity, ecs, source, time};
 
 use xml::{Piece, Xml, attribute, unescape};
 

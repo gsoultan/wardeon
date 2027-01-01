@@ -13,8 +13,8 @@
 
 use std::fmt::Write as _;
 
-use wardeon_core::Event;
-use wardeon_core::windows::{CODE, DATA, PROVIDER};
+use crate::Event;
+use crate::windows::{CODE, DATA, PROVIDER};
 
 /// The longest list of values, for an event with no sentence of its own.
 const MAX_LIST: usize = 1024;

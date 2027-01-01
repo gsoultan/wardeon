@@ -730,6 +730,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "wardeon-core",
+ "wardeon-detect",
  "wardeon-update",
  "wardeon-windows",
 ]

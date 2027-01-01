@@ -27,7 +27,7 @@ use wardeon_agent::registry::{self, USUAL};
 use wardeon_agent::tail::{Start, Tail};
 #[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
-use wardeon_agent::winlog;
+use wardeon_core::winlog;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 

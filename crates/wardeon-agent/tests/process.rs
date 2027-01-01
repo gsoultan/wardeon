@@ -10,124 +10,30 @@
 use std::env::consts::OS;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::{JoinHandle, sleep};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use kinetio::net::TcpListener;
-use kinetio_http::grpc::{Call, GrpcService, Routes, Status};
-use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ServerConfig;
-use kinetio_http::{Config, CoreServer, Shutdown};
-use wardeon_core::wire::{Batch, decode_event};
-use wardeon_core::{Event, Limits};
 
+use hub::{Hub, KEY, LONG};
 use ports::free_address;
 
+mod hub;
 #[path = "../../wardeon-hub/tests/ports/mod.rs"]
 mod ports;
-
-const KEY: &str = "wardeon_agent_1";
-
-/// The longest a test waits for anything.
-const LONG: Duration = Duration::from_secs(20);
 
 /// How long a log file has to be there for the agent to see it, and how often
 /// a test then makes another. On Windows it looks for one every 2 s.
 const SEEN: Duration = Duration::from_millis(if cfg!(windows) { 2500 } else { 50 });
 const ROTATIONS: usize = if cfg!(windows) { 2 } else { 5 };
 
-#[derive(Message, Default)]
-struct PushResponse {
-    #[proto(1)]
-    accepted: u32,
-}
-
-#[derive(Clone)]
-struct Ingest(Sender<(Instant, String)>);
-
 /// What the hub says of an agent with nothing to send: who it is.
 fn beat(name: &str) -> String {
     let (version, arch) = (wardeon_core::VERSION, wardeon_update::arch());
     format!("(nothing from {name}, Bearer {KEY}, wardeon-agent/{version} ({OS} {arch}))")
-}
-
-impl GrpcService for Ingest {
-    const NAME: &'static str = "wardeon.v1.IngestService";
-
-    async fn call(&self, _: &str, call: Call<'_>) -> Result<(), Status> {
-        let req = call.request();
-        let header = |n| req.header(n).unwrap_or_default().to_owned();
-        let who = [header("authorization"), header("user-agent")].join(", ");
-        call.unary(async |batch: Batch| {
-            if batch.is_empty() {
-                let text = format!("(nothing from {}, {who})", batch.sender());
-                let _ = self.0.send((Instant::now(), text));
-            }
-            let mut e = Event::new(0, "", Limits::DEFAULT);
-            for bytes in batch.events() {
-                decode_event(bytes.unwrap(), &mut e).unwrap();
-                let _ = self.0.send((Instant::now(), e.message().to_owned()));
-            }
-            Ok(PushResponse {
-                accepted: batch.len(),
-            })
-        })
-        .await
-    }
-}
-
-/// A hub that says what it gets.
-struct Hub {
-    stop: Shutdown,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Hub {
-    fn start(addr: &str, to: &Sender<(Instant, String)>) -> Hub {
-        Hub::with(addr, to, None)
-    }
-
-    fn with(addr: &str, to: &Sender<(Instant, String)>, tls: Option<ServerConfig>) -> Hub {
-        let stop = Shutdown::new();
-        let ingest = Ingest(to.clone());
-        let (at, ended) = (addr.to_owned(), stop.clone());
-        let thread = std::thread::spawn(move || {
-            let serve = async {
-                let on = TcpListener::bind(at.as_str())?;
-                let routes = Routes::new().add_service(ingest);
-                let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
-                let server = match tls {
-                    Some(tls) => server.listen_tls(on, Arc::new(tls)),
-                    None => server.listen(on),
-                };
-                server.serve().await
-            };
-            kinetio::block_on(serve).unwrap();
-        });
-        let deadline = Instant::now() + LONG;
-        while TcpStream::connect(addr).is_err() {
-            assert!(Instant::now() < deadline, "the hub did not start");
-            sleep(Duration::from_millis(5));
-        }
-        Hub {
-            stop,
-            thread: Some(thread),
-        }
-    }
-}
-
-impl Drop for Hub {
-    fn drop(&mut self) {
-        self.stop.shutdown();
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
 }
 
 /// Certificates made for tests and trusted nowhere.
