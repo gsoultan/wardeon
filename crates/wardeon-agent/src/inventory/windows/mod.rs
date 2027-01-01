@@ -9,6 +9,7 @@ mod network;
 mod packages;
 mod ports;
 mod processes;
+mod settings;
 mod smbios;
 mod system;
 #[cfg(test)]
@@ -22,10 +23,12 @@ use wardeon_windows::registry::Room;
 use names::Names;
 use packages::Packages;
 use ports::Ports;
+use settings::Settings;
 
 use super::body::Body;
 use super::{
-    ACCOUNTS, NETWORK, PACKAGES, PORTS, PROCESSES, Part, SYSTEM, body, command, said, sockets,
+    ACCOUNTS, NETWORK, PACKAGES, PORTS, PROCESSES, Part, SYSTEM, body, command, said, setting,
+    sockets,
 };
 
 /// This host, and what is known of it from one look to the next.
@@ -37,6 +40,7 @@ pub struct Host {
     accounts: Option<u64>,
     packages: Packages,
     ports: Ports,
+    settings: Settings,
     /// When it was started, in nanoseconds since 1970.
     started: i64,
 }
@@ -53,6 +57,7 @@ impl Host {
             accounts: None,
             packages: Packages::new(saved),
             ports: Ports::default(),
+            settings: Settings::default(),
             started: 0,
         }
     }
@@ -92,8 +97,7 @@ impl Host {
             Part::System => system::write(&mut self.started, &mut self.room, to),
             Part::Network => network::write(to)?,
             Part::Processes => processes::write(&mut self.names, to)?,
-            // Not looked at on Windows yet.
-            Part::Settings => return Ok(false),
+            Part::Settings => self.settings.write(&mut self.room, to)?,
         }
         Ok(true)
     }

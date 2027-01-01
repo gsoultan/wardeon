@@ -15,6 +15,7 @@ mod body;
 mod command;
 #[cfg(unix)]
 mod linux;
+mod setting;
 mod sockets;
 mod teller;
 #[cfg(windows)]
@@ -39,8 +40,6 @@ const PACKAGES: u32 = 5;
 const PORTS: u32 = 6;
 const PROCESSES: u32 = 7;
 const ACCOUNTS: u32 = 8;
-#[cfg(unix)]
-const SETTINGS: u32 = 9;
 
 /// A part of the inventory, numbered as in `InventoryPart`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -165,7 +165,7 @@ fn told(look: &mut Look, all: bool, part: Part) -> Option<Inventory> {
     Some(Inventory::decode(&it.bytes).unwrap())
 }
 
-fn run(command: &str, arguments: &[&str]) {
+pub fn run(command: &str, arguments: &[&str]) {
     let done = Command::new(command).args(arguments).output().unwrap();
     assert!(done.status.success(), "{arguments:?}: {done:?}");
 }

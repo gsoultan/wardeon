@@ -1,8 +1,8 @@
 # Checks of how hosts are set up
 
 Wardeon checks how each host is set up against what is good practice, and gives
-each a score. The checks it ships are in `checks/linux.yml`. This page says how
-to write your own, and which settings there are to ask for.
+each a score. The checks it ships are in `checks/`. This page says how to write your
+own, and which settings there are to ask for.
 
 ## A check of your own
 
@@ -55,7 +55,7 @@ Some settings are there several times: one for each file or account. Then each
 of them has to be right. If a setting could not be read, the host neither passes
 nor fails.
 
-## What the agent tells
+## What the agent tells of Linux
 
 The agent tells these settings and no others. It sends no file, and no password,
 key or hash.
@@ -221,3 +221,95 @@ told if the host does not have it.
 | `service.updates` | What installs updates by itself, if it is on |
 | `service.confinement` | `selinux`, `apparmor`, or `selinux, which only watches` |
 | `server.open` | Each server here that sends passwords for all to read: `finger`, `nis`, `rsh`, `telnet`, `tftp` |
+
+## What the agent tells of Windows
+
+What is from the registry is told as it is there, with its key. What a policy
+sets comes before what was set on the host. A setting that nobody set is not
+told, unless it is said below.
+
+### The host and its accounts
+
+| Setting | What it says |
+| --- | --- |
+| `windows.there` | `yes` on every host with Windows |
+| `windows.role` | `workstation`, `server` or `domain controller` |
+| `windows.build` | The number of its build, such as `26100` |
+| `account.guest` | `yes` if the account for guests can sign in |
+| `account.may-have-no-password` | `yes` for each account that can sign in and needs no password. Not told of a domain controller |
+| `password.length` | How long a new password has to be |
+| `login.lockout.deny` | After how many wrong passwords an account is locked. `0` is never |
+| `login.lockout.seconds` | For how long, unless somebody has to unlock it |
+| `sign-in.automatic` | `yes` for the account that is signed in when the host starts |
+| `sign-in.password-for-all` | `yes` if its password is in the registry |
+| `screen.locks-after` | After how many seconds without use. `InactivityTimeoutSecs` |
+| `uac.on` | `EnableLUA` |
+| `uac.administrators` | How an administrator is asked. `ConsentPromptBehaviorAdmin` |
+| `uac.own-desktop` | `PromptOnSecureDesktop` |
+| `uac.full-rights-from-afar` | `LocalAccountTokenFilterPolicy` |
+| `installer.always-elevated` | `AlwaysInstallElevated`, for the computer |
+
+### How passwords are kept and proven
+
+| Setting | What it says |
+| --- | --- |
+| `lsa.lm-level` | `LmCompatibilityLevel` |
+| `lsa.no-lm-hash` | `NoLMHash` |
+| `lsa.wdigest` | `UseLogonCredential` |
+| `lsa.protected` | `RunAsPPL`. `0` if nobody set it, and not readable on Windows 11 since 22H2, which may do it by itself |
+| `lsa.empty-passwords-here-only` | `LimitBlankPasswordUse` |
+| `lsa.restrict-anonymous` | `RestrictAnonymous` |
+| `lsa.restrict-anonymous-accounts` | `RestrictAnonymousSAM` |
+| `lsa.everyone-is-anonymous-too` | `EveryoneIncludesAnonymous` |
+
+### The network
+
+| Setting | What it says |
+| --- | --- |
+| `smb.server.1` | `1` if this host shares files over the first version of SMB, or else `0` |
+| `smb.client.1` | The same of using those of others |
+| `smb.server.signs` | `RequireSecuritySignature` of the server, or what this Windows does by itself |
+| `smb.client.signs` | The same of the client |
+| `smb.client.guests` | `AllowInsecureGuestAuth`, or what this Windows does by itself |
+| `names.llmnr` | `EnableMulticast` |
+| `ldap.signs` | `LDAPServerIntegrity` of a domain controller. Not readable if nobody set it since Windows Server 2025, where it depends on when the domain was made |
+| `rdp.there` | `yes` if others can use the screen of this host |
+| `rdp.sign-in-first` | `UserAuthentication` |
+| `rdp.security-layer` | `SecurityLayer` |
+| `winrm.basic` | `AllowBasic` of the WinRM service |
+| `winrm.unencrypted` | `AllowUnencryptedTraffic` of the WinRM service |
+
+### What protects the host
+
+| Setting | What it says |
+| --- | --- |
+| `firewall.domain` | `1` if the firewall is on in the network of the domain |
+| `firewall.private` | The same in a private network |
+| `firewall.public` | The same in a public one |
+| `firewall.domain.blocks` | `1` if it keeps out what there is no rule about, and `0` if not |
+| `firewall.private.blocks` | The same in a private network |
+| `firewall.public.blocks` | The same in a public one |
+| `service.firewall` | The service of the firewall, if it is on |
+| `service.antivirus` | Each product against malware that is on. Of the known ones only |
+| `defender.does-not-watch` | `DisableRealtimeMonitoring` |
+| `defender.guards-itself` | `yes` or `no`: Tamper Protection |
+| `defender.left-out.path` | Each file or folder that Defender does not look at |
+| `defender.left-out.extension` | Each kind of file |
+| `defender.left-out.program` | Each program whose files it does not look at |
+| `updates.turned-off` | `NoAutoUpdate` |
+| `service.updates` | The service of Windows Update, unless it is turned off |
+| `service.clock` | The service that keeps the clock right, unless it is turned off |
+| `kernel.secure-boot` | `on` or `off`, where there is such a thing |
+| `autorun.off-for` | `NoDriveTypeAutoRun`. `255` is every kind of drive |
+
+### What runs and what is recorded
+
+| Setting | What it says |
+| --- | --- |
+| `service.without-quotes` | The program of each service whose path needs quotes and has none |
+| `service.printing` | The print service, if it is on |
+| `printers.drivers-by-administrators` | `RestrictDriverInstallationToAdministrators` |
+| `server.open` | `telnet`, if there is such a server |
+| `service.sysmon` | Sysmon, if it is there |
+| `powershell.scripts-recorded` | `EnableScriptBlockLogging` |
+| `audit.command-lines` | `ProcessCreationIncludeCmdLine_Enabled` |
