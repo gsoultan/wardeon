@@ -70,6 +70,8 @@ wardeon:
   tests:
     attack:
       - source: file
+        message: '{"method":"GET","status":200,"uri":"/.env?x=http://a.example/b"}'
+      - source: file
         message: '203.0.113.7 - - [29/Dec/2026:12:00:01 +0700] "GET /.env HTTP/1.1" 200 812 "-" "curl/8"'
     benign:
       - source: file

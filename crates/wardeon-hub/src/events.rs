@@ -59,13 +59,12 @@ pub fn open(dir: &Path, disk_bytes: u64, keep: Duration) -> io::Result<Talus> {
             retention: Some(keep),
             max_disk_bytes: Some(disk_bytes),
             // Files small enough that deleting the oldest gives back a
-            // small part of what is kept.
-            compaction_target_bytes: (disk_bytes / 32).clamp(4 << 20, 256 << 20),
+            // small part of what is kept, and that merging them takes little
+            // memory: it holds the words of the whole new file.
+            compaction_target_bytes: (disk_bytes / 32).clamp(4 << 20, 64 << 20),
             // What an investigation starts from.
             id_fields: &[ecs::SOURCE_IP, ecs::USER_NAME, "trace.id"],
-            // Compaction holds a block of every file it merges: with these
-            // the hub stays under about 90 MiB however fast events come,
-            // where TalusDB's defaults took it to 128 MiB.
+            // Compaction holds a block of every file it merges too.
             block_rows: 4 << 10,
             compaction_max_small_files: 8,
             max_open_files: 64,
