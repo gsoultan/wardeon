@@ -51,6 +51,9 @@ wardeon-agent respond --undo  as an administrator: undoes all of that
 /// and nobody else anything, for its key is there.
 const RIGHTS: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
+/// The same for a file in it.
+const RIGHTS_FILE: &str = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
+
 /// The setting that names the certificate of the hub.
 const CA: &str = "WARDEON_AGENT_CA";
 
@@ -260,6 +263,9 @@ fn setup(home: &Path, given: &[&str]) -> io::Result<()> {
     let text = settings::with(&before, &given)?;
     let new = home.join("agent.env.new");
     std::fs::write(&new, text)?;
+    // Windows may give a file of an administrator to them alone, and then the
+    // service would not trust it.
+    file::set_rights(&new, RIGHTS_FILE)?;
     os::replace(File::options().write(true).open(&new)?, &new, &at)?;
     println!("The agent's settings are in {}", at.display());
     Ok(())

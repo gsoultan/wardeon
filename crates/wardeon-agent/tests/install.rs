@@ -272,7 +272,7 @@ impl Host {
         );
         service().stop(LONG).unwrap();
         self.forget();
-        service().start(LONG).unwrap();
+        starts();
         self.says("the host allows it all", |s| s.able == [1, 2, 3, 4]);
 
         // An address, in the middle of a connection.
@@ -346,7 +346,7 @@ impl Host {
         service().stop(LONG).unwrap();
         assert!(begin(far).is_err());
         self.offers.lock().unwrap().acts = None;
-        service().start(LONG).unwrap();
+        starts();
         self.says("the next one knows of both", |s| s.standing.len() == 2);
         assert!(begin(far).is_err());
     }
@@ -476,6 +476,16 @@ fn service() -> Service {
     Service::open(AGENT).unwrap().expect("there is no service")
 }
 
+/// Starts the service, or says what it says of why not.
+fn starts() {
+    let Err(e) = service().start(LONG) else {
+        return;
+    };
+    let log = std::fs::read_to_string(home().join("agent.log")).unwrap_or_default();
+    let last: Vec<&str> = log.lines().rev().take(20).collect();
+    panic!("{e}; the last it said, backwards: {last:#?}");
+}
+
 /// The process the service runs as, once it does.
 fn process() -> u32 {
     let (began, service) = (Instant::now(), service());
@@ -573,7 +583,7 @@ fn an_agent_is_installed_updated_and_removed() {
     host.forget();
     if eventlog::is_wine() {
         // Which starts nothing again.
-        service().start(LONG).unwrap();
+        starts();
     }
     host.hears(FIRST);
     assert_ne!(process(), first);
