@@ -20,11 +20,13 @@ pub mod console;
 pub mod control;
 pub mod eventlog;
 pub mod file;
+pub mod firewall;
 pub mod machine;
 pub mod network;
 pub mod process;
 pub mod registry;
 pub mod service;
+pub mod session;
 pub mod watch;
 mod wide;
 

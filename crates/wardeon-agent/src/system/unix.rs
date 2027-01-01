@@ -159,14 +159,13 @@ pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
 
 /// Begins to do what the hub asks for, if it may ask for anything.
 pub fn respond(channel: &Channel, config: &Config) {
-    if !config.respond.kinds.is_empty() {
+    let asks = linux::at(linux::SOCKET.into());
+    drop(if config.respond.kinds.is_empty() {
+        kinetio::spawn(respond::leave(asks))
+    } else {
         let (channel, name) = (channel.clone(), config.name.clone());
-        drop(kinetio::spawn(respond::run(
-            channel,
-            name,
-            linux::at(linux::SOCKET.into()),
-        )));
-    }
+        kinetio::spawn(respond::run(channel, name, asks))
+    });
 }
 
 /// To be called before any thread is started, so that a signal to stop

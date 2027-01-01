@@ -30,7 +30,7 @@ use body::Body;
 pub use linux::{Host, Running, around, running};
 pub use teller::run;
 #[cfg(windows)]
-pub use windows::Host;
+pub use windows::{Host, around};
 
 use crate::say;
 

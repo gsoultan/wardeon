@@ -97,6 +97,15 @@ struct Helper {
 }
 
 impl Helper {
+    fn new(asks: Asks) -> Helper {
+        Helper {
+            asks,
+            answer: Answer::default(),
+            at: Instant::now(),
+            said: String::new(),
+        }
+    }
+
     async fn ask(&mut self, what: Ask) -> io::Result<Option<String>> {
         let asks = Arc::clone(&self.asks);
         let answer = kinetio::spawn_blocking(move || asks(&what)).await?;
@@ -113,7 +122,12 @@ impl Helper {
     /// When the first of what is in force ends.
     fn next_end(&self) -> Option<Instant> {
         let first = self.answer.stands.iter().map(|(_, left)| *left).min()?;
-        self.at.checked_add(Duration::from_secs(first + 1))
+        // One that is over already could not be undone.
+        let wait = match first {
+            0 => AGAIN,
+            _ => Duration::from_secs(first + 1),
+        };
+        self.at.checked_add(wait)
     }
 
     /// Does what the hub asked for. Says what came of it.
@@ -135,17 +149,28 @@ impl Helper {
     }
 }
 
+/// For a host that allows nothing, or nothing any more: sees to it through
+/// `asks` that what was done before still ends when it should.
+pub async fn leave(asks: Asks) {
+    let mut helper = Helper::new(asks);
+    loop {
+        // On a host where nothing was ever allowed nobody may be there to ask.
+        if helper.ask(Ask::Look).await.is_err() {
+            return;
+        }
+        let Some(end) = helper.next_end() else {
+            return;
+        };
+        kinetio::time::sleep_until(end).await;
+    }
+}
+
 /// Does what the hub at the other end of `channel` asks for, through the
 /// helper `asks`, for as long as it runs. This host is called `sender`
 /// there.
 pub async fn run(channel: Channel, sender: String, asks: Asks) {
     let channel = channel.with_timeout(ANSWERS);
-    let mut helper = Helper {
-        asks,
-        answer: Answer::default(),
-        at: Instant::now(),
-        said: String::new(),
-    };
+    let mut helper = Helper::new(asks);
     // What the hub may not have heard of.
     let mut outcomes: Vec<Outcome> = Vec::new();
     let mut wait = RETRY_MIN;

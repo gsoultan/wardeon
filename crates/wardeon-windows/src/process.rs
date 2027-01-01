@@ -12,12 +12,15 @@ use windows_sys::Wdk::System::Threading::{
 };
 use windows_sys::Win32::Foundation::{
     ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE, RtlNtStatusToDosError, UNICODE_STRING,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+    WaitForSingleObject,
 };
 
 use crate::account::{self, Sid};
@@ -85,12 +88,55 @@ impl Process {
     /// # Errors
     /// If there is none, or it may not be looked at.
     pub fn open(pid: u32) -> io::Result<Process> {
+        Process::with(PROCESS_QUERY_LIMITED_INFORMATION, pid)
+    }
+
+    /// The same, to be ended.
+    ///
+    /// # Errors
+    /// If there is none, or it may not be.
+    pub fn to_end(pid: u32) -> io::Result<Process> {
+        let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        Process::with(rights, pid)
+    }
+
+    fn with(rights: u32, pid: u32) -> io::Result<Process> {
         // SAFETY: a call with numbers.
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let process = unsafe { OpenProcess(rights, 0, pid) };
         if process.is_null() {
             return Err(io::Error::last_os_error());
         }
         Ok(Process(Owned(process)))
+    }
+
+    /// Whether Windows stops when it does.
+    ///
+    /// # Errors
+    /// If Windows does not say.
+    pub fn is_critical(&self) -> io::Result<bool> {
+        let mut is = 0;
+        // SAFETY: the process is open, and `is` is ours to write to.
+        check(unsafe { IsProcessCritical(self.0.0, &raw mut is) })?;
+        Ok(is != 0)
+    }
+
+    /// Ends it, and waits for that for as long as `wait`. Says whether it
+    /// has ended. Only of one [to be ended](Process::to_end).
+    ///
+    /// # Errors
+    /// If it may not be, or Windows does not say.
+    pub fn end(&self, wait: Duration) -> io::Result<bool> {
+        // SAFETY: the process is open.
+        let told = check(unsafe { TerminateProcess(self.0.0, 1) });
+        let wait = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX - 1);
+        // One that had ended by itself cannot be told to.
+        let wait = if told.is_ok() { wait } else { 0 };
+        // SAFETY: as above.
+        match unsafe { WaitForSingleObject(self.0.0, wait) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => told.map(|()| false),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 
     /// When it was started, in nanoseconds since 1970, and how long it has
@@ -221,6 +267,27 @@ mod tests {
         assert!((0..600_000_000_000).contains(&age), "{age}");
         assert!(busy < Duration::from_secs(600));
         assert!(Process::open(3).is_err());
+    }
+
+    #[test]
+    fn a_program_is_ended_once() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/d", "/c", "pause"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let it = Process::to_end(child.id()).unwrap();
+        // Only to look at, it cannot be.
+        let looks = Process::open(child.id()).unwrap();
+        assert!(looks.end(Duration::ZERO).is_err());
+        assert!(child.try_wait().unwrap().is_none());
+        if !crate::eventlog::is_wine() {
+            assert!(!it.is_critical().unwrap());
+        }
+        assert!(it.end(Duration::from_secs(10)).unwrap());
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(it.end(Duration::from_secs(10)).unwrap());
     }
 
     #[test]

@@ -283,3 +283,22 @@ fn the_helper_is_asked_again_only_when_something_ends() {
     assert!(it.helper.try_recv().is_err());
     assert!(it.hub.try_recv().is_err());
 }
+
+#[test]
+fn what_stands_ends_although_nothing_is_allowed_any_more() {
+    let (began, (asked, heard)) = (Instant::now(), channel());
+    let asks: respond::Asks = Arc::new(move |ask| {
+        asked.send(ask.to_string()).unwrap();
+        Ok(if began.elapsed() < Duration::from_secs(1) {
+            able(&[(7, 1)])
+        } else {
+            able(&[])
+        })
+    });
+    kinetio::block_on(respond::leave(asks));
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    assert_eq!(heard.iter().collect::<Vec<_>>(), ["look", "look"]);
+    // Nobody is there to ask.
+    let none: respond::Asks = Arc::new(|_| Err(std::io::ErrorKind::NotFound.into()));
+    kinetio::block_on(respond::leave(none));
+}

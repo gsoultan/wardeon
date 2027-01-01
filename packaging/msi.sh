@@ -61,6 +61,8 @@ tab=$(printf '\t')
 has Property "MsiHiddenProperties${tab}WARDEON_AGENT_KEY"
 has Property ";WARDEON_AGENT_CA"
 has CustomAction "Setup${tab}11282${tab}Program"
+has CustomAction "Undo${tab}3154${tab}Program${tab}respond --undo"
+has InstallExecuteSequence "Undo${tab}REMOVE=\"ALL\" AND NOT UPGRADINGPRODUCTCODE"
 has InstallExecuteSequence "RemoveExistingProducts${tab}${tab}1501"
 has File "wardeon-agent.exe${tab}$(stat -c %s "$program")${tab}$version.0${tab}1033"
 has Property "REINSTALLMODE${tab}amus"

@@ -3,6 +3,7 @@
 
 //! What is in force on this host, in a file of root's.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -101,6 +102,41 @@ impl Way {
             "stopped" => Some(Way::Stopped),
             _ => None,
         }
+    }
+}
+
+/// What is held back at a moment.
+#[derive(Debug, Default)]
+pub struct Wall {
+    /// Whom nothing comes from or goes to, and until when.
+    pub blocked: BTreeMap<IpAddr, i64>,
+    /// Until when this host is cut off, and from all but whom.
+    pub alone: Option<(i64, Vec<(IpAddr, u16)>)>,
+}
+
+impl Wall {
+    /// What `all` comes to at `now`. Of what is there twice, the last end.
+    pub fn of(all: &[Stand], now: i64) -> Wall {
+        let mut wall = Wall::default();
+        for s in all.iter().filter(|s| s.until > now) {
+            match &s.way {
+                Way::Blocked(ip) => {
+                    let until = wall.blocked.entry(*ip).or_default();
+                    *until = s.until.max(*until);
+                }
+                Way::Alone(hub) => {
+                    let (until, hubs) = wall.alone.get_or_insert_default();
+                    *until = s.until.max(*until);
+                    for h in hub {
+                        if !hubs.contains(h) {
+                            hubs.push(*h);
+                        }
+                    }
+                }
+                Way::Locked { .. } | Way::Stopped => {}
+            }
+        }
+        wall
     }
 }
 

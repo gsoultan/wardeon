@@ -32,6 +32,13 @@ pub struct Rules {
     pub hub: String,
 }
 
+impl Rules {
+    /// Whether the hub is known by a name, for which somebody has to be asked.
+    pub(super) fn hub_is_named(&self) -> bool {
+        host_of(&self.hub).is_some_and(|(h, _)| h.parse::<IpAddr>().is_err())
+    }
+}
+
 /// How a system does what is asked for.
 pub trait Host {
     /// What is missing to do something of `kind`.
@@ -52,11 +59,12 @@ pub trait Host {
     /// If it is another one, may not be ended or does not end, in words.
     fn stop(&self, pid: u32, started: i64, name: &str) -> Result<(), String>;
 
-    /// Whether the account `name` may be locked, and how it is now: one word.
+    /// Whether the account `name` may be locked. Gives what this host calls it,
+    /// and how it is now, in one word.
     ///
     /// # Errors
     /// If it may not, in words.
-    fn may_lock(&self, name: &str) -> Result<String, String>;
+    fn may_lock(&self, name: &str) -> Result<(String, String), String>;
 
     /// Locks the account `name` and puts out who is signed in to it.
     ///
@@ -305,7 +313,11 @@ impl<H: Host> Helper<H> {
                         "the address of the hub is not known, so nobody could undo it".into(),
                     );
                 }
-                if hub.iter().any(|(ip, _)| ip.is_loopback()) {
+                let own = self.host.around().own;
+                if hub
+                    .iter()
+                    .any(|(ip, _)| ip.is_loopback() || own.contains(ip))
+                {
                     return Err("the hub is on this host: nobody could reach it any more".into());
                 }
                 Way::Alone(hub)
@@ -316,13 +328,13 @@ impl<H: Host> Helper<H> {
                 Way::Stopped
             }
             What::Lock(name) => {
+                let (name, was) = self.host.may_lock(name)?;
                 let locked = all.list().iter().find_map(|s| match &s.way {
-                    Way::Locked { name: n, was } if n == name => Some(was.clone()),
+                    Way::Locked { name: n, was } if *n == name => Some(was.clone()),
                     _ => None,
                 });
-                let was = self.host.may_lock(name)?;
                 Way::Locked {
-                    name: name.clone(),
+                    name,
                     was: locked.unwrap_or(was),
                 }
             }
@@ -331,12 +343,13 @@ impl<H: Host> Helper<H> {
         let seconds = if lasting { seconds } else { standing::KNOWN };
         let seconds = i64::try_from(seconds).unwrap_or(0);
         let until = now.saturating_add(seconds.saturating_mul(NANOS));
+        let this = way.clone();
         all.add(Stand { id, until, way });
         let saved = all.save().map_err(unsaved);
-        let done = saved.and_then(|()| match what {
-            What::Block(_) | What::Isolate => self.build(all, now),
-            What::Lock(name) => self.host.lock(name),
-            What::Stop { .. } => Ok(()),
+        let done = saved.and_then(|()| match &this {
+            Way::Blocked(_) | Way::Alone(_) => self.build(all, now),
+            Way::Locked { name, .. } => self.host.lock(name),
+            Way::Stopped => Ok(()),
         });
         if let Err(why) = done {
             let gone = all.take(|s| s.id == id);
@@ -405,4 +418,89 @@ fn may_block(
         return Ok(());
     };
     Err(format!("{ip} {why}"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use super::*;
+
+    /// A host that finds accounts by any capitals, as Windows does, and how
+    /// each of its accounts is.
+    #[derive(Clone, Default)]
+    struct Plain(Rc<RefCell<BTreeMap<String, &'static str>>>);
+
+    impl Host for Plain {
+        fn lacks(&self, _: Kind) -> Option<&'static str> {
+            None
+        }
+
+        fn around(&self) -> Around {
+            Around::default()
+        }
+
+        fn wall(&self, _: &[Stand], _: &Rules, _: i64) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn stop(&self, _: u32, _: i64, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn may_lock(&self, name: &str) -> Result<(String, String), String> {
+            let all = self.0.borrow();
+            let found = all.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
+            let (name, is) = found.ok_or("none")?;
+            Ok((name.clone(), (*is).to_owned()))
+        }
+
+        fn lock(&self, name: &str) -> Result<(), String> {
+            *self.0.borrow_mut().get_mut(name).ok_or("none")? = "off";
+            Ok(())
+        }
+
+        fn open(&self, name: &str, was: &str) -> Result<(), String> {
+            if was == "on" {
+                *self.0.borrow_mut().get_mut(name).ok_or("none")? = "on";
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_account_is_locked_until_the_last_who_wants_that_by_whatever_name() {
+        let dir = std::env::temp_dir().join(format!("wardeon-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Plain::default();
+        host.0.borrow_mut().insert("Ann Lee".into(), "on");
+        let allowed = Allowed {
+            kinds: vec![Kind::Lock],
+            ..Allowed::default()
+        };
+        let hub = String::new();
+        let helper = Helper::new(host.clone(), &dir, Rules { allowed, hub });
+        let lock = |id, seconds, name: &str, now| {
+            let what = What::Lock(name.into());
+            let answer = helper.answer(&Ask::Do { id, seconds, what }, now);
+            assert_eq!(answer.problem, None);
+        };
+        let is = || host.0.borrow().get("Ann Lee").copied();
+        lock(1, 10, "ann lee", 1);
+        lock(2, 20, "ANN LEE", 1);
+        assert_eq!(is(), Some("off"));
+        let text = helper.list(1).unwrap();
+        assert!(text.contains("sign in as Ann Lee, for"), "{text}");
+        // The first is over, and the second is not.
+        let answer = helper.answer(&Ask::Look, 11 * NANOS);
+        assert_eq!(answer.stands.len(), 1);
+        assert_eq!(is(), Some("off"));
+        helper.answer(&Ask::Look, 21 * NANOS);
+        assert_eq!(is(), Some("on"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

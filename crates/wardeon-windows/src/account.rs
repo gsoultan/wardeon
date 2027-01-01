@@ -13,7 +13,8 @@ use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, HANDLE};
 use windows_sys::Win32::NetworkManagement::NetManagement::{
     FILTER_NORMAL_ACCOUNT, LOCALGROUP_INFO_0, LOCALGROUP_MEMBERS_INFO_0, MAX_PREFERRED_LENGTH,
     NetApiBufferFree, NetLocalGroupEnum, NetLocalGroupGetMembers, NetUserEnum, NetUserModalsGet,
-    USER_INFO_20, USER_MODALS_INFO_0, USER_MODALS_INFO_2, USER_MODALS_INFO_3,
+    NetUserSetInfo, USER_INFO_20, USER_INFO_1008, USER_MODALS_INFO_0, USER_MODALS_INFO_2,
+    USER_MODALS_INFO_3,
 };
 use windows_sys::Win32::Security::{
     CopySid, GetLengthSid, GetTokenInformation, IsValidSid, LookupAccountSidW, PSID, TOKEN_QUERY,
@@ -311,6 +312,28 @@ pub fn accounts(mut each: impl FnMut(Account) -> bool) -> io::Result<()> {
             })
         },
     )
+}
+
+/// Has `flags` hold for the account `name` of this computer.
+///
+/// # Errors
+/// If there is none, or whoever runs this may not change it.
+pub fn set_flags(name: &str, flags: u32) -> io::Result<()> {
+    let name = wide(name)?;
+    let info = USER_INFO_1008 {
+        usri1008_flags: flags,
+    };
+    // SAFETY: the name has a 0 at its end, and there is one of what belongs
+    // to this level.
+    worked(unsafe {
+        NetUserSetInfo(
+            null(),
+            name.as_ptr(),
+            1008,
+            (&raw const info).cast(),
+            null_mut(),
+        )
+    })
 }
 
 /// What holds for all accounts, in the structure of `level`, of which there is

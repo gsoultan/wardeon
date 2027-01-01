@@ -420,9 +420,12 @@ fn a_host_that_is_cut_off_still_reaches_the_hub() {
     h.ask("end 7", later(2));
     let a = h.ask("do 8 600 isolate", NOW);
     assert!(problem(&a).contains("not known"), "{a:?}");
-    h.rules.hub = "http://localhost:7880".into();
-    let a = h.ask("do 8 600 isolate", NOW);
-    assert!(problem(&a).contains("on this host"), "{a:?}");
+    // By whatever address: all others could not reach it any more.
+    for hub in ["http://localhost:7880", "http://192.0.2.10:7880"] {
+        h.rules.hub = hub.into();
+        let a = h.ask("do 8 600 isolate", NOW);
+        assert!(problem(&a).contains("on this host"), "{hub}: {a:?}");
+    }
 }
 
 #[test]

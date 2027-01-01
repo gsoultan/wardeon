@@ -78,6 +78,83 @@ pub struct Offer {
     pub heard: String,
     /// The number of each part of the inventory that came, and what is in it.
     pub inventory: Vec<(u32, Vec<u8>)>,
+    /// What a host is to do or to undo, until it has asked.
+    pub asks: TakeActionsResponse,
+    /// What a host said last of what was done there.
+    pub acts: Option<TakeActionsRequest>,
+}
+
+/// Something a host is to do.
+#[derive(Message, Default, Clone)]
+pub struct HostAction {
+    #[proto(1)]
+    pub id: u64,
+    #[proto(2)]
+    pub kind: u32,
+    #[proto(3)]
+    pub target: String,
+    #[proto(4)]
+    pub pid: u32,
+    #[proto(5)]
+    pub started: i64,
+    #[proto(6)]
+    pub seconds: u64,
+}
+
+#[derive(Message, Default, Clone)]
+pub struct Standing {
+    #[proto(1)]
+    pub id: u64,
+}
+
+#[derive(Message, Default, Clone)]
+pub struct Outcome {
+    #[proto(1)]
+    pub id: u64,
+    #[proto(2)]
+    pub problem: String,
+}
+
+/// What an agent says of what was done on its host.
+#[derive(Message, Default, Clone)]
+pub struct TakeActionsRequest {
+    #[proto(2)]
+    pub able: Vec<u32>,
+    #[proto(3)]
+    pub standing: Vec<Standing>,
+    #[proto(4)]
+    pub outcomes: Vec<Outcome>,
+}
+
+#[derive(Message, Default)]
+pub struct TakeActionsResponse {
+    #[proto(1)]
+    pub begin: Vec<HostAction>,
+    #[proto(2)]
+    pub end: Vec<u64>,
+}
+
+#[derive(Clone)]
+struct Responses(Offers);
+
+impl GrpcService for Responses {
+    const NAME: &'static str = "wardeon.v1.ResponseService";
+
+    async fn call(&self, _: &str, call: Call<'_>) -> Result<(), Status> {
+        call.unary(async |req: TakeActionsRequest| {
+            self.0.lock().unwrap().acts = Some(req);
+            // As long as the real one waits is longer than any test.
+            for _ in 0..100 {
+                let next = std::mem::take(&mut self.0.lock().unwrap().asks);
+                if !(next.begin.is_empty() && next.end.is_empty()) {
+                    return Ok(next);
+                }
+                kinetio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(TakeActionsResponse::default())
+        })
+        .await
+    }
 }
 
 /// The same, for the hub and the test.
@@ -243,10 +320,12 @@ impl Hub {
             let serve = async {
                 let on = TcpListener::bind(at.as_str())?;
                 let packages = Packages(Arc::clone(&ingest.offers));
+                let responses = Responses(Arc::clone(&ingest.offers));
                 let keeps = ingest.inventory.then(|| Arc::clone(&ingest.offers));
                 let routes = Routes::new()
                     .add_service(ingest)
                     .add_service(packages)
+                    .add_service(responses)
                     .add_service(Inventories(keeps));
                 let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
                 let server = match tls {

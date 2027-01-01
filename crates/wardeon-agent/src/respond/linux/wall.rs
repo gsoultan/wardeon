@@ -8,13 +8,11 @@
 //! It is written anew as a whole each time, in one step. Each entry has its
 //! end in it, so the kernel opens the way again by itself.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::net::IpAddr;
 
 use crate::inventory::Around;
-use crate::respond::helper::{NANOS, Rules, host_of};
-use crate::respond::standing::{Stand, Way};
+use crate::respond::helper::{NANOS, Rules};
+use crate::respond::standing::{Stand, Wall};
 
 /// Takes the table away. It is made first, for what is not there cannot be
 /// taken away.
@@ -22,27 +20,7 @@ pub const NONE: &str = "add table inet wardeon\ndelete table inet wardeon\n";
 
 /// What `nft` is to do so that it drops what `all` says at `now`.
 pub fn script(all: &[Stand], rules: &Rules, around: &Around, now: i64) -> String {
-    let mut blocked: BTreeMap<IpAddr, i64> = BTreeMap::new();
-    let mut alone: Option<(i64, Vec<(IpAddr, u16)>)> = None;
-    for s in all.iter().filter(|s| s.until > now) {
-        match &s.way {
-            Way::Blocked(ip) => {
-                let until = blocked.entry(*ip).or_default();
-                *until = s.until.max(*until);
-            }
-            Way::Alone(hub) => {
-                let (until, hubs) = alone.get_or_insert_default();
-                *until = s.until.max(*until);
-                hubs.extend(
-                    hub.iter()
-                        .filter(|h| !hubs.contains(h))
-                        .copied()
-                        .collect::<Vec<_>>(),
-                );
-            }
-            Way::Locked { .. } | Way::Stopped => {}
-        }
-    }
+    let Wall { blocked, alone } = Wall::of(all, now);
     let mut t = NONE.to_owned();
     if blocked.is_empty() && alone.is_none() {
         return t;
@@ -81,7 +59,7 @@ pub fn script(all: &[Stand], rules: &Rules, around: &Around, now: i64) -> String
     );
     let hubs = alone.map(|(_, hubs)| hubs).unwrap_or_default();
     // It finds the hub by its name.
-    let named = host_of(&rules.hub).is_some_and(|(h, _)| h.parse::<IpAddr>().is_err());
+    let named = rules.hub_is_named();
     for (chain, side) in [("alone_in", Side::In), ("alone_out", Side::Out)] {
         let _ = writeln!(t, "chain {chain} {{");
         for net in &rules.allowed.keep {

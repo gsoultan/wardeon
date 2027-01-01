@@ -61,8 +61,8 @@ impl<T: Tools> Host for Linux<T> {
         process::stop(&self.root, &self.tools, pid, started, name)
     }
 
-    fn may_lock(&self, name: &str) -> Result<String, String> {
-        account::may_lock(&self.root, name)
+    fn may_lock(&self, name: &str) -> Result<(String, String), String> {
+        account::may_lock(&self.root, name).map(|was| (name.to_owned(), was))
     }
 
     fn lock(&self, name: &str) -> Result<(), String> {

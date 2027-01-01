@@ -88,4 +88,5 @@ the checks, and it runs as an account of its own without any other right.
   owner allowed there.
 - Removing the package undoes what is in force. An agent that is removed in the
   console leaves it to end by itself.
-- On Windows the hub cannot act yet.
+- Windows does the same in another way:
+  [ADR 0026](0026-on-windows-the-agent-acts-itself.md).

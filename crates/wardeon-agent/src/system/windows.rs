@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
 use wardeon_agent::inventory::{self, Host};
+use wardeon_agent::respond::windows::Windows;
+use wardeon_agent::respond::{self, Asks, Helper, Rules};
 use wardeon_agent::{os, say};
 use wardeon_core::service::BAD_SETTINGS;
 use wardeon_update::command::FOLDER;
@@ -40,6 +43,8 @@ wardeon-agent setup [--given] [NAME=VALUE ...]
                               settings in, for administrators only, and puts these there;
                               with --given, not those that have no value
 wardeon-agent update --undo   as an administrator: puts back the version before the last update
+wardeon-agent respond --list  as an administrator: what the hub has in force on this host
+wardeon-agent respond --undo  as an administrator: undoes all of that
 ";
 
 /// Who may do what in the agent's folder: the system and administrators all,
@@ -80,6 +85,12 @@ pub fn command(args: &[&str], agent: fn() -> u8) -> Option<ExitCode> {
         ["setup", "--given", given @ ..] => {
             setup(&home(), &with_value(given)).and_then(|()| keep())
         }
+        ["respond", "--list"] => responds(Rules::default())
+            .list(now())
+            .map(|text| print!("{text}")),
+        ["respond", "--undo"] => responds(Rules::default())
+            .undo()
+            .map(|()| println!("nothing is blocked, locked or cut off any more")),
         ["setup", given @ ..] => setup(&home(), given).and_then(|()| keep()),
         _ => return None,
     };
@@ -381,11 +392,37 @@ pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io
     eventlog::spawn(Arc::clone(shared), config, state)
 }
 
-/// Nothing yet, and says so to whoever allows it.
-pub fn respond(_: &Channel, config: &Config) {
-    if !config.respond.kinds.is_empty() {
-        say!("the hub cannot act on Windows yet; WARDEON_AGENT_RESPOND does nothing here");
+/// What does here what the hub asks for, and remembers it where only
+/// administrators can change it.
+fn responds(rules: Rules) -> Helper<Windows> {
+    Helper::new(Windows, &home().join("responses"), rules)
+}
+
+/// Begins to do what the hub asks for, if it may ask for anything.
+pub fn respond(channel: &Channel, config: &Config) {
+    let rules = Rules {
+        allowed: config.respond.clone(),
+        hub: config.hub.clone(),
+    };
+    let (nothing, dir) = (rules.allowed.kinds.is_empty(), home().join("responses"));
+    if nothing && !dir.exists() {
+        return;
     }
+    let helper = responds(rules);
+    let asks: Asks = Arc::new(move |ask| {
+        std::fs::create_dir_all(&dir)?;
+        Ok(helper.answer(ask, now()))
+    });
+    drop(if nothing {
+        kinetio::spawn(respond::leave(asks))
+    } else {
+        kinetio::spawn(respond::run(channel.clone(), config.name.clone(), asks))
+    });
+}
+
+fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |t| i64::try_from(t.as_nanos()).unwrap_or(i64::MAX))
 }
 
 /// Begins to tell the hub what is on this host, if it is to. What is given
