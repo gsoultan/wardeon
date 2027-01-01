@@ -13,6 +13,7 @@ use std::net::IpAddr;
 
 use wardeon_core::{Severity, ecs, source};
 
+use crate::decode;
 use crate::network::cidr;
 use crate::pattern::{Part, Pattern};
 use crate::windows::{self, Named};
@@ -555,6 +556,38 @@ fn is_about_windows(d: &Node) -> Res<bool> {
         .is_some_and(|p| p.eq_ignore_ascii_case("windows")))
 }
 
+/// The makers of devices as Sigma names them, and the sources their lines
+/// get.
+const DEVICES: &[(&[&str], &[&str])] = &[
+    (&["cisco"], &[decode::ASA, decode::IOS]),
+    (&["fortigate", "fortios", "fortinet"], &[decode::FORTIGATE]),
+    (&["paloalto"], &[decode::PALO_ALTO]),
+    (&["sophos"], &[decode::SOPHOS]),
+    (&["sonicwall"], &[decode::SONICWALL]),
+    (&["mikrotik"], &[decode::MIKROTIK]),
+    (&["ubiquiti", "unifi"], &[decode::UNIFI]),
+    (&["juniper"], &[decode::JUNOS]),
+    (&["pfsense", "opnsense"], &["filterlog"]),
+    // What others say of themselves in a format made for it.
+    (&["cef"], &[decode::CEF]),
+];
+
+/// The sources of `product` if that is a device. Of its services only
+/// Cisco's are told apart: one line of any other holds all there is.
+fn devices(product: &str, service: &str) -> Option<Vec<&'static str>> {
+    let (_, sources) = DEVICES.iter().find(|(names, _)| names.contains(&product))?;
+    Some(match (product, service) {
+        ("cisco", "asa" | "pix" | "ftd") => vec![decode::ASA],
+        ("cisco", "ios" | "bgp" | "ldp") => vec![decode::IOS],
+        _ => sources.to_vec(),
+    })
+}
+
+/// A firewall let it through, or did not.
+fn passed_or_not() -> Expr {
+    is(ecs::EVENT_TYPE, &["allowed", "denied"])
+}
+
 /// The `logsource`, as tests on what wrote the event.
 fn source_tests(d: &Node) -> Res<Vec<Expr>> {
     let Some(l) = d.get("logsource") else {
@@ -594,6 +627,18 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             });
             return Ok(tests);
         }
+        p if devices(p, &service).is_some() => {
+            tests.push(source_is(&devices(p, &service).unwrap_or_default()));
+            match category.as_str() {
+                "" => {}
+                "firewall" => tests.push(passed_or_not()),
+                other => {
+                    let text = format!("`{other}` is not a category of what `{p}` devices send");
+                    return err(l.line, text);
+                }
+            }
+            return Ok(tests);
+        }
         "windows" => {
             tests.push(windows::sources(&service, &category).or_else(|what| err(l.line, what))?);
             return Ok(tests);
@@ -622,7 +667,13 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             is(ecs::EVENT_ACTION, &["created", "modified"]),
             starts(ecs::FILE_PATH, &["/"]),
         ]),
-        "webserver" => tests.push(source_is(&[crate::decode::WEB_ACCESS])),
+        "webserver" => tests.push(source_is(&[decode::WEB_ACCESS])),
+        "firewall" => tests.push(passed_or_not()),
+        // Wardeon's own: a device of any maker.
+        "network_device" => {
+            let all = DEVICES.iter().flat_map(|(_, sources)| *sources);
+            tests.push(source_is(&all.copied().collect::<Vec<_>>()));
+        }
         other => {
             return err(
                 l.line,
@@ -652,7 +703,7 @@ pub fn field(name: &str) -> Field {
         "ParentImage" => "process.parent.executable",
         "ParentCommandLine" => "process.parent.command_line",
         "ProcessId" => ecs::PROCESS_PID,
-        "User" | "cs-username" => ecs::USER_NAME,
+        "User" | "user" | "cs-username" => ecs::USER_NAME,
         "TargetFilename" => ecs::FILE_PATH,
         "SourceIp" | "src_ip" | "c-ip" => ecs::SOURCE_IP,
         "SourcePort" | "src_port" => ecs::SOURCE_PORT,
@@ -666,7 +717,10 @@ pub fn field(name: &str) -> Field {
         "cs-user-agent" | "c-useragent" => ecs::USER_AGENT,
         "cs-referer" => ecs::HTTP_REFERRER,
         "sc-status" => ecs::HTTP_STATUS,
-        "EventID" => "event.code",
+        "EventID" => ecs::EVENT_CODE,
+        // Of firewalls.
+        "action" => ecs::EVENT_ACTION,
+        "cfgpath" => "fortinet.firewall.cfgpath",
         other => other,
     };
     Field::Named(ecs.to_owned())

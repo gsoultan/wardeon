@@ -14,6 +14,7 @@ use std::io::{self, BufRead, Write};
 use crate::access::KEY_PREFIX;
 use crate::accounts::{Account, Agent, Failed, Role, Store};
 use crate::config::Settings;
+use crate::devices::is_device;
 use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
 use crate::state;
 
@@ -137,6 +138,9 @@ pub fn run(
             Ok(())
         }
         ["agent", "add", name] => {
+            if is_device(&settings.data, name)? {
+                return Err(wrong(format!("there is a device called {name} already")));
+            }
             let key = secret::token(KEY_PREFIX)?;
             change(&mut |b| {
                 b.add_agent(Agent {

@@ -52,6 +52,11 @@ for part in "wardeon-hub react" "wardeon-hub zstd-sys" "wardeon-agent aws-lc-sys
     grep -q "^${part#* } [0-9]" "/usr/share/doc/${part% *}/copyright" || fail "no licence for ${part#* } in ${part% *}"
 done
 
+# Listening for devices, on the port they all send to, which only root may do
+# otherwise. Before anybody signs in: a restart ends that.
+printf '\nWARDEON_HUB_SYSLOG=127.0.0.1:514\n' >>/etc/wardeon/hub.env
+systemctl restart wardeon-hub || fail "the hub cannot listen for devices"
+
 password=$(wardeon-hub account add smoke)
 key=$(wardeon-hub agent add smoke-01)
 sleep 2 # A running hub looks once a second.
@@ -98,6 +103,14 @@ for _ in $(seq 10); do
 done
 [ "${sent:-}" ] || fail "nobody is told of the alert"
 rm /etc/cron.d/wardeon-smoke
+
+# A device that cannot run an agent, and sends its log.
+call DeviceService/AddDevice '{"device":{"name":"smoke-fw","from":["127.0.0.1"]}}' | grep -q '^{}$' ||
+    fail "cannot add a device"
+for over in -d -T; do
+    logger -n 127.0.0.1 -P 514 "$over" -t smoke "sent with $over $word"
+    says 10 "sent with $over $word" || fail "what a device sends does not arrive ($over)"
+done
 
 # An upgrade: the same package again.
 dpkg -i "$1"/wardeon-hub_*.deb "$1"/wardeon-agent_*.deb

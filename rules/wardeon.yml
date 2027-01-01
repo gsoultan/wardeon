@@ -470,6 +470,139 @@ wardeon:
         message: The agent web-1 has not called for 3 minutes
         fields: {event.action: agent-silent, host.name: web-1}
 ---
+title: Device removed from Wardeon or changed
+id: db280a0a-e51f-4254-aea6-b2e5157f3ab8
+status: stable
+level: medium
+description: >-
+  Someone removed a device that sends its log, or changed where it sends from
+  or when it is missed. Either can be used to have Wardeon look away from it:
+  what comes from an address that is no device's is thrown away. Check that it
+  was meant.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A device that was taken out of service or got another address
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [device-removed, device-changed]
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit removed the device fw-1, which sent from 10.0.0.1
+        fields: {event.action: device-removed, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit changed the device fw-1: it sends from 10.9.9.9 and is never missed'
+        fields: {event.action: device-changed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: gembit added the device fw-1, which sends from 10.0.0.1 and is never missed
+        fields: {event.action: device-added, user.name: gembit}
+      - source: not-wardeon
+        message: gembit removed the device fw-1, which sent from 10.0.0.1
+        fields: {event.action: device-removed, user.name: gembit}
+---
+title: Device went silent
+id: 0aa117ae-bcfa-41b0-b6bf-79da34a63f9f
+status: stable
+level: high
+description: >-
+  A firewall, router or other device has sent nothing for as long as was set
+  for it. It is down or cut off, its log was turned off, or it was told to send
+  it somewhere else, which is the first thing somebody does who has got into
+  it. Nothing it sees is watched until it sends again, and what it said
+  meanwhile does not come later. Look at the device itself.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A device with little to say, for which a longer time should be set
+  - Trouble on the network between the device and the hub
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: device-silent
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The device fw-1 has sent nothing for 60 minutes
+        fields: {event.action: device-silent, host.name: fw-1}
+    benign:
+      - source: wardeon.hub
+        message: The device fw-1 sends its log again
+        fields: {event.action: device-back, host.name: fw-1}
+      - source: not-wardeon
+        message: The device fw-1 has sent nothing for 60 minutes
+        fields: {event.action: device-silent, host.name: fw-1}
+---
+title: Device sends again
+id: 519d9984-1091-4fc7-a5aa-2e16f5a0fe12
+status: stable
+level: low
+description: >-
+  A device that went silent sends its log again. Nobody knows what happened on
+  it meanwhile, so look in the device's own log, and at whether its settings
+  are still yours.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: device-back
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The device fw-1 sends its log again
+        fields: {event.action: device-back, host.name: fw-1}
+    benign:
+      - source: wardeon.hub
+        message: The device fw-1 has sent nothing for 60 minutes
+        fields: {event.action: device-silent, host.name: fw-1}
+---
+title: Log lines of devices were lost
+id: fef83486-d4b1-4d47-bc59-43f75610e91e
+status: stable
+level: medium
+description: >-
+  Devices sent lines faster than the hub could store them, and some are gone.
+  An attack may be among them, and a flood of harmless lines is a way to hide
+  one. If it happens in everyday use, let the busiest devices send over TCP,
+  which waits, or send less, such as no line for each connection that was let
+  through.
+tags: [attack.defense-evasion, attack.t1562, attack.impact, attack.t1499]
+falsepositives:
+  - More lines than the hub's host can take
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: device-lines-lost
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Lost 412 log lines of devices: 412 came faster than the hub could store them, 412 of fw-1'
+        fields: {event.action: device-lines-lost, host.name: fw-1}
+    benign:
+      - source: wardeon.hub
+        message: The device fw-1 sends its log again
+        fields: {event.action: device-back, host.name: fw-1}
+      - source: not-wardeon
+        fields: {event.action: device-lines-lost, host.name: fw-1}
+---
 title: One address opens too many connections to Wardeon
 id: 0b8f3d52-7f0e-4c11-9a53-1f6f6f2f7a90
 status: stable

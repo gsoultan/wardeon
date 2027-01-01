@@ -20,6 +20,8 @@ mod book;
 mod cli;
 mod config;
 mod console;
+mod devices;
+mod devices_api;
 mod door;
 mod events;
 mod exceptions;
@@ -32,6 +34,7 @@ mod outside;
 mod secret;
 mod silence;
 mod state;
+mod syslog;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -56,8 +59,9 @@ pub use cli::{HELP, run as command};
 pub use config::{Settings, TlsFiles};
 use door::Door;
 use proto::wardeon::v1::{
-    AccessServiceServer, AgentServiceServer, DetectionServiceServer, ExceptionServiceServer,
-    HubServiceServer, NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
+    AccessServiceServer, AgentServiceServer, DetectionServiceServer, DeviceServiceServer,
+    ExceptionServiceServer, HubServiceServer, NotificationServiceServer, PackageServiceServer,
+    UpdateServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -131,7 +135,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
         .limit_connections(door.limit())
         .with_shutdown(shutdown.clone());
     if let Some(t) = &shared.settings.tls {
-        server = server.with_tls(Arc::new(tls(t)?));
+        server = server.with_tls(Arc::new(tls(t, &[b"h2", b"http/1.1"])?));
     } else if !loopback(&listen) {
         eprintln!(
             "wardeon-hub: listening on {listen} without TLS, so passwords and keys cross the \
@@ -159,6 +163,13 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
         shared.events.stats().file_rows + shared.events.stats().memory_rows,
         shared.settings.data.display(),
     );
+    let devices = match syslog::start(&shared, &shared.devices, &ingest) {
+        Ok(d) => d,
+        Err(e) => {
+            taker.stop();
+            return Err(e);
+        }
+    };
     let api = Api::new(Arc::clone(&shared), Arc::clone(&access), ingest.clone());
     let served = server.serve(move |core| {
         // Called once the core listens.
@@ -180,9 +191,14 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(PackageServiceServer(api.clone()), &access))
             .add_service(Guard::new(NotificationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
+            .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain)
     });
+    // The lines that wait are stored before the thread that stores ends.
+    if let Some(d) = devices {
+        d.stop();
+    }
     taker.stop();
     served?;
     if shared.counts.broken.load(Relaxed) {
@@ -191,16 +207,16 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
     Ok(())
 }
 
-/// The certificate and key to serve with, naming the file if one is no
-/// good.
-fn tls(files: &TlsFiles) -> io::Result<ServerConfig> {
+/// The certificate and key to serve with, and what is spoken over it. Names
+/// the file if one is no good.
+fn tls(files: &TlsFiles, protocols: &[&[u8]]) -> io::Result<ServerConfig> {
     let read = |p: &Path| {
         std::fs::read_to_string(p)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))
     };
     let (cert, key) = (read(&files.cert)?, read(&files.key)?);
     ServerConfig::from_pem(&cert, &key)
-        .and_then(|c| c.alpn(&[b"h2", b"http/1.1"]))
+        .and_then(|c| c.alpn(protocols))
         .map_err(|e| {
             let (cert, key) = (files.cert.display(), files.key.display());
             io::Error::new(

@@ -37,9 +37,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(3 * 60);
 /// A hub that wakes this long after it meant to was not running, as in a
 /// virtual machine that was paused. Then nobody could call it, and everybody
 /// gets their three minutes again.
-const LATE: Duration = Duration::from_secs(20);
+pub const LATE: Duration = Duration::from_secs(20);
 /// How long to wait before telling again what could not be stored.
-const AGAIN: Duration = Duration::from_secs(30);
+pub const AGAIN: Duration = Duration::from_secs(30);
 
 const FILE: &str = "calls";
 /// The first line, so that another version refuses a file it would misread.
@@ -201,7 +201,7 @@ fn take_up(
 }
 
 /// `ns` in words, to the minute or less exactly.
-fn long(ns: i64) -> String {
+pub fn long(ns: i64) -> String {
     let minutes = (ns / MINUTE).max(1);
     let (n, unit) = match minutes {
         0..120 => (minutes, "minute"),

@@ -18,6 +18,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "accounts.yml",
     "commands.yml",
+    "devices.yml",
     "gateon.yml",
     "integrity.yml",
     "privilege.yml",
@@ -53,7 +54,7 @@ mod tests {
             .map(|i| (&i.title, &i.state, i.attack_tests, i.benign_tests))
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
-        assert!(set.infos().len() >= 82);
+        assert!(set.infos().len() >= 168);
         let loud: Vec<_> = set
             .infos()
             .iter()
@@ -79,6 +80,7 @@ mod tests {
         assert_eq!(
             quiet,
             [
+                "Login to a device failed",
                 "SSH login failed",
                 "Sign-in to the console failed",
                 "Wrong code for the second factor",

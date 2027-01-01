@@ -759,6 +759,7 @@ dependencies = [
  "kinetio-http",
  "kinetio-http-build",
  "kinetio-http-compress",
+ "kinetio-http-tls",
  "looma",
  "mailo-mime",
  "mailo-smtp",

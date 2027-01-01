@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use wardeon_core::{Event, Limits, ecs};
+use wardeon_core::{Event, Limits, ecs, source};
 use wardeon_detect::builtin;
 use wardeon_detect::decode::decode;
 use wardeon_detect::engine::Scratch;
@@ -35,6 +35,38 @@ const LINES: &[(&str, &str)] = &[
     (
         "file",
         "Dec 29 12:00:01 web-1 CRON[4412]: (root) CMD (/usr/lib/apt/apt.systemd.daily install)",
+    ),
+];
+
+/// A line of each kind of firewall, as it comes over the network.
+const DEVICES: &[(&str, &str)] = &[
+    (
+        "FortiGate",
+        r#"<189>date=2026-12-29 time=12:00:01 devname="FGT-1" devid="FGT60F0000000000" eventtime=1798520401000000000 tz="+0700" logid="0000000013" type="traffic" subtype="forward" level="notice" vd="root" srcip=203.0.113.7 srcport=51234 srcintf="wan1" srcintfrole="wan" dstip=192.0.2.1 dstport=3389 dstintf="lan" dstintfrole="lan" srccountry="Reserved" dstcountry="Reserved" sessionid=48213 proto=6 action="deny" policyid=0 policytype="policy" service="RDP" trandisp="noop" duration=0 sentbyte=0 rcvdbyte=0 sentpkt=0 rcvdpkt=0 appcat="unscanned" crscore=30 craction=131072 crlevel="high""#,
+    ),
+    (
+        "Cisco ASA",
+        r#"<164>Dec 29 2026 12:00:01 fw1 : %ASA-4-106023: Deny tcp src outside:203.0.113.7/51234 dst inside:192.0.2.1/22 by access-group "OUTSIDE_IN" [0x0, 0x0]"#,
+    ),
+    (
+        "Palo Alto",
+        r#"<14>Dec 29 12:00:01 PA-1 1,2026/12/29 12:00:01,001801000000,TRAFFIC,drop,2561,2026/12/29 12:00:01,203.0.113.7,192.0.2.1,0.0.0.0,0.0.0.0,deny,,,not-applicable,vsys1,untrust,trust,ethernet1/1,,log,2026/12/29 12:00:01,0,1,51234,3389,0,0,0x0,tcp,deny,60,60,0,1,2026/12/29 12:00:01,0,any"#,
+    ),
+    (
+        "pfSense",
+        "<134>Dec 29 12:00:01 filterlog[91]: 4,,,1000000103,em0,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,203.0.113.7,192.0.2.1,51234,22,0,S,1,,64240,,mss",
+    ),
+    (
+        "MikroTik",
+        "firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 00:00:5e:00:53:01, proto TCP (SYN), 203.0.113.7:51234->192.0.2.1:8291, len 60",
+    ),
+    (
+        "Linux",
+        "<4>Dec 29 12:00:01 web-1 kernel: [ 1234.567890] [UFW BLOCK] IN=eth0 OUT= MAC=00:00 SRC=203.0.113.7 DST=192.0.2.1 LEN=60 TOS=0x00 PREC=0x00 TTL=50 ID=1 DF PROTO=TCP SPT=51234 DPT=22 WINDOW=1024 RES=0x00 SYN URGP=0",
+    ),
+    (
+        "UniFi",
+        "<14>Dec 29 12:00:01 UDM CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Admin Accessed UniFi Network|1|UNIFIcategory=Audit UNIFIsubCategory=Access UNIFIhost=Office UDM UNIFIaccessMethod=web UNIFIadmin=Ann B src=10.0.0.5 msg=Ann B accessed UniFi Network using the web. Source IP: 10.0.0.5",
     ),
 ];
 
@@ -72,6 +104,24 @@ fn main() {
     }
     let each = start.elapsed().as_nanos() as f64 / (ROUNDS * events.len()) as f64;
     println!("copying an event and naming its fields, in all below: {each:.0} ns");
+    let set = Ruleset::load(&builtin::sources().collect::<Vec<_>>());
+    let mut scratch = Scratch::new();
+    for (name, text) in DEVICES {
+        let mut src = Event::new(1, source::SYSLOG, Limits::DEFAULT);
+        src.set_message(text);
+        let start = Instant::now();
+        for _ in 0..ROUNDS {
+            e.clone_from(&src);
+            decode(&mut e);
+        }
+        let named = start.elapsed().as_nanos() as f64 / ROUNDS as f64;
+        let start = Instant::now();
+        for _ in 0..ROUNDS {
+            set.matches(&e, &mut scratch);
+        }
+        let matched = start.elapsed().as_nanos() as f64 / ROUNDS as f64;
+        println!("{name}: its fields {named:.0} ns, the built-in rules {matched:.0} ns");
+    }
     for extra in [0, 500, 3_000] {
         // Under the size one file may have.
         let files: Vec<String> = (0..extra / 250).map(|_| more(250)).collect();

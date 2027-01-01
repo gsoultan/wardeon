@@ -150,6 +150,30 @@ impl Event {
         cut
     }
 
+    /// Sets the message from what a program or a device wrote, which may be no
+    /// UTF-8. What is not becomes `\u{fffd}` and counts as lost once, and
+    /// all around it stays: whoever gets one such byte into a line must not
+    /// hide the rest of it.
+    pub fn set_message_bytes(&mut self, message: &[u8]) {
+        if let Ok(text) = std::str::from_utf8(message) {
+            self.set_message(text);
+            return;
+        }
+        self.message.clear();
+        for part in message.utf8_chunks() {
+            let room = |m: &String| self.limits.max_message_bytes.saturating_sub(m.len());
+            let (kept, cut) = cut_to(part.valid(), room(&self.message));
+            self.message.push_str(kept);
+            if cut || room(&self.message) < char::REPLACEMENT_CHARACTER.len_utf8() {
+                break;
+            }
+            if !part.invalid().is_empty() {
+                self.message.push(char::REPLACEMENT_CHARACTER);
+            }
+        }
+        self.lost = self.lost.saturating_add(1);
+    }
+
     /// Sets how urgent the event is.
     pub fn set_severity(&mut self, severity: Severity) {
         self.severity = severity;
@@ -368,6 +392,29 @@ mod tests {
         // Byte 10 falls inside the fourth "ü".
         assert!(e.set_message("ü ü ü ü ü ü"));
         assert_eq!(e.message(), "ü ü ü ");
+    }
+
+    #[test]
+    fn a_byte_that_is_no_text_hides_nothing_around_it() {
+        let mut e = Event::new(1, "app", Limits::DEFAULT);
+        e.set_message_bytes(b"login of \xff\xfe failed from 203.0.113.7");
+        let want = "login of \u{fffd}\u{fffd} failed from 203.0.113.7";
+        assert_eq!((e.message(), e.lost()), (want, 1));
+        e.reset(1, "app");
+        e.set_message_bytes("gr\u{fc}n".as_bytes());
+        assert_eq!((e.message(), e.lost()), ("gr\u{fc}n", 0));
+        // Never past the limit, though one byte becomes three.
+        let mut e = Event::new(1, "app", small());
+        for (bytes, want) in [
+            (&[0xff; 9][..], "\u{fffd}\u{fffd}\u{fffd}"),
+            (b"12345678\xff9", "12345678"),
+            (b"\xff12345678901", "\u{fffd}1234567"),
+            (b"\xff", "\u{fffd}"),
+        ] {
+            e.reset(1, "app");
+            e.set_message_bytes(bytes);
+            assert_eq!((e.message(), e.lost()), (want, 1));
+        }
     }
 
     #[test]

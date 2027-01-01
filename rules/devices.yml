@@ -1,0 +1,651 @@
+# Firewalls, routers and switches, which send what they see over the network.
+title: Login to a device failed
+id: 5d0a1f2e-6a53-4f1c-9a51-9b0c8c2d6f01
+name: device_login_failed
+status: stable
+level: low
+description: >-
+  Somebody gave a wrong name or password to a firewall, a router, a switch or
+  a VPN. One is a typing mistake; the rules that follow this one count them.
+tags: [attack.credential-access, attack.t1110]
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: failure
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: '<189>45: Dec 29 12:00:01.123: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: root] [Source: 203.0.113.7] [localport: 22] [Reason: Login Authentication Failed] at 12:00:01 UTC Tue Dec 29 2026'
+      - source: syslog
+        message: 'system,error,critical login failure for user root from 203.0.113.7 via ssh'
+      - source: syslog
+        message: 'date=2026-12-29 time=12:00:01 devname="F" devid="FG" logid="0101039426" type="event" subtype="vpn" action="ssl-login-fail" remip=203.0.113.7 user="bob"'
+    benign:
+      - source: syslog
+        message: 'system,info,account user admin logged in from 10.0.0.5 via winbox'
+      - source: syslog
+        message: '<38>Dec 29 12:00:01 web-1 sshd[812]: Failed password for root from 203.0.113.7 port 22 ssh2'
+---
+title: Login to a device
+id: 0a5c6f38-4c0f-4f0a-8a8e-7b8f6f0c1b02
+name: device_login
+status: stable
+level: informational
+description: Somebody logged in to a device, or through it. Not an alert by itself; other rules follow it.
+tags: [attack.initial-access, attack.t1078]
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: success
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'system,info,account user admin logged in from 10.0.0.5 via winbox'
+    benign:
+      - source: syslog
+        message: 'system,error,critical login failure for user root from 203.0.113.7 via ssh'
+---
+title: Passwords of a device being guessed
+id: b7c1de4a-19a1-4a53-8a0e-62f1d3c7ae03
+name: device_brute_force
+status: stable
+level: medium
+description: >-
+  One address failed to log in to a firewall, a router, a switch or a VPN 10
+  times within 2 minutes. That is a program trying passwords. Let only the
+  addresses of your administrators reach the login of a device, and ask for a
+  second factor on the VPN.
+tags: [attack.credential-access, attack.t1110.001]
+falsepositives:
+  - A monitoring program with an old password
+correlation:
+  type: event_count
+  rules: [device_login_failed]
+  group-by: [source.ip]
+  timespan: 2m
+  condition:
+    gte: 10
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'system,error,critical login failure for user root from 203.0.113.7 via ssh'
+        repeat: 10
+        every: 3s
+    benign:
+      - source: syslog
+        message: 'system,error,critical login failure for user ann from 10.0.0.5 via ssh'
+        repeat: 4
+        every: 3s
+      - source: syslog
+        message: 'system,error,critical login failure for user ann from 10.0.0.5 via ssh'
+        repeat: 40
+        every: 1m
+---
+title: One address trying many accounts of a device
+id: e3b0f5f7-4b6c-4bd8-9f6b-0f3a9a2c5d04
+status: stable
+level: high
+description: >-
+  One address tried 8 different account names on a device or its VPN within 10
+  minutes: one password for everybody, or a search for accounts that exist.
+tags: [attack.credential-access, attack.t1110.003]
+correlation:
+  type: value_count
+  rules: [device_login_failed]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: user.name
+    gte: 8
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0101039426" type="event" subtype="vpn" action="ssl-login-fail" remip=203.0.113.7 user="user{n}"'
+        repeat: 8
+        every: 30s
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0101039426" type="event" subtype="vpn" action="ssl-login-fail" remip=203.0.113.7 user="bob"'
+        repeat: 9
+        every: 30s
+---
+title: Login to a device after guessing passwords
+id: 2f8a7c61-7f5e-4df5-b0b4-5a0e1f9b8c05
+status: stable
+level: critical
+description: >-
+  An address that was guessing passwords of a device then logged in. Treat the
+  account as taken: end the session, change the password, and compare the
+  configuration of the device with your copy of it.
+tags: [attack.initial-access, attack.credential-access, attack.t1110.001, attack.t1078]
+falsepositives:
+  - Somebody who forgot a password and remembered it after 10 tries
+correlation:
+  type: temporal_ordered
+  rules: [device_brute_force, device_login]
+  group-by: [source.ip]
+  timespan: 1h
+  generate: true
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: syslog
+            message: 'system,error,critical login failure for user admin from 203.0.113.7 via ssh'
+            repeat: 12
+          - source: syslog
+            message: 'system,info,account user admin logged in from 203.0.113.7 via ssh'
+    benign:
+      - events:
+          - source: syslog
+            message: 'system,error,critical login failure for user admin from 203.0.113.7 via ssh'
+            repeat: 12
+          - source: syslog
+            message: 'system,info,account user admin logged in from 10.0.0.5 via ssh'
+---
+title: Login to a device from the internet
+id: 91f2b6d0-3b0f-4f6f-9b0d-c0c1a5e7d206
+status: stable
+level: high
+description: >-
+  Somebody logged in to the management of a firewall, a router or a switch
+  from an address on the internet. Whoever can reach that login can try
+  passwords and use its faults: let only your own network and the VPN reach it.
+tags: [attack.initial-access, attack.t1133, attack.t1078]
+falsepositives:
+  - An administrator away from the office, until the login is closed to the internet
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: authentication
+    event.action: login
+    event.outcome: success
+    source.ip: '*'
+  ours:
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+      - ::1/128
+      - fc00::/7
+      - fe80::/10
+  condition: selection and not ours
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'system,info,account user admin logged in from 203.0.113.7 via winbox'
+      - source: syslog
+        message: '<189>%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: admin] [Source: 2001:db8::7] [localport: 22] at 12:00:01 UTC Tue Dec 29 2026'
+    benign:
+      - source: syslog
+        message: 'system,info,account user admin logged in from 192.168.88.5 via winbox'
+      - source: syslog
+        message: '<166>%ASA-6-113039: Group <VPN> User <bob> IP <203.0.113.7> AnyConnect parent session started.'
+---
+title: Configuration of a device changed
+id: c4d6d9c2-0c1a-4b63-8f57-3f1f7c1e9a07
+status: stable
+level: low
+description: >-
+  Somebody changed how a firewall, a router or a switch is set up. Check that
+  it was planned.
+tags: [attack.persistence, attack.defense-evasion, attack.t1562.004]
+falsepositives:
+  - Planned work
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: configuration
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: '<189>45: Dec 29 12:00:01.123: %SYS-5-CONFIG_I: Configured from console by admin on vty0 (10.0.0.5)'
+      - source: syslog
+        message: 'system,info filter rule changed by admin'
+    benign:
+      - source: syslog
+        message: '<189>45: Dec 29 12:00:01.123: %LINK-3-UPDOWN: Interface GigabitEthernet0/1, changed state to down'
+---
+title: Administrator added to a device
+id: 7a9e3a5c-5d2b-4c6a-9c8e-1d0b4f2e6b08
+status: stable
+level: high
+description: >-
+  A new account was made on a firewall, a router or a switch. Whoever broke in
+  makes one to come back with. Check who made it and remove it if nobody
+  planned it.
+tags: [attack.persistence, attack.t1136.001]
+falsepositives:
+  - A new colleague
+logsource:
+  category: network_device
+detection:
+  fortigate:
+    cfgpath:
+      - system.admin
+      - system.api-user
+    event.action: Add
+  cisco:
+    event.category: configuration
+    process.command_line|startswith: 'username '
+  paloalto:
+    event.category: configuration
+    process.command_line|contains: 'mgt-config users '
+  mikrotik:
+    event.category: configuration
+    event.action: added
+    message|re: '(^|,[a-z]+ |: )user \S+ added by '
+  condition: 1 of them
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0100044547" type="event" subtype="system" user="admin" ui="GUI(10.0.0.5)" action="Add" cfgpath="system.admin" cfgobj="eve"'
+      - source: syslog
+        message: '<189>%PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:username eve privilege 15 secret *****'
+      - source: syslog
+        message: 'system,info user eve added by admin'
+      - source: syslog
+        message: '<14>Dec 29 12:00:01 PA-1 1,2026/12/29 12:00:01,0018,CONFIG,0,2561,2026/12/29 12:00:01,10.0.0.5,,set,admin,Web,Succeeded, config mgt-config users eve,1,0x0'
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0100044547" type="event" subtype="system" user="admin" ui="GUI(10.0.0.5)" action="Edit" cfgpath="firewall.policy" cfgobj="3"'
+      - source: syslog
+        message: 'system,info filter rule added by admin'
+---
+title: Device told to keep no log
+id: 3c5d2f9b-8e74-4a86-8a3c-f5b0c6d1e909
+status: stable
+level: high
+description: >-
+  Somebody changed or emptied the log of a firewall, a router or a switch, or
+  told it to send nothing any more. That is the first thing to do for whoever
+  wants to go unseen.
+tags: [attack.defense-evasion, attack.t1562.002, attack.t1070]
+falsepositives:
+  - Planned work on where the logs go
+logsource:
+  category: network_device
+detection:
+  commands:
+    process.command_line|contains:
+      - 'no logging '
+      - 'clear logging'
+      - 'logging off'
+      - 'delete log'
+      - '/system logging '
+  fortigate:
+    cfgpath|startswith: 'log.'
+  condition: commands or fortigate
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: "<165>%ASA-5-111010: User 'admin', running 'CLI' from IP 10.0.0.5, executed 'no logging enable'"
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0100044546" type="event" subtype="system" user="admin" ui="ssh(10.0.0.5)" action="Edit" cfgpath="log.syslogd.setting" cfgattr="status[enable->disable]"'
+      - source: syslog
+        message: 'system,info log action changed by winbox-3.41/tcp-msg(winbox):admin@10.0.0.5 (/system logging action set remote remote=10.9.9.9)'
+    benign:
+      - source: syslog
+        message: "<165>%ASA-5-111010: User 'admin', running 'CLI' from IP 10.0.0.5, executed 'logging enable'"
+---
+title: Configuration of a device erased
+id: d8a1b7e0-65f4-4f0b-a2d7-94c3b8e5f10a
+status: stable
+level: critical
+description: >-
+  Somebody told a device to forget its configuration. At the next start it
+  protects and connects nothing. Save the configuration again before that.
+tags: [attack.impact, attack.t1561]
+falsepositives:
+  - A device that is given away
+logsource:
+  category: network_device
+detection:
+  selection:
+    process.command_line|contains:
+      - 'write erase'
+      - 'erase startup-config'
+      - 'erase nvram'
+      - 'factory-reset'
+      - 'configure factory-default'
+      - 'reset-configuration'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: "<165>%ASA-5-111008: User 'admin' executed the 'write erase' command."
+    benign:
+      - source: syslog
+        message: "<165>%ASA-5-111008: User 'admin' executed the 'write memory' command."
+---
+title: Firewall saw an attack and let it through
+id: 6e0d9a47-2b3c-4f59-b6ab-0c2e7d4f8b0b
+status: stable
+level: high
+description: >-
+  A firewall knew an attack in what passed it, and its policy is only to
+  report it. Look at the host it went to, and set the policy to block.
+tags: [attack.initial-access, attack.t1190]
+falsepositives:
+  - A signature that is too general
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: intrusion_detection
+    event.type: allowed
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0419016384" type="utm" subtype="ips" srcip=203.0.113.7 dstip=192.0.2.1 proto=6 action="detected" attack="Apache.Log4j.Error.Log.Remote.Code.Execution"'
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0419016384" type="utm" subtype="ips" srcip=203.0.113.7 dstip=192.0.2.1 proto=6 action="dropped" attack="Apache.Log4j.Error.Log.Remote.Code.Execution"'
+---
+title: Firewall stopped an attack
+id: 47f3c0b9-9d16-4b5e-8a71-3e6a5c9d2f0c
+name: device_attack_stopped
+status: stable
+level: informational
+description: A firewall knew an attack and stopped it. Other rules follow it.
+tags: [attack.initial-access, attack.t1190]
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: intrusion_detection
+    event.type: denied
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0419016384" type="utm" subtype="ips" srcip=203.0.113.7 dstip=192.0.2.1 proto=6 action="dropped" attack="Apache.Log4j"'
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0000000013" type="traffic" subtype="forward" srcip=203.0.113.7 dstip=192.0.2.1 proto=6 action="deny"'
+---
+title: One address attacking through a firewall again and again
+id: f19b5d3e-7c48-4e0a-9d2f-6b8a1c4e7d0d
+status: stable
+level: medium
+description: >-
+  A firewall stopped 10 attacks from one address within 10 minutes. It is
+  holding; blocking the address outright saves it the work, and leaves no
+  attack that it does not know.
+tags: [attack.reconnaissance, attack.t1595.002]
+correlation:
+  type: event_count
+  rules: [device_attack_stopped]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    gte: 10
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0419016384" type="utm" subtype="ips" srcip=203.0.113.7 dstip=192.0.2.1 proto=6 action="dropped" attack="Attack.{n}"'
+        repeat: 10
+        every: 20s
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0419016384" type="utm" subtype="ips" srcip=203.0.113.{n} dstip=192.0.2.1 proto=6 action="dropped" attack="Attack"'
+        repeat: 20
+        every: 20s
+---
+title: Firewall found malware
+id: a2c84e6f-1f0d-4b37-8c95-7d3b9e5a6c0e
+status: stable
+level: high
+description: >-
+  A firewall found malware in what passed it. Even where it was stopped, look
+  at the computer that asked for it: something there wanted it.
+tags: [attack.execution, attack.t1204, attack.command-and-control, attack.t1105]
+logsource:
+  category: network_device
+detection:
+  selection:
+    event.category: malware
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0211008192" type="utm" subtype="virus" srcip=10.0.0.2 dstip=203.0.113.7 proto=6 action="blocked" virus="EICAR_TEST_FILE" filename="eicar.com"'
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0316013056" type="utm" subtype="webfilter" srcip=10.0.0.2 dstip=203.0.113.7 proto=6 action="blocked" hostname="example.com"'
+---
+title: Somebody where they should not be on a switch
+id: 8b6e2d1c-0a9f-4c73-9e5d-2f7c4b8a3d0f
+status: stable
+level: medium
+description: >-
+  A switch saw a computer it was told not to let in, or one that answers for
+  another: a device nobody knows on your network, or somebody listening in.
+tags: [attack.initial-access, attack.t1200, attack.credential-access, attack.t1557]
+falsepositives:
+  - A new computer, or one moved to another desk
+logsource:
+  product: cisco
+detection:
+  selection:
+    event.action: port-security
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: '<186>%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address 0000.5e00.5301 on port GigabitEthernet0/1.'
+      - source: syslog
+        message: '<188>%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on Gi0/1, vlan 10.([0000.5e00.5301/10.0.0.1/0000.0000.0000/10.0.0.2/12:00:01 UTC Tue Dec 29 2026])'
+    benign:
+      - source: syslog
+        message: '<187>%LINK-3-UPDOWN: Interface GigabitEthernet0/1, changed state to up'
+---
+title: Firewall stopped a connection
+id: 1b7f4e2a-3d5c-4a68-b9e0-5c8d2a6f9b10
+name: firewall_denied
+status: stable
+level: informational
+description: A firewall did not let something through. It happens all day; other rules count it.
+logsource:
+  category: firewall
+detection:
+  selection:
+    event.type: denied
+    source.ip: '*'
+    destination.port: '*'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.7 DST=192.0.2.1 LEN=60 PROTO=TCP SPT=51234 DPT=22'
+    benign:
+      - source: kernel
+        message: '[UFW ALLOW] IN=eth0 OUT= SRC=203.0.113.7 DST=192.0.2.1 LEN=60 PROTO=TCP SPT=51234 DPT=22'
+---
+title: Ports of a host searched
+id: 5e9c0d7b-6f2a-4d81-a3b4-8e1f7c5d9a11
+status: stable
+level: medium
+description: >-
+  A firewall stopped one address at 30 different ports of one host within a
+  minute: a port scan. On the internet that happens to everybody; from inside
+  your network it does not.
+tags: [attack.reconnaissance, attack.t1595.001, attack.discovery, attack.t1046]
+falsepositives:
+  - Your own vulnerability scanner
+correlation:
+  type: value_count
+  rules: [firewall_denied]
+  group-by: [source.ip, destination.ip]
+  timespan: 1m
+  condition:
+    field: destination.port
+    gte: 30
+wardeon:
+  tests:
+    attack:
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.7 DST=192.0.2.1 LEN=60 PROTO=TCP SPT=51234 DPT={n}'
+        repeat: 30
+        every: 1s
+    benign:
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.7 DST=192.0.2.1 LEN=60 PROTO=TCP SPT={n} DPT=22'
+        repeat: 100
+---
+title: Firewall stopped one of your computers
+id: 9d3a5b8e-2c7f-4e16-8f0b-7a4e6d1c5b12
+name: firewall_denied_inside
+status: stable
+level: informational
+description: A firewall did not let something from your own network through. Other rules count it.
+logsource:
+  category: firewall
+detection:
+  selection:
+    event.type: denied
+    destination.port: '*'
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - fc00::/7
+  # Asked of everybody at once, which is how devices find each other.
+  everybody:
+    destination.ip|cidr:
+      - 224.0.0.0/4
+      - 255.255.255.255/32
+      - ff00::/8
+  condition: selection and not everybody
+wardeon:
+  tests:
+    attack:
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth1 OUT= SRC=10.0.0.9 DST=10.0.0.1 LEN=60 PROTO=TCP SPT=51234 DPT=445'
+    benign:
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.7 DST=192.0.2.1 LEN=60 PROTO=TCP SPT=51234 DPT=22'
+      - source: kernel
+        message: '[UFW BLOCK] IN=eth0 OUT= SRC=10.0.0.9 DST=224.0.0.251 LEN=60 PROTO=UDP SPT=5353 DPT=5353'
+---
+title: One of your computers searching your network
+id: 0c6b8f1d-5a3e-4972-bd84-1f9e3c7a2d13
+status: stable
+level: high
+description: >-
+  A firewall stopped one of your own computers on its way to 30 different
+  hosts within a minute. That is how a worm, or somebody who already is
+  inside, looks for the next computer. Take it off the network and look at it.
+tags: [attack.discovery, attack.t1046, attack.t1018, attack.lateral-movement, attack.t1021]
+falsepositives:
+  - Your own vulnerability scanner or inventory program
+correlation:
+  type: value_count
+  rules: [firewall_denied_inside]
+  group-by: [source.ip]
+  timespan: 1m
+  condition:
+    field: destination.ip
+    gte: 30
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: '<134>Dec 29 12:00:01 filterlog[91]: 4,,,1000000103,em1,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,10.0.0.9,10.0.1.{n},51234,445,0,S,1,,64240,,mss'
+        repeat: 30
+        every: 1s
+    benign:
+      - source: syslog
+        message: '<134>Dec 29 12:00:01 filterlog[91]: 4,,,1000000103,em1,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,10.0.0.9,10.0.1.1,51234,{n},0,S,1,,64240,,mss'
+        repeat: 30
+        every: 1s
+---
+title: Service for your own network reached from the internet
+id: 2a8d6c9f-4e1b-4f57-90c3-6d5b7e2f8a14
+status: stable
+level: high
+description: >-
+  A firewall let an address on the internet through to a service that is meant
+  for your own network: remote desktop, file shares, Telnet, or a database.
+  These are searched for and broken into all day. Close the port, and use a
+  VPN.
+tags: [attack.initial-access, attack.t1133, attack.t1190]
+falsepositives:
+  - A rule that lets in one known address only
+logsource:
+  category: firewall
+detection:
+  selection:
+    event.type: allowed
+    source.ip: '*'
+    destination.port:
+      - 23
+      - 135
+      - 139
+      - 445
+      - 1433
+      - 1521
+      - 2375
+      - 3306
+      - 3389
+      - 5432
+      - 5900
+      - 5985
+      - 6379
+      - 9200
+      - 11211
+      - 27017
+  ours:
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+      - ::1/128
+      - fc00::/7
+      - fe80::/10
+  condition: selection and not ours
+wardeon:
+  tests:
+    attack:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0000000013" type="traffic" subtype="forward" srcip=203.0.113.7 srcport=51234 dstip=10.0.0.2 dstport=3389 proto=6 action="accept"'
+      - source: syslog
+        message: '<166>%ASA-6-302013: Built inbound TCP connection 45 for outside:203.0.113.7/51234 (203.0.113.7/51234) to inside:10.0.0.2/3389 (192.0.2.1/3389)'
+    benign:
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0000000013" type="traffic" subtype="forward" srcip=10.0.0.3 srcport=51234 dstip=10.0.0.2 dstport=3389 proto=6 action="accept"'
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0000000013" type="traffic" subtype="forward" srcip=203.0.113.7 srcport=51234 dstip=10.0.0.2 dstport=3389 proto=6 action="deny"'
+      - source: syslog
+        message: 'date=2026-12-29 devname="F" devid="FG" logid="0000000013" type="traffic" subtype="forward" srcip=203.0.113.7 srcport=51234 dstip=10.0.0.2 dstport=443 proto=6 action="accept"'

@@ -78,7 +78,7 @@ export function valuesOf(channel: Channel | undefined, origin: string): Values {
   return v
 }
 
-function addresses(text: string): string[] {
+export function addresses(text: string): string[] {
   return text.split(/[\s,;]+/).filter((a) => a !== '')
 }
 
