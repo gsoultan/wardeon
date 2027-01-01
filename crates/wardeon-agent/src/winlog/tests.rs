@@ -382,6 +382,76 @@ fn an_event_from_another_host_keeps_what_was_said_of_it() {
     check(&xml, "The disk is full.", &[("winlog.event_data.A", "1")]);
 }
 
+/// One reader reads them all, and nothing of one is left in the next.
+#[test]
+fn an_event_has_nothing_of_the_one_before() {
+    let long = [("TargetUserName", "eve"), ("IpAddress", "203.0.113.7")];
+    let (first, second) = (security(4625, &long), security(1102, &[]));
+    let mut reader = Reader::new(Limits::DEFAULT);
+    let alone = reader.read(&second).unwrap().0.clone();
+    reader.read(&first).unwrap();
+    assert_eq!(*reader.read(&second).unwrap().0, alone);
+}
+
+#[test]
+fn what_is_about_a_group_is_not_about_whoever_changed_it() {
+    for id in [4731, 4737, 4755] {
+        let data = [
+            ("TargetUserName", "Domain Admins"),
+            ("TargetDomainName", "CORP"),
+            ("SubjectUserName", "eve"),
+        ];
+        let xml = security(id, &data);
+        let mut reader = Reader::new(Limits::DEFAULT);
+        let (e, _) = reader.read(&xml).unwrap();
+        assert_eq!(e.field("group.name"), Some("Domain Admins"), "{id}");
+        assert_eq!(e.field("group.domain"), Some("CORP"));
+        assert_eq!(e.field("user.name"), None);
+        assert_eq!(e.field("winlog.event_data.SubjectUserName"), Some("eve"));
+    }
+}
+
+/// Rules count by account and address, so neither is made up.
+#[test]
+fn an_account_and_an_address_are_what_was_written() {
+    let read = |xml: &str| {
+        let mut reader = Reader::new(Limits::DEFAULT);
+        reader.read(xml).unwrap().0.clone()
+    };
+    // What somebody typed, who can type this too.
+    let typed = read(&security(4625, &[("TargetUserName", "CORP\\eve")]));
+    assert_eq!(typed.field("user.name"), Some("CORP\\eve"));
+    assert_eq!(typed.field("user.domain"), None);
+    // Of two accounts, the first is the one.
+    let two = read(&security(
+        1,
+        &[("User", "A\\bob"), ("AccountName", "B\\eve")],
+    ));
+    assert_eq!(two.field("user.name"), Some("bob"));
+    assert_eq!(two.field("user.domain"), Some("A"));
+    assert_eq!(two.fields().filter(|(n, _)| *n == "user.domain").count(), 1);
+    let local = read(&security(4625, &[("IpAddress", "fe80::1%12")]));
+    assert_eq!(local.field("source.ip"), Some("fe80::1"));
+    let sql = |id, text: &str| {
+        let data = format!("<EventData><Data>{text}</Data></EventData>");
+        read(&event("MSSQLSERVER", "Application", id, &data))
+    };
+    assert_eq!(
+        sql(18456, "[CLIENT: &lt;local machine&gt;]").field("source.ip"),
+        None
+    );
+    assert_eq!(sql(17810, "master").field("user.name"), None);
+}
+
+/// A program may call its log as it likes, and it is not Wardeon for that.
+#[test]
+fn a_log_is_no_part_of_wardeon_and_says_how_bad_it_is() {
+    let xml = event("x", "wardeon.hub", 1, "").replace("<Level>0<", "<Level>2<");
+    let mut reader = Reader::new(Limits::DEFAULT);
+    let (e, _) = reader.read(&xml).unwrap();
+    assert_eq!((e.source(), e.severity()), (source::FORGED, Severity::High));
+}
+
 /// Windows writes whole events, but a reader that dies of half of one would
 /// be the end of the agent.
 #[test]
@@ -402,7 +472,9 @@ fn broken_events_break_nothing() {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let at = usize::try_from(seed >> 33).unwrap() % xml.len();
         let with = ["<", ">", "'", "/", "&", ";", "=", "é", "", "<![CDATA["];
-        let with = with.get(usize::try_from(seed >> 20 & 7).unwrap()).unwrap();
+        let with = with
+            .get(usize::try_from((seed >> 20) % 10).unwrap())
+            .unwrap();
         if let (Some(a), Some(b)) = (xml.get(..at), xml.get(at + 1..)) {
             let _ = reader.read(&format!("{a}{with}{b}"));
         }
