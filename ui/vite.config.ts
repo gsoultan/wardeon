@@ -1,13 +1,39 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { defineConfig } from 'vite'
+import { writeFileSync } from 'node:fs'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// Writes the names of the packages whose code is in the console to the file
+// WARDEON_CONSOLE_PARTS names, for the licences that go with it
+// (packaging/licences.py).
+function parts(): Plugin {
+  return {
+    name: 'wardeon-parts',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const file = process.env.WARDEON_CONSOLE_PARTS
+      if (file === undefined) return
+      const names = new Set<string>()
+      for (const out of Object.values(bundle)) {
+        if (out.type !== 'chunk') continue
+        for (const id of out.moduleIds) {
+          // With the way to it, if it is another package's own copy.
+          const name = /[\\/]node_modules[\\/]((?:.*[\\/]node_modules[\\/])?(?:@[^\\/]+[\\/])?[^\\/]+)/.exec(id)?.[1]
+          if (name !== undefined) names.add(name.replaceAll('\\', '/'))
+        }
+      }
+      writeFileSync(file, [...names].sort().join('\n') + '\n')
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
+    parts(),
     react(),
     tailwindcss(),
     VitePWA({

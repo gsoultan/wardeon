@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 # Builds wardeon-hub, with the console in it, and wardeon-agent as .deb files
-# in target/debian. Needs cargo, bun, a C compiler and dpkg-dev.
+# in target/debian. Needs cargo, bun, a C compiler, python3
+# and dpkg-dev.
 #
 # The packages ask for the C library of the machine they are built on or a
 # later one, so build them on the oldest system they are for.
@@ -19,8 +20,13 @@ out=target/debian
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 export SOURCE_DATE_EPOCH
 
+mkdir -p "$out"
+WARDEON_CONSOLE_PARTS=$PWD/$out/console-parts
+export WARDEON_CONSOLE_PARTS
 (cd ui && bun install --frozen-lockfile && bun run build)
 WARDEON_CONSOLE=ui/dist cargo build --release --locked -p wardeon-hub -p wardeon-agent
+packaging/licences.py wardeon-hub "$WARDEON_CONSOLE_PARTS" >"$out/wardeon-hub.copyright"
+packaging/licences.py wardeon-agent >"$out/wardeon-agent.copyright"
 
 # package PART READY FIRST PURGE: what must hold for it to be started when it is
 # installed, whether its first steps are said only if that does not hold, and
@@ -35,7 +41,7 @@ package() {
         install -D -m 644 "$from/$unit" "$root/usr/lib/systemd/system/$unit"
     done
     install -D -m 644 "$from/sysusers.conf" "$root/usr/lib/sysusers.d/$name.conf"
-    install -D -m 644 LICENSE "$root/usr/share/doc/$name/copyright"
+    install -D -m 644 "$out/$name.copyright" "$root/usr/share/doc/$name/copyright"
     # Only root reads it: the agent's holds its key.
     install -D -m 600 "$from/$part.env" "$root/etc/wardeon/$part.env"
     echo "/etc/wardeon/$part.env" >"$root/DEBIAN/conffiles"
