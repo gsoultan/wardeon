@@ -60,6 +60,8 @@ enum Role {
   ROLE_VIEWER = 1;
   // May also change it.
   ROLE_ADMIN = 2;
+  // May see everything and work on alerts, and change nothing else.
+  ROLE_ANALYST = 3;
 }
 
 message Session {

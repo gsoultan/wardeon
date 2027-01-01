@@ -4,14 +4,15 @@
 //! What the thread that takes events and the API have in common.
 
 use std::io;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, RwLock};
 
 use talus::Talus;
 use wardeon_detect::builtin;
 use wardeon_detect::ruleset::{Ruleset, Source, State};
 use wardeon_detect::sigma::MAX_FILE_BYTES;
 
+use crate::alerts::work::Worked;
 use crate::alerts::{self, Alerts};
 use crate::config::Settings;
 use crate::events;
@@ -47,6 +48,8 @@ pub struct Shared {
     pub events: Talus,
     pub alerts: Talus,
     pub open: Mutex<Alerts>,
+    /// What people did about alerts. Locked before `open`, if both are.
+    pub worked: RwLock<Worked>,
     pub counts: Counts,
     /// Why events cannot be stored now, if they cannot.
     problem: Mutex<Option<String>>,
@@ -65,8 +68,9 @@ impl Shared {
             settings.keep,
         )?;
         let alerts = alerts::open(&settings.data.join("alerts"))?;
-        let open = Alerts::load(&alerts, &rules, now)
-            .map_err(|e| io::Error::other(format!("cannot read the stored alerts: {e}")))?;
+        let unread = |e| io::Error::other(format!("cannot read the stored alerts: {e}"));
+        let worked = Worked::load(&alerts).map_err(unread)?;
+        let open = Alerts::load(&alerts, &rules, &worked, now).map_err(unread)?;
         let counts = Counts::default();
         counts.open.store(open.len(), Relaxed);
         Ok(Shared {
@@ -75,6 +79,7 @@ impl Shared {
             events,
             alerts,
             open: Mutex::new(open),
+            worked: RwLock::new(worked),
             counts,
             problem: Mutex::new(None),
         })

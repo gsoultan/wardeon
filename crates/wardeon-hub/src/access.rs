@@ -102,6 +102,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.DetectionService", "ListAlerts" | "GetAlert" | "ListRules")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
+        ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners") => Need::Role(Role::Analyst),
         _ => Need::Role(Role::Admin),
     }
 }
@@ -614,6 +615,16 @@ impl Access {
             .collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
+    }
+
+    /// The accounts that may work on alerts, by name.
+    pub fn analysts(&self) -> Vec<String> {
+        let live = self.live();
+        let all = live.book.accounts.iter();
+        let may = all.filter(|a| a.role >= Role::Analyst);
+        let mut names: Vec<_> = may.map(|a| a.name.clone()).collect();
+        names.sort();
+        names
     }
 
     /// How many calls came with a key nobody has or with none since the hub

@@ -156,10 +156,21 @@ impl Api {
 
     /// Records what an administrator changed.
     pub(crate) async fn changed(&self, req: &Request<'_>, action: &'static str, message: String) {
+        self.did(req, "configuration", action, message).await;
+    }
+
+    /// Records what whoever is calling did.
+    pub(crate) async fn did(
+        &self,
+        req: &Request<'_>,
+        category: &'static str,
+        action: &'static str,
+        message: String,
+    ) {
         let who = self.access.session(req).map(|w| w.name);
         let who = who.as_deref();
         self.record(Deed {
-            category: "configuration",
+            category,
             action,
             done: true,
             account: who,
@@ -187,6 +198,7 @@ fn session(who: Who) -> Session {
         recovery_codes: count(who.recovery_codes),
         role: match who.role {
             accounts::Role::Viewer => Role::Viewer,
+            accounts::Role::Analyst => Role::Analyst,
             accounts::Role::Admin => Role::Admin,
         },
     }

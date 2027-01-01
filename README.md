@@ -66,6 +66,12 @@ recovery codes sets up a new second factor after
 
     sudo wardeon-hub account reset-2fa gembit
 
+An account can change everything unless it is added with less: `--analyst`
+sees everything and works on alerts, `--viewer` only sees. What an account may
+do is changed with
+
+    sudo wardeon-hub account role ann analyst
+
 `wardeon-hub --help` lists what else can be done from a shell.
 
 ### Windows
@@ -145,6 +151,16 @@ is added. The body looks like this:
 What is in `message`, `about` and `matched` was written by whoever caused the
 event. While a server is away the hub waits, for up to a day.
 [ADR 0013](doc/adr/0013-new-alerts-are-sent-to-people-and-programs.md) says
+how it works.
+
+## Working on alerts
+
+A new alert is nobody's. Take it, and it is in progress with your name on it;
+hand it over, and it is with somebody else; close it, and say whether it was
+handled, expected or a false alarm. Notes stay with it, and its page shows who
+did what and when. On the Alerts page you select several and do the same for
+all of them. What happens again after an alert was closed is another alert.
+[ADR 0015](doc/adr/0015-what-people-do-about-an-alert-is-kept-with-it.md) says
 how it works.
 
 ## Updates

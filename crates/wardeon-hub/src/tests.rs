@@ -22,7 +22,7 @@ use crate::access::{Access, MAX_STRANGERS_BYTES, Need, need};
 use crate::accounts::Role;
 use crate::config::Settings;
 use crate::factor::{code_at, unbase32};
-use crate::proto::wardeon::v1 as pb;
+use crate::proto::wardeon::v1::{self as pb, AlertStatus, Verdict};
 use crate::testing::{Dir, PASSWORD, RECOVERY, code, key, people};
 use crate::{MAX_MESSAGE_BYTES, config, run, state};
 use ports::free_address;
@@ -44,6 +44,8 @@ const STATUS: &str = "/wardeon.v1.HubService/GetStatus";
 const SEARCH: &str = "/wardeon.v1.HubService/SearchEvents";
 const ALERTS: &str = "/wardeon.v1.DetectionService/ListAlerts";
 const ALERT: &str = "/wardeon.v1.DetectionService/GetAlert";
+const WORK: &str = "/wardeon.v1.DetectionService/WorkOnAlerts";
+const OWNERS: &str = "/wardeon.v1.DetectionService/ListOwners";
 const RULES: &str = "/wardeon.v1.DetectionService/ListRules";
 const SEC: i64 = 1_000_000_000;
 
@@ -548,6 +550,154 @@ fn guessing_a_password_raises_one_alert_with_the_events_behind_it() {
 }
 
 #[test]
+fn an_analyst_takes_up_an_alert_hands_it_on_and_closes_it() {
+    let dir = Dir::new();
+    let now = state::now();
+    let hub = Running::start(&dir);
+    let (ann, eve) = (hub.sign_in("ann", false), hub.sign_in("eve", false));
+    hub.push(&failed_logins(12, "203.0.113.7", now)).unwrap();
+    let ids: Vec<u64> = hub.alerts().iter().map(|a| a.id).collect();
+    assert!(hub.alerts().iter().all(|a| {
+        let w = a.work.as_ref().unwrap();
+        (w.status, &*w.owner, w.changed_unix_nanos) == (AlertStatus::New, "", 0)
+    }));
+    let owners: pb::ListOwnersResponse = hub
+        .call_as(&ann, OWNERS, &pb::ListOwnersRequest::default())
+        .unwrap();
+    assert_eq!(owners.names, ["ann", "gembit"]);
+
+    let take = pb::WorkOnAlertsRequest {
+        ids: ids.clone(),
+        owner: Some("ann".into()),
+        note: " looks like a guess \n".into(),
+        ..Default::default()
+    };
+    let done: pb::WorkOnAlertsResponse = hub.call_as(&ann, WORK, &take).unwrap();
+    assert!(done.work.iter().all(|w| w.owner == "ann" && w.notes == 1));
+    assert_eq!(done.work.len(), ids.len());
+    let hand = pb::WorkOnAlertsRequest {
+        ids: ids.clone(),
+        owner: Some("gembit".into()),
+        ..Default::default()
+    };
+    hub.call_as::<pb::WorkOnAlertsResponse>(&ann, WORK, &hand)
+        .unwrap();
+    // A viewer sees all of it.
+    let of = |statuses: &[AlertStatus], owner: &str| {
+        let req = pb::ListAlertsRequest {
+            statuses: statuses.to_vec(),
+            owner: owner.into(),
+            ..Default::default()
+        };
+        let res: pb::ListAlertsResponse = hub.call_as(&eve, ALERTS, &req).unwrap();
+        res.alerts.len()
+    };
+    assert_eq!(of(&[AlertStatus::InProgress], "gembit"), ids.len());
+    assert_eq!((of(&[], "ann"), of(&[AlertStatus::New], "")), (0, 0));
+    assert!(hub.status().alerts_open > 0);
+
+    let close = pb::WorkOnAlertsRequest {
+        ids: ids.clone(),
+        status: AlertStatus::Closed,
+        verdict: Verdict::Handled,
+        ..Default::default()
+    };
+    hub.call::<pb::WorkOnAlertsResponse>(WORK, &close.encode_to_vec())
+        .unwrap();
+    assert_eq!(hub.status().alerts_open, 0);
+    let one = pb::GetAlertRequest {
+        id: *ids.first().unwrap(),
+    };
+    let one: pb::GetAlertResponse = hub.call_as(&eve, ALERT, &one).unwrap();
+    let told: Vec<_> = one.history.iter().map(|e| (&*e.by, e.status)).collect();
+    use AlertStatus::{Closed, InProgress};
+    assert_eq!(
+        told,
+        [("ann", InProgress), ("ann", InProgress), ("gembit", Closed)]
+    );
+    assert_eq!(one.history.first().unwrap().note, "looks like a guess");
+    assert_eq!(one.alert.unwrap().work.unwrap().verdict, Verdict::Handled);
+    // Who did what is an event as well.
+    let n = ids.len();
+    let n = if n == 1 {
+        "an alert".into()
+    } else {
+        format!("{n} alerts")
+    };
+    let told = hub.deeds("alerts-handled");
+    let said = |what: &str| (format!("{what} from 127.0.0.1"), "success".to_owned());
+    assert_eq!(
+        told,
+        [
+            said(&format!("ann took up {n}")),
+            said(&format!("ann handed {n} to gembit")),
+            said(&format!("gembit closed {n} as handled")),
+        ]
+    );
+    // What goes on after that is another alert.
+    hub.push(&failed_logins(12, "203.0.113.7", now + SEC))
+        .unwrap();
+    assert!(of(&[AlertStatus::New], "") > 0);
+    assert_eq!(of(&[AlertStatus::Closed], ""), ids.len());
+}
+
+#[test]
+fn what_cannot_be_done_about_an_alert_is_refused_with_the_reason() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    hub.push(&failed_logins(12, "203.0.113.7", state::now()))
+        .unwrap();
+    let id = hub.alerts().first().unwrap().id;
+    let ask = pb::WorkOnAlertsRequest {
+        ids: vec![id],
+        ..Default::default()
+    };
+    let nothing = ask.clone();
+    let close = pb::WorkOnAlertsRequest {
+        status: AlertStatus::Closed,
+        ..ask.clone()
+    };
+    let guess = pb::WorkOnAlertsRequest {
+        verdict: Verdict::Expected,
+        ..ask.clone()
+    };
+    let to = |who: &str| pb::WorkOnAlertsRequest {
+        owner: Some(who.into()),
+        ..ask.clone()
+    };
+    let of = |ids: Vec<u64>| pb::WorkOnAlertsRequest { ids, ..to("ann") };
+    let long = pb::WorkOnAlertsRequest {
+        note: "x".repeat(4097),
+        ..ask.clone()
+    };
+    for (req, why) in [
+        (nothing, "what is to be done"),
+        (close, "turned out"),
+        (guess, "only an alert that is closed"),
+        // Who may only look has no alert to look after.
+        (to("eve"), "eve is no account"),
+        (to("nobody"), "nobody is no account"),
+        (of(vec![]), "1 to 200"),
+        (of(vec![id; 201]), "1 to 200"),
+        (of(vec![id, 5]), "no alert 5"),
+        (long, "4096"),
+    ] {
+        let res = hub.call::<pb::WorkOnAlertsResponse>(WORK, &req.encode_to_vec());
+        let said = res.unwrap_err();
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    let work = hub.alerts().first().unwrap().work.clone().unwrap();
+    assert_eq!((work.status, work.notes), (AlertStatus::New, 0));
+    assert_eq!(hub.deeds("alerts-handled"), []);
+    let long = pb::ListAlertsRequest {
+        owner: "x".repeat(129),
+        ..Default::default()
+    };
+    let res = hub.call::<pb::ListAlertsResponse>(ALERTS, &long.encode_to_vec());
+    assert!(res.unwrap_err().contains("a name is at most"));
+}
+
+#[test]
 fn a_restart_keeps_events_and_goes_on_with_open_alerts() {
     let dir = Dir::new();
     let now = state::now();
@@ -884,17 +1034,21 @@ fn who_is_signed_in_changes_the_second_factor_with_the_one_there_is() {
 }
 
 #[test]
-fn a_viewer_sees_everything_and_changes_nothing() {
+fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
     let eve = hub.sign_in("eve", false);
+    let ann = hub.sign_in("ann", false);
     for (service, method) in methods() {
         if method == "SignOut" {
             continue;
         }
         let path = format!("/{service}/{method}");
-        let res = text(&hub.post_as(&eve, &path, "json", b"{}"));
-        let denied = res.contains("permission_denied");
+        let denied = |who: &str| {
+            let res = text(&hub.post_as(who, &path, "json", b"{}"));
+            res.contains("permission_denied")
+        };
+        let works = ["WorkOnAlerts", "ListOwners"].contains(&method.as_str());
         let changes = [
             "AddAgent",
             "ReplaceAgentKey",
@@ -910,7 +1064,8 @@ fn a_viewer_sees_everything_and_changes_nothing() {
             "ListTelegramChats",
         ];
         let changes = changes.contains(&method.as_str());
-        assert_eq!(denied, changes, "{path}: {res}");
+        assert_eq!(denied(&eve), changes || works, "{path}");
+        assert_eq!(denied(&ann), changes, "{path}");
     }
     assert_eq!(
         need("wardeon.v1.HubService", "New"),

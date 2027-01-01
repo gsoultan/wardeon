@@ -5,17 +5,23 @@
 // All of it but the rule's own words comes from events, so it is rendered as
 // text only.
 
-import { Alert, Badge, Breadcrumbs, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
+import { Alert, Badge, Breadcrumbs, Button, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
+import { IconCircleCheck, IconNote, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
+import { useState } from 'react'
 import { EventTable } from '../components/EventTable'
 import { Severity } from '../components/Severity'
+import { Standing } from '../components/Standing'
 import { TextLink } from '../components/TextLink'
-import type { Alert as Found, GetAlertResponse } from '../gen/wardeon/v1/detection_pb'
+import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
+import { AlertStatus, type Alert as Found, type GetAlertResponse, type WorkEntry } from '../gen/wardeon/v1/detection_pb'
 import { ApiError } from '../lib/api'
 import { count, searchFor, time } from '../lib/format'
 import { call, detection } from '../lib/hub'
+import { deed, mayWork } from '../lib/work'
+import { sessionQuery } from '../queryClient'
 
 /** An alert's number as it stands in the address. */
 function parse(id: string): bigint {
@@ -49,13 +55,13 @@ export default function AlertDetail() {
       ) : alert.data.alert === undefined ? (
         <Alert color="gray" title="No such alert">It may have been deleted since.</Alert>
       ) : (
-        <Details alert={alert.data.alert} events={alert.data.events} />
+        <Details alert={alert.data.alert} events={alert.data.events} history={alert.data.history} />
       )}
     </Stack>
   )
 }
 
-function Details({ alert: a, events }: { alert: Found; events: GetAlertResponse['events'] }) {
+function Details({ alert: a, events, history }: { alert: Found; events: GetAlertResponse['events']; history: readonly WorkEntry[] }) {
   const attack = techniques(a)
   const known = a.about.filter((f) => f.value !== '')
 
@@ -65,9 +71,11 @@ function Details({ alert: a, events }: { alert: Found; events: GetAlertResponse[
         <Group gap="xs">
           <Severity level={a.severity} />
           <Text size="sm" c="dimmed">{count(a.count, 'event')} from {a.senders.join(', ')}</Text>
+          <Standing work={a.work} inline />
         </Group>
         <Title order={1}>{a.title}</Title>
         <Text>{a.description}</Text>
+        <Work alert={a} />
       </Stack>
       <SimpleGrid cols={{ base: 1, lg: 2 }}>
         <Card withBorder>
@@ -134,6 +142,14 @@ function Details({ alert: a, events }: { alert: Found; events: GetAlertResponse[
         </Card>
       </SimpleGrid>
       <Stack gap="xs">
+        <Title order={2} size="h4">What was done about it</Title>
+        {history.length === 0 ? (
+          <Alert color="gray" title="Nothing yet">Who takes it up, hands it on or closes it, and the notes they write, appear here.</Alert>
+        ) : (
+          <History entries={history} />
+        )}
+      </Stack>
+      <Stack gap="xs">
         <Title order={2} size="h4">Events behind it</Title>
         {events.length === 0 ? (
           <Alert color="gray" title="The events are gone">They were deleted to keep the hub within its limits. What the alert says of them stays.</Alert>
@@ -145,5 +161,58 @@ function Details({ alert: a, events }: { alert: Found; events: GetAlertResponse[
         )}
       </Stack>
     </>
+  )
+}
+
+/** What whoever is signed in can do about the alert. */
+function Work({ alert: a }: { alert: Found }) {
+  const session = useQuery(sessionQuery).data?.session
+  const me = session?.account ?? ''
+  const take = useTake(me)
+  const [task, setTask] = useState<Task | null>(null)
+  if (!mayWork(session?.role)) return null
+  const isClosed = a.work?.status === AlertStatus.CLOSED
+  const isMine = a.work?.status === AlertStatus.IN_PROGRESS && a.work.owner === me
+  const act = (what: Task['do']) => setTask({ do: what, alerts: [a] })
+
+  return (
+    <>
+      {take.isError && <Alert color="red" title="Nothing is taken up" role="alert" withCloseButton closeButtonLabel="Dismiss" onClose={take.reset}>{take.error.message}</Alert>}
+      <Group gap="xs">
+        {!isMine && <Button leftSection={<IconUserCheck size={16} aria-hidden />} loading={take.isPending} onClick={() => take.take([a.id])}>{isClosed ? 'Take it up again' : 'Take'}</Button>}
+        {!isClosed && <Button variant="default" leftSection={<IconUserShare size={16} aria-hidden />} onClick={() => act('hand')}>Hand over</Button>}
+        {!isClosed && <Button variant="default" leftSection={<IconCircleCheck size={16} aria-hidden />} onClick={() => act('close')}>Close</Button>}
+        <Button variant="default" leftSection={<IconNote size={16} aria-hidden />} onClick={() => act('note')}>Add a note</Button>
+      </Group>
+      <WorkDialog task={task} close={() => setTask(null)} />
+    </>
+  )
+}
+
+function History({ entries }: { entries: readonly WorkEntry[] }) {
+  return (
+    <Table.ScrollContainer minWidth={640}>
+      <Table highlightOnHover>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Time</Table.Th>
+            <Table.Th>Who</Table.Th>
+            <Table.Th w="65%">What</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {entries.map((e, i) => (
+            <Table.Tr key={String(e.timeUnixNanos)}>
+              <Table.Td><Text size="sm" ff="monospace" style={{ whiteSpace: 'nowrap' }}>{time(e.timeUnixNanos)}</Text></Table.Td>
+              <Table.Td><Text size="sm" style={{ wordBreak: 'break-all' }}>{e.by}</Text></Table.Td>
+              <Table.Td>
+                <Text size="sm">{deed(entries[i - 1], e)}</Text>
+                {e.note !== '' && <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{e.note}</Text>}
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   )
 }

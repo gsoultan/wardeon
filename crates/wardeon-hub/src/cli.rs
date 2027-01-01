@@ -20,7 +20,9 @@ use crate::state;
 /// What `wardeon-hub --help` says.
 pub const HELP: &str = "\
 wardeon-hub                              run the hub
-wardeon-hub account add NAME [--viewer]  add an account for the console, and print its password
+wardeon-hub account add NAME [--analyst | --viewer]
+                                         add an account for the console, and print its password
+wardeon-hub account role NAME ROLE       let an account do more or less: admin, analyst or viewer
 wardeon-hub account password NAME        give an account another password, and print it
 wardeon-hub account reset-2fa NAME       forget an account's second factor, so it sets up another
 wardeon-hub account remove NAME
@@ -33,8 +35,9 @@ wardeon-hub update                       as root: install the newest release
 wardeon-hub update --undo                as root: put back the version before the last update
 wardeon-hub --version
 
-An account may see and change everything, or with --viewer only see it. It sets up a second factor,
-an app on a phone that shows codes, the first time it signs in.
+An account may see and change everything; with --analyst see everything and work on alerts; with
+--viewer only see. It sets up a second factor, an app on a phone that shows codes, the first time it
+signs in.
 With --password-stdin, `account add` and `account password` read the password from the first line
 of standard input instead of making one.
 
@@ -70,7 +73,7 @@ pub fn run(
     let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
     let has = |f: &str| flags.contains(&f);
     let allowed: &[&str] = match words.as_slice() {
-        ["account", "add", _] => &["--viewer", "--password-stdin"],
+        ["account", "add", _] => &["--analyst", "--viewer", "--password-stdin"],
         ["account", "password", _] => &["--password-stdin"],
         _ => &[],
     };
@@ -80,12 +83,14 @@ pub fn run(
     let added = state::now() / 1_000_000_000;
     match words.as_slice() {
         ["account", "add", name] => {
-            let (text, made) = password(has("--password-stdin"), input)?;
-            let role = if has("--viewer") {
-                Role::Viewer
-            } else {
-                Role::Admin
+            // Before a password is read: it is not to be typed in vain.
+            let role = match (has("--analyst"), has("--viewer")) {
+                (true, true) => return Err(wrong("either --analyst or --viewer")),
+                (true, false) => Role::Analyst,
+                (false, true) => Role::Viewer,
+                (false, false) => Role::Admin,
             };
+            let (text, made) = password(has("--password-stdin"), input)?;
             let password = Password::new(&text)?;
             change(&mut |b| {
                 b.add_account(Account {
@@ -97,6 +102,12 @@ pub fn run(
                 })
             })?;
             say(out, aside, &text, made, &format!("{name} is added"))
+        }
+        ["account", "role", name, word] => {
+            let role = Role::parse(word)
+                .ok_or_else(|| wrong(format!("a role is admin, analyst or viewer, not {word}")))?;
+            change(&mut |b| b.set_role(name, role))?;
+            writeln!(aside, "{name} is now {word}")
         }
         ["account", "password", name] => {
             let (text, made) = password(has("--password-stdin"), input)?;
@@ -255,6 +266,25 @@ mod tests {
             sh.run("account list", "").unwrap(),
             "gembit admin no-2fa\neve viewer no-2fa"
         );
+        sh.run("account add ann --analyst", "").unwrap();
+        assert_eq!(sh.book().account("ann").unwrap().role, Role::Analyst);
+        sh.run("account role ann viewer", "").unwrap();
+        assert_eq!(sh.book().account("ann").unwrap().role, Role::Viewer);
+        sh.run("account role ann analyst", "").unwrap();
+        for (line, why) in [
+            ("account role ann boss", "not boss"),
+            ("account role bob viewer", "no account called bob"),
+            ("account add bob --viewer --analyst", "either"),
+        ] {
+            let said = sh.run(line, "").unwrap_err();
+            assert!(said.contains(why), "{said}");
+        }
+        assert!(
+            sh.run("account list", "")
+                .unwrap()
+                .contains("ann analyst no-2fa")
+        );
+        sh.run("account remove ann", "").unwrap();
         let new = sh.run("account password gembit", "").unwrap();
         assert!(sh.book().account("gembit").unwrap().password.is(&new));
         sh.run("account remove gembit", "").unwrap();
