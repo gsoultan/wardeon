@@ -3,7 +3,7 @@
 A self-hosted SIEM with the feature set of Wazuh (agents, log collection,
 detection, file integrity, inventory, vulnerability detection, configuration
 checks, active response, compliance) that runs in full on a 2 core / 2 GB
-host.
+host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in

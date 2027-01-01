@@ -9,6 +9,9 @@
 //! cargo run --release -p wardeon-hub &
 //! cargo run --release -p wardeon-hub --example load -- 127.0.0.1:7880 1000000 [per second]
 //! ```
+//!
+//! Instead of a number of events, `15s` goes on for 15 seconds.
+//! `packaging/load-test.py` uses it next to a gateway.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -27,7 +30,11 @@ const BATCH: u64 = 500;
 fn main() {
     let mut args = std::env::args().skip(1);
     let addr = args.next().expect("the hub's address");
-    let events: u64 = args.next().map_or(1_000_000, |n| n.parse().unwrap());
+    let amount = args.next().unwrap_or_else(|| "1000000".to_owned());
+    let (most, until) = amount.strip_suffix('s').map_or_else(
+        || (amount.parse().unwrap(), Duration::MAX),
+        |s| (u64::MAX, Duration::from_secs(s.parse().unwrap())),
+    );
     let rate: Option<f64> = args.next().map(|n| n.parse().unwrap());
     let key = std::env::var("WARDEON_AGENT_KEY").expect("WARDEON_AGENT_KEY of the agent web-01");
     let mut c = TcpStream::connect(&addr).unwrap();
@@ -36,9 +43,12 @@ fn main() {
     let mut e = Event::new(0, "", Limits::DEFAULT);
     let mut answer = vec![0; 64 * 1024];
     let mut waits = Vec::new();
-    let mut bytes = 0;
+    let (mut bytes, mut events) = (0, 0);
     let start = Instant::now();
-    for n in 0..events / BATCH {
+    for n in 0..most / BATCH {
+        if start.elapsed() >= until {
+            break;
+        }
         if let Some(rate) = rate {
             let due = Duration::from_secs_f64((n * BATCH) as f64 / rate);
             std::thread::sleep(due.saturating_sub(start.elapsed()));
@@ -67,6 +77,7 @@ fn main() {
             "{}",
             String::from_utf8_lossy(answer)
         );
+        events += BATCH;
     }
     let took = start.elapsed();
     waits.sort_unstable();
