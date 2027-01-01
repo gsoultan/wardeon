@@ -30,13 +30,13 @@ const ADMINISTRATORS: &[&[u8]] = &[
 ];
 
 /// What a shell is called that lets nobody in.
-const NO_SHELLS: &[&[u8]] = &[b"false", b"halt", b"nologin", b"shutdown", b"sync"];
+pub(super) const NO_SHELLS: &[&[u8]] = &[b"false", b"halt", b"nologin", b"shutdown", b"sync"];
 
 // As in `PasswordState`.
 const UNKNOWN: u64 = 0;
-const NONE: u64 = 1;
+pub(super) const NONE: u64 = 1;
 const LOCKED: u64 = 2;
-const SET: u64 = 3;
+pub(super) const SET: u64 = 3;
 
 struct Group {
     id: u64,
@@ -45,7 +45,7 @@ struct Group {
 }
 
 /// The fields of a line of `/etc/passwd` and its like.
-fn fields<const N: usize>(line: &[u8]) -> Option<[&[u8]; N]> {
+pub(super) fn fields<const N: usize>(line: &[u8]) -> Option<[&[u8]; N]> {
     let mut all = [&b""[..]; N];
     let mut parts = line.split(|b| *b == b':');
     for field in &mut all {
@@ -80,7 +80,7 @@ fn more(yes: bool) -> ControlFlow<()> {
 }
 
 /// What the field for the password says.
-fn password(field: &[u8]) -> u64 {
+pub(super) fn password(field: &[u8]) -> u64 {
     match field {
         b"" => NONE,
         [b'!' | b'*', ..] => LOCKED,

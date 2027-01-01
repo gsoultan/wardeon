@@ -169,7 +169,7 @@ struct Account {
 }
 
 /// A host in a folder, which is deleted in the end.
-struct Host(PathBuf);
+pub(super) struct Host(pub(super) PathBuf);
 
 impl Host {
     /// What looks at it.
@@ -177,14 +177,14 @@ impl Host {
         Look::new(super::Host::new(&self.0))
     }
 
-    fn new(name: &str) -> Host {
+    pub(super) fn new(name: &str) -> Host {
         let dir = std::env::temp_dir().join(format!("wardeon-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Host(dir)
     }
 
-    fn with(&self, path: &str, text: impl AsRef<[u8]>) -> &Host {
+    pub(super) fn with(&self, path: &str, text: impl AsRef<[u8]>) -> &Host {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -719,7 +719,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
     host.with("var/lib/dpkg/status", STATUS)
         .with("proc/net/tcp", TCP);
     let mut at = host.agent();
-    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7]);
     assert!(look(&mut at, false).is_empty());
     // Written again, and the same.
     host.with("etc/passwd", PASSWD);
@@ -742,7 +742,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
     assert_eq!(found, [Part::Accounts]);
     assert_eq!(parts(&look(&mut at, false)), [6]);
     at.forget();
-    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7]);
 }
 
 #[test]
@@ -757,7 +757,7 @@ fn a_host_that_shows_nothing_is_no_error() {
             .all(|t| t.left_out == 0 && t.packages.is_empty())
     );
     host.with("etc/passwd", PASSWD).with("etc/group", GROUP);
-    assert_eq!(parts(&look(&mut at, false)), [6]);
+    assert_eq!(parts(&look(&mut at, false)), [6, 7]);
     std::fs::remove_file(host.0.join("etc/passwd")).unwrap();
     assert!(look(&mut at, true).is_empty());
 }

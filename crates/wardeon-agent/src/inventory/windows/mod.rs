@@ -92,6 +92,8 @@ impl Host {
             Part::System => system::write(&mut self.started, &mut self.room, to),
             Part::Network => network::write(to)?,
             Part::Processes => processes::write(&mut self.names, to)?,
+            // Not looked at on Windows yet.
+            Part::Settings => return Ok(false),
         }
         Ok(true)
     }

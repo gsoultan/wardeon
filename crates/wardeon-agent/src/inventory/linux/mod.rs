@@ -10,6 +10,7 @@ mod packages;
 mod ports;
 mod processes;
 mod read;
+mod settings;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,8 @@ use read::{Reader, Stamp};
 
 use super::body::Body;
 use super::{
-    ACCOUNTS, NETWORK, PACKAGES, PORTS, PROCESSES, Part, SYSTEM, body, command, said, sockets,
+    ACCOUNTS, NETWORK, PACKAGES, PORTS, PROCESSES, Part, SETTINGS, SYSTEM, body, command, said,
+    sockets,
 };
 
 /// The files in which accounts are kept.
@@ -95,6 +97,11 @@ impl Host {
             }
             Part::System => system::write(root, reader, to),
             Part::Network => network::write(root, reader, to),
+            Part::Settings => {
+                // Whose a file is is told by name.
+                names.read(root, reader);
+                settings::write(root, names, reader, to)?;
+            }
             Part::Processes => processes::write(root, names, reader, to),
         }
         Ok(true)
