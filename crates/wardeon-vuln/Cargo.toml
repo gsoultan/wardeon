@@ -1,0 +1,15 @@
+[package]
+name = "wardeon-vuln"
+description = "Which versions of a package have a known vulnerability: the list of them, and how versions compare."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The DEFLATE of kinetio-http, which the hub has in it already.
+kinetio-http-compress = "0.2.5"
+
+[lints]
+workspace = true
