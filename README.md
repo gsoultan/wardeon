@@ -74,13 +74,15 @@ The agent runs on Windows Server 2016, Windows 10 and later. Add the host on
 the Agents page, and as an administrator run this where the installer is, with
 the address, the name and the key from there:
 
-    msiexec /i wardeon-agent_VERSION_amd64.msi /qn WARDEON_AGENT_HUB=https://siem.example.com WARDEON_AGENT_NAME=web-01 WARDEON_AGENT_KEY=...
+    msiexec /i wardeon-agent_VERSION_amd64.msi /qb WARDEON_AGENT_HUB=https://siem.example.com WARDEON_AGENT_NAME=web-01 WARDEON_AGENT_KEY=...
 
-If the hub's certificate is your own, add `WARDEON_AGENT_CA=` and the whole
-path to it. Without `/qn` it shows what it does. It is a service, *Wardeon
-agent*; its settings are in `C:\ProgramData\Wardeon\agent.env` and what it
-says is in `agent.log` next to them. After a change, `Restart-Service
-wardeon-agent`.
+The page shows the line with all of that in it, and with the address of the
+installer, for a host that reaches GitHub. If the hub's certificate is your
+own, add `WARDEON_AGENT_CA=` and the whole path to it. With `/qn` in place of
+`/qb` nothing is shown. The agent is a service, *Wardeon agent*; its settings
+are in `C:\ProgramData\Wardeon\agent.env` and what it says is in `agent.log`
+next to them. After a change, run
+`Restart-Service wardeon-agent` in PowerShell, as an administrator.
 
 By default Windows does not write down which programs are started, and many
 rules look at that. Turn it on, unless you use Sysmon, which says more and is

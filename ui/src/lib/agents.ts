@@ -19,6 +19,19 @@ export function isLoopback(origin: string): boolean {
   return /^https?:\/\/(localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/.test(origin)
 }
 
+/** Where versions of Wardeon are published. */
+export const RELEASES = 'https://github.com/gsoultan/wardeon/releases'
+
+/**
+ * The line that installs an agent of `version` on a Windows host. Nothing in it needs quoting, and
+ * without an end of line it does not run before somebody has looked at it.
+ */
+export function windowsInstall(version: string, origin: string, name: string, key: string): string {
+  const installer = `${RELEASES}/download/v${version}/wardeon-agent_${version}_amd64.msi`
+  const settings = agentSettings(origin, name, key).trimEnd().replaceAll('\n', ' ')
+  return `msiexec /i ${installer} /qb ${settings}`
+}
+
 /** The lines that belong in an agent's settings file. */
 export function agentSettings(origin: string, name: string, key: string): string {
   return `WARDEON_AGENT_HUB=${origin}\nWARDEON_AGENT_NAME=${name}\nWARDEON_AGENT_KEY=${key}\n`
