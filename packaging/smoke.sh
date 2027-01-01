@@ -30,6 +30,13 @@ says() {
     done
     return 1
 }
+# The code an authenticator app shows for the key $1.
+code() {
+    python3 -c 'import base64, hashlib, hmac, struct, sys, time
+tag = hmac.new(base64.b32decode(sys.argv[1]), struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+at = tag[-1] & 15
+print("%06d" % ((struct.unpack(">I", tag[at:at + 4])[0] & 0x7fffffff) % 1000000))' "$1"
+}
 if dpkg -s wardeon-hub wardeon-agent >/dev/null 2>&1; then
     echo "Wardeon is installed here already" >&2
     exit 1
@@ -49,7 +56,11 @@ systemctl restart wardeon-agent 2>/dev/null && fail "a missing key goes unnotice
 printf 'WARDEON_AGENT_NAME=smoke-01\nWARDEON_AGENT_KEY=%s\n' "$key" >>/etc/wardeon/agent.env
 systemctl restart wardeon-agent || fail "the agent does not start with its key"
 
-call AccessService/SignIn "{\"account\":\"smoke\",\"password\":\"$password\"}" | grep -q ROLE_ADMIN ||
+call AccessService/SignIn "{\"account\":\"smoke\",\"password\":\"$password\"}" | grep -q NEXT_STEP_SET_UP ||
+    fail "the password does not fit, or nobody asks for a second factor"
+call HubService/GetStatus '{}' | grep -q unauthenticated || fail "a password alone opens the hub"
+secret=$(call AccessService/NewSecondFactor '{}' | sed 's/.*"secret":"\([A-Z2-7]*\)".*/\1/')
+call AccessService/SetSecondFactor "{\"secret\":\"$secret\",\"code\":\"$(code "$secret")\"}" | grep -q ROLE_ADMIN ||
     fail "cannot sign in"
 word="smoke$RANDOM$RANDOM"
 for _ in $(seq 20); do

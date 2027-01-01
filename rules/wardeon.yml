@@ -152,6 +152,232 @@ wardeon:
           - source: wardeon.hub
             fields: {event.action: console-login, event.outcome: success, source.ip: 198.51.100.4}
 ---
+title: Right password for the console
+id: 0d3f6c0e-5f0b-4d0c-8a57-0f6f1f5a7c31
+name: console_password
+status: stable
+level: informational
+description: >-
+  Someone gave the right name and password to Wardeon's console, and was asked
+  for the second factor. Not an alert by itself.
+tags: [attack.initial-access, attack.t1078]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: console-password
+    event.outcome: success
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit gave the right password and is asked for a second factor from 198.51.100.4
+        fields: {event.action: console-password, event.outcome: success, source.ip: 198.51.100.4}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: success, source.ip: 198.51.100.4}
+---
+title: Password for the console guessed
+id: 7b1e1f7a-9d64-4c55-9a0e-2f3f4d1c8e52
+name: console_password_guessed
+status: stable
+level: high
+description: >-
+  An address that was guessing passwords for Wardeon's console got one right.
+  The second factor is all that keeps it out. Change that account's password
+  now, on the hub's host: wardeon-hub account password NAME.
+tags: [attack.credential-access, attack.t1110.001]
+falsepositives:
+  - Someone who forgot their password and remembered it after 5 tries
+correlation:
+  type: temporal_ordered
+  rules: [console_brute_force, console_password]
+  group-by: [source.ip]
+  timespan: 1h
+  generate: true
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: failure, source.ip: 203.0.113.7}
+            repeat: 5
+          - source: wardeon.hub
+            fields: {event.action: console-password, event.outcome: success, source.ip: 203.0.113.7}
+    benign:
+      - events:
+          - source: wardeon.hub
+            fields: {event.action: console-login, event.outcome: failure, source.ip: 198.51.100.4}
+            repeat: 2
+          - source: wardeon.hub
+            fields: {event.action: console-password, event.outcome: success, source.ip: 198.51.100.4}
+---
+title: Wrong code for the second factor
+id: 4a9f2d18-6c3b-4f7e-b1d5-8e0c7a6b9f24
+name: console_code_failed
+status: stable
+level: low
+description: >-
+  Someone gave the right password to Wardeon's console and then a wrong code,
+  or one that was used before. The rule that follows this one counts them.
+tags: [attack.credential-access, attack.t1111]
+falsepositives:
+  - A typing mistake, or a phone whose clock is wrong
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: console-code
+    event.outcome: failure
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit gave a wrong code for the second factor from 203.0.113.7
+        fields: {event.action: console-code, event.outcome: failure, user.name: gembit, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: failure, user.name: gembit, source.ip: 203.0.113.7}
+      - source: not-wardeon
+        fields: {event.action: console-code, event.outcome: failure, user.name: gembit, source.ip: 203.0.113.7}
+---
+title: Someone has the password of a console account
+id: c8e5b7a2-1f94-4d3a-a6c0-5b2d9e7f3c16
+name: console_code_guessing
+status: stable
+level: high
+description: >-
+  Three wrong codes for the same account within 10 minutes. Whoever gives
+  them has its password and is guessing the second factor. The hub makes the
+  account wait longer after each. If it is not the account's owner, change the
+  password on the hub's host, which shuts the guesser out: wardeon-hub
+  account password NAME.
+tags: [attack.credential-access, attack.t1111, attack.t1110.001]
+falsepositives:
+  - A phone whose clock is wrong
+correlation:
+  type: event_count
+  rules: [console_code_failed]
+  group-by: [user.name]
+  timespan: 10m
+  condition:
+    gte: 3
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        fields: {event.action: console-code, event.outcome: failure, user.name: gembit, source.ip: '203.0.113.{n}'}
+        repeat: 3
+        every: 2m
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-code, event.outcome: failure, user.name: gembit, source.ip: 198.51.100.4}
+        repeat: 2
+        every: 10s
+---
+title: Second factor set up for a console account
+id: 91d4c3f6-7a28-4e6b-9c1f-3d8b5a0e2f47
+status: stable
+level: low
+description: >-
+  An account of Wardeon's console was used for the first time, or for the
+  first time since its second factor was reset, and has one now. Whoever knew
+  its password could do this, so check that it was its owner. If not, take it
+  back on the hub's host: wardeon-hub account password NAME, and then
+  wardeon-hub account reset-2fa NAME.
+tags: [attack.persistence, attack.t1098.005]
+falsepositives:
+  - Every new account, once
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: second-factor-set
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: eve set up a second factor from 198.51.100.4
+        fields: {event.action: second-factor-set, event.outcome: success, user.name: eve}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: second-factor-changed, event.outcome: success, user.name: eve}
+      - source: not-wardeon
+        fields: {event.action: second-factor-set, event.outcome: success, user.name: eve}
+---
+title: Second factor of a console account changed
+id: e27a6b95-3c41-4f08-8d7e-6a1c0b9f5d38
+status: stable
+level: medium
+description: >-
+  Someone who was signed in gave the account another second factor or new
+  recovery codes. An intruder does this to stay. It takes the password and a
+  code, so it is most often the owner with a new phone. Check that it was.
+tags: [attack.persistence, attack.t1098.005, attack.t1556.006]
+falsepositives:
+  - A new phone
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action:
+      - second-factor-changed
+      - recovery-codes-made
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit changed their second factor from 198.51.100.4
+        fields: {event.action: second-factor-changed, event.outcome: success, user.name: gembit}
+      - source: wardeon.hub
+        message: gembit made new recovery codes from 198.51.100.4
+        fields: {event.action: recovery-codes-made, event.outcome: success, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: gembit gave a wrong password to change the second factor from 198.51.100.4
+        fields: {event.action: second-factor-changed, event.outcome: failure, user.name: gembit}
+---
+title: Recovery code used to sign in to the console
+id: 5c0e8d71-b2f6-4a93-9e4d-7f1a3c6b8d20
+status: stable
+level: medium
+description: >-
+  Someone signed in with a recovery code in place of the app's. That is what
+  they are for when a phone is lost, and what a thief of the list would do.
+  Check that it was the account's owner, and let them set up another second
+  factor if the phone is gone.
+tags: [attack.initial-access, attack.t1078]
+falsepositives:
+  - Someone who lost their phone, or left it at home
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: recovery-code-used
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: gembit used a recovery code to sign in (9 left) from 198.51.100.4
+        fields: {event.action: recovery-code-used, event.outcome: success, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: console-login, event.outcome: success, user.name: gembit}
+---
 title: Agent removed from Wardeon
 id: fe94f807-3784-4025-b66d-8057b87b2bd3
 status: stable
@@ -180,6 +406,133 @@ wardeon:
       - source: wardeon.hub
         message: gembit added the agent web-1
         fields: {event.action: agent-added, user.name: gembit}
+---
+title: Agent went silent
+id: 5f0c1b7e-6d0a-4f0e-9c0b-3a7f3f0d4c21
+status: stable
+level: high
+description: >-
+  An agent that calls every minute has not for three. Its host is down or cut
+  off from the hub, or somebody stopped it to work unseen, and until it calls
+  again nothing on that host is watched. When it does, it sends what the logs
+  say of the time between, and which files changed.
+tags: [attack.defense-evasion, attack.t1562.001]
+falsepositives:
+  - A host that was shut down, or takes long to restart
+  - Trouble on the network between the host and the hub
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-silent
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+    benign:
+      - source: wardeon.hub
+        message: The agent web-1 calls again, after 14 minutes of silence
+        fields: {event.action: agent-back, host.name: web-1}
+      - source: not-wardeon
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+---
+title: Agent calls again
+id: c2a4d1de-0a57-4a35-8f6e-7a1f1f6b2f90
+status: stable
+level: low
+description: >-
+  An agent that went silent is back, and its host is watched again. Look at
+  what it sent of the time between, and at whether the host was meant to be
+  down.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-back
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: The agent web-1 calls again, after 14 minutes of silence
+        fields: {event.action: agent-back, host.name: web-1}
+    benign:
+      - source: wardeon.hub
+        message: The agent web-1 has not called for 3 minutes
+        fields: {event.action: agent-silent, host.name: web-1}
+---
+title: One address opens too many connections to Wardeon
+id: 0b8f3d52-7f0e-4c11-9a53-1f6f6f2f7a90
+status: stable
+level: medium
+description: >-
+  An address had as many connections to the hub as one may have, and asked for
+  more. The hub refused those and serves everybody else as before. If it is
+  nobody you know, block it. If many of your agents or people come from it, as
+  behind one NAT, raise WARDEON_HUB_CONNECTIONS_EACH.
+tags: [attack.impact, attack.t1499]
+falsepositives:
+  - Many agents behind one address
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: connections-refused
+  condition: selection
+wardeon:
+  group-by: [source.ip]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Refused 1 connection from 203.0.113.7: one address may have 100 open'
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
+      - source: not-wardeon
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+---
+title: Wardeon's connections are used up
+id: 6e2d9a17-3c0b-4b7e-8d5f-c2a9e1b04d38
+status: stable
+level: high
+description: >-
+  The hub had all the connections it may have, so it refused agents and people
+  as well. Agents send again later and nothing is lost, but nobody is told of
+  an attack that goes on meanwhile. Somebody may want exactly that. Let only
+  your own network reach the hub, or raise WARDEON_HUB_CONNECTIONS if this is
+  how many you need.
+tags: [attack.impact, attack.t1499, attack.defense-evasion, attack.t1562]
+falsepositives:
+  - More agents than the hub is set up for
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: connections-used-up
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Refused 12 connections: all 500 the hub may have were in use; 9 of them came from 203.0.113.7'
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
+    benign:
+      - source: wardeon.hub
+        fields: {event.action: connections-refused, source.ip: 203.0.113.7}
+      - source: not-wardeon
+        fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
 ---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100

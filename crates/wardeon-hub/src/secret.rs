@@ -41,7 +41,11 @@ pub fn digest(secret: &str) -> Digest {
     out
 }
 
-fn random<const N: usize>() -> io::Result<[u8; N]> {
+/// `N` random bytes.
+///
+/// # Errors
+/// If the system gives none.
+pub fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut b = [0; N];
     rand::fill(&mut b).map_err(|_| io::Error::other("the system has no random numbers to give"))?;
     Ok(b)
@@ -56,15 +60,23 @@ pub fn token(prefix: &str) -> io::Result<String> {
     Ok(format!("{prefix}{}", hex(&random::<32>()?)))
 }
 
-/// A new password to hand to a person: 125 random bits, in letters and
-/// digits nobody mistakes for one another.
+/// A new password to hand to a person: 125 random bits.
 ///
 /// # Errors
 /// If the system gives no random numbers.
 pub fn new_password() -> io::Result<String> {
+    words::<25>()
+}
+
+/// `N` letters and digits that nobody mistakes for one another, each of 5
+/// random bits, with a dash after every fifth.
+///
+/// # Errors
+/// If the system gives no random numbers.
+pub fn words<const N: usize>() -> io::Result<String> {
     const LETTERS: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz023456789";
-    let mut out = String::with_capacity(29);
-    for (i, b) in random::<25>()?.into_iter().enumerate() {
+    let mut out = String::with_capacity(N + N / 5);
+    for (i, b) in random::<N>()?.into_iter().enumerate() {
         if i > 0 && i % 5 == 0 {
             out.push('-');
         }

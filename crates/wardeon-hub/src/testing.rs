@@ -8,10 +8,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::accounts::{Account, Agent, Book, Role, Store};
+use crate::factor::{Factor, Secret, code_at};
 use crate::secret::{Password, digest};
+use crate::state;
 
 /// The password of every account of [`people`].
 pub const PASSWORD: &str = "correct horse battery";
+
+/// The secret of the second factor of every account of [`people`].
+pub const SECRET: Secret = *b"a secret of 20 bytes";
+/// The one recovery code each has.
+pub const RECOVERY: &str = "abcde-fghjk-mnpqr";
+
+/// What the app shows, or with `next` what it shows after that. The hub
+/// takes both, in this order.
+pub fn code(next: bool) -> String {
+    code_at(
+        &SECRET,
+        state::now() / 1_000_000_000 + if next { 30 } else { 0 },
+    )
+}
 
 /// Adds an administrator, a viewer and some agents to the hub in `dir`,
 /// unless they are there. Their passwords take no time to check.
@@ -27,6 +43,10 @@ pub fn people(dir: &Path) {
                 role,
                 password: password.clone(),
                 added: 0,
+                factor: Some(Factor {
+                    secret: SECRET,
+                    recovery: vec![digest(&RECOVERY.replace('-', ""))],
+                }),
             })?;
         }
         for name in ["web-01", "web-02", &"s".repeat(128)] {

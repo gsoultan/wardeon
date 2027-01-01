@@ -60,10 +60,8 @@ is what Gateon's exporter already sends.
 
 ## Not yet
 
-- A second factor for people. Until then, let only your own network reach the
-  console.
-- A limit on open connections in kinetio-http. A flood of them is bounded by
-  the service's file limit and memory limit.
+- A second factor for people. It came with ADR 0011.
+- A limit on open connections in kinetio-http. It came with ADR 0010.
 
 ## Measured (release build, this container)
 

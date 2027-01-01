@@ -8,11 +8,17 @@
 //! method asks for. A method nobody listed there needs an administrator, so
 //! forgetting one closes it rather than opens it.
 //!
+//! A session takes a password and a second factor; what comes between the two
+//! is in [`confirm`].
+//!
 //! Sessions are in memory only: a hub that restarts asks everybody to sign
 //! in again. Accounts and keys are read again when their file changes, at
 //! most once a second, so what the command line changes counts at once.
 
-use std::collections::HashMap;
+mod confirm;
+
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
@@ -20,11 +26,17 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use kinetio::sync::mpsc;
 use kinetio_http::Request;
 use kinetio_http::grpc::{Call, GrpcService, Status};
 
-use crate::accounts::{Account, Book, Failed, Role, Stamp, Store};
+use crate::accounts::{Account, Agent, Book, Failed, Role, Stamp, Store};
+use crate::factor::Secret;
 use crate::secret::{Digest, Password, digest, token};
+use crate::silence::Seen;
+
+use confirm::Half;
+pub use confirm::{Again, Begun, HALF_AGE, Next, No};
 
 /// The cookie a session is in.
 const COOKIE: &str = "wardeon_session";
@@ -55,6 +67,10 @@ const MAX_ADDRESSES: usize = 1024;
 /// wait are not kept long.
 const MAX_CHECKS: usize = 16;
 
+/// The largest message read from somebody who is not known yet. A name and a
+/// password fit many times over.
+pub const MAX_STRANGERS_BYTES: usize = 4 * 1024;
+
 /// The longest name of a client kept, such as `wardeon-agent/0.0.1`.
 const MAX_CLIENT_BYTES: usize = 64;
 
@@ -63,6 +79,8 @@ const MAX_CLIENT_BYTES: usize = 64;
 pub enum Need {
     /// Nothing: signing in, and asking whether one is.
     Nothing,
+    /// Someone who has given their password: the steps after that.
+    Begun,
     /// Someone signed in, who may do this.
     Role(Role),
     /// An agent's key. Checked by the method, which knows the sender.
@@ -73,8 +91,12 @@ pub enum Need {
 pub fn need(service: &str, method: &str) -> Need {
     match (service, method) {
         ("wardeon.v1.AccessService", "GetSession" | "SignIn") => Need::Nothing,
+        (
+            "wardeon.v1.AccessService",
+            "ConfirmSignIn" | "NewSecondFactor" | "SetSecondFactor" | "SignOut",
+        ) => Need::Begun,
         ("wardeon.v1.IngestService", "Push") => Need::Key,
-        ("wardeon.v1.AccessService", "SignOut" | "ChangePassword")
+        ("wardeon.v1.AccessService", "ChangePassword" | "NewRecoveryCodes")
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
         | ("wardeon.v1.DetectionService", "ListAlerts" | "GetAlert" | "ListRules")
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
@@ -102,12 +124,28 @@ impl<S> Guard<S> {
 impl<S: GrpcService> GrpcService for Guard<S> {
     const NAME: &'static str = S::NAME;
 
-    async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
-        if let Need::Role(role) = need(S::NAME, method) {
-            self.access.who(&call.request(), role)?;
+    async fn call(&self, method: &str, mut call: Call<'_>) -> Result<(), Status> {
+        match need(S::NAME, method) {
+            Need::Role(role) => {
+                self.access.who(&call.request(), role)?;
+            }
+            Need::Nothing => call = call.max_message_size(MAX_STRANGERS_BYTES),
+            Need::Begun => {
+                if self.access.begun(&call.request()).is_none() {
+                    return Err(sign_in_first());
+                }
+                call = call.max_message_size(MAX_STRANGERS_BYTES);
+            }
+            // Checked before it is read.
+            Need::Key => {}
         }
         self.inner.call(method, call).await
     }
+}
+
+/// What somebody is told whom the hub does not know.
+pub fn sign_in_first() -> Status {
+    Status::unauthenticated("sign in first")
 }
 
 /// Someone signed in.
@@ -115,31 +153,36 @@ impl<S: GrpcService> GrpcService for Guard<S> {
 pub struct Who {
     pub name: String,
     pub role: Role,
+    /// How many they have left.
+    pub recovery_codes: usize,
 }
 
 struct Session {
     account: String,
-    /// The account's password when it signed in. With another one now, the
-    /// session is over: that is what changing it is for.
+    /// The account's password and second factor when it signed in. With
+    /// another one now, the session is over: that is what changing it is for.
     password: Password,
+    factor: Secret,
     began: Instant,
     used: Instant,
 }
 
-/// An address that failed to sign in.
+impl Session {
+    /// Whether nothing it was begun with has changed.
+    fn stands(&self, a: Option<&Account>) -> bool {
+        a.is_some_and(|a| {
+            a.password == self.password
+                && a.factor.as_ref().is_some_and(|f| f.secret == self.factor)
+        })
+    }
+}
+
+/// Those of an address that failed to sign in, or of an account that was
+/// given wrong codes.
 struct Tries {
     failed: u32,
     last: Instant,
     until: Instant,
-}
-
-/// What an agent has done since the hub started.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
-    /// When it last called, in nanoseconds since 1970.
-    pub at: i64,
-    pub events: u64,
-    pub client: String,
 }
 
 struct Live {
@@ -149,8 +192,18 @@ struct Live {
     /// Which agent each key is of.
     keys: HashMap<Digest, usize>,
     sessions: HashMap<Digest, Session>,
+    /// Sign-ins that still need the second factor. Never looked in for a
+    /// session.
+    halves: HashMap<Digest, Half>,
     tries: HashMap<IpAddr, Tries>,
+    /// By account.
+    wrong: HashMap<String, Tries>,
+    /// The step of the last code each account used, of which none is good
+    /// twice.
+    used: HashMap<String, i64>,
     seen: HashMap<String, Seen>,
+    /// Wakes whoever looks after what is seen.
+    tell: Option<mpsc::Sender<()>>,
     /// The address that last called with a key nobody has.
     stranger: Option<IpAddr>,
     /// The file could not be read when it last changed, which is said once.
@@ -194,8 +247,12 @@ impl Access {
                 book: Book::default(),
                 keys: HashMap::new(),
                 sessions: HashMap::new(),
+                halves: HashMap::new(),
                 tries: HashMap::new(),
+                wrong: HashMap::new(),
+                used: HashMap::new(),
                 seen: HashMap::new(),
+                tell: None,
                 stranger: None,
                 unreadable: false,
             }),
@@ -278,9 +335,7 @@ impl Access {
     /// # Errors
     /// If nobody is, or they may not.
     pub fn who(&self, req: &Request<'_>, role: Role) -> Result<Who, Status> {
-        let who = self
-            .session(req)
-            .ok_or_else(|| Status::unauthenticated("sign in first"))?;
+        let who = self.session(req).ok_or_else(sign_in_first)?;
         if who.role < role {
             return Err(Status::permission_denied(format!(
                 "only an account with the role {} can do this",
@@ -303,22 +358,19 @@ impl Access {
         let s = sessions.get_mut(&id)?;
         let account = book
             .account(&s.account)
-            .filter(|a| a.password == s.password)
+            .filter(|a| s.stands(Some(a)))
             .filter(|_| s.began.elapsed() < SESSION_AGE && s.used.elapsed() < SESSION_IDLE);
         let Some(a) = account else {
             sessions.remove(&id);
             return None;
         };
         s.used = Instant::now();
-        Some(Who {
-            name: a.name.clone(),
-            role: a.role,
-        })
+        Some(Who::of(a))
     }
 
     /// Lets the address of `req` try to sign in. The try counts as failed
-    /// until [`sign_in`](Self::sign_in) says otherwise, so many at once
-    /// count as many.
+    /// until somebody is in, so many at once count as many, and so does a
+    /// right password that nothing follows.
     ///
     /// # Errors
     /// If it has to wait, with for how long.
@@ -327,7 +379,9 @@ impl Access {
     }
 
     fn admit(self: &Arc<Self>, from: Option<IpAddr>) -> Result<Attempt, Status> {
-        self.raw().count_try(from, Instant::now())?;
+        self.raw()
+            .count_try(from, Instant::now())
+            .map_err(|left| too_many("failed sign-ins from your address", left))?;
         let attempt = Attempt {
             access: Arc::clone(self),
             from,
@@ -341,16 +395,17 @@ impl Access {
     }
 
     /// Checks a name and a password. Takes about 70 ms, one at a time.
-    /// Gives the new session's secret, or `None` if they do not fit.
+    /// Gives what comes next and the secret for that, or `None` if they do
+    /// not fit.
     ///
     /// # Errors
     /// If the system gives no random numbers.
     pub fn sign_in(
         &self,
-        attempt: &Attempt,
+        _: &Attempt,
         name: &str,
         password: &str,
-    ) -> io::Result<Option<(Who, String)>> {
+    ) -> io::Result<Option<(Next, String)>> {
         let account = self.live().book.account(name).cloned();
         let kept = account
             .as_ref()
@@ -362,19 +417,15 @@ impl Access {
         let Some(a) = account.filter(|_| fits) else {
             return Ok(None);
         };
-        let who = Who {
-            name: a.name.clone(),
-            role: a.role,
-        };
-        let secret = self.begin(a)?;
-        if let Some(from) = attempt.from {
-            self.raw().tries.remove(&subnet(from));
-        }
-        Ok(Some((who, secret)))
+        let next = a.factor.as_ref().map_or(Next::SetUp, |_| Next::Code);
+        Ok(Some((next, self.begin_half(&a)?)))
     }
 
-    /// Begins a session of `account` and gives its secret.
-    fn begin(&self, account: Account) -> io::Result<String> {
+    /// Begins a session of `account`, which has a second factor, and gives
+    /// its secret.
+    fn begin(&self, account: &Account) -> io::Result<String> {
+        let factor = account.factor.as_ref().map(|f| f.secret);
+        let factor = factor.ok_or_else(|| io::Error::other("an account has no second factor"))?;
         let secret = token("")?;
         let now = Instant::now();
         let mut live = self.raw();
@@ -382,8 +433,9 @@ impl Access {
         live.sessions.insert(
             digest(&secret),
             Session {
-                account: account.name,
-                password: account.password,
+                account: account.name.clone(),
+                password: account.password.clone(),
+                factor,
                 began: now,
                 used: now,
             },
@@ -401,7 +453,20 @@ impl Access {
     #[cfg(test)]
     fn secret_of(&self, account: &str) -> String {
         let a = self.live().book.account(account).cloned();
-        a.and_then(|a| self.begin(a).ok()).unwrap_or_default()
+        a.and_then(|a| self.begin(&a).ok()).unwrap_or_default()
+    }
+
+    /// Makes it look as if `agent` had not called for so long that it will be
+    /// missed after `left`, and wakes whoever misses it.
+    #[cfg(test)]
+    pub fn miss(&self, agent: &str, left: Duration) {
+        let live = &mut *self.live();
+        if let Some(s) = live.seen.get_mut(agent) {
+            s.age(left);
+        }
+        if let Some(t) = &live.tell {
+            let _ = t.try_send(());
+        }
     }
 
     /// Whether `password` is that of the account `name`. Takes about 70 ms.
@@ -432,17 +497,17 @@ impl Access {
         if let Some(s) = live.sessions.get_mut(&digest(secret)) {
             s.password = password;
         }
-        if let Some(from) = attempt.from {
-            live.tries.remove(&subnet(from));
-        }
+        live.well_done(attempt.from);
         self.look(&mut live);
         Ok(())
     }
 
-    /// Ends the session of this request.
+    /// Ends the session of this request, or the half of a sign-in.
     pub fn sign_out(&self, req: &Request<'_>) {
-        if let Some(secret) = cookie(req) {
-            self.raw().sessions.remove(&digest(secret));
+        if let Some(id) = cookie(req).map(digest) {
+            let mut live = self.raw();
+            live.sessions.remove(&id);
+            live.halves.remove(&id);
         }
     }
 
@@ -477,7 +542,11 @@ impl Access {
         let key = bearer(req).map(digest);
         let mut live = self.live();
         let Live {
-            keys, book, seen, ..
+            keys,
+            book,
+            seen,
+            tell,
+            ..
         } = &mut *live;
         let agent = key
             .and_then(|k| keys.get(&k))
@@ -496,14 +565,31 @@ impl Access {
             seen.insert(sender.to_owned(), Seen::default());
         }
         if let Some(s) = seen.get_mut(sender) {
-            s.at = crate::state::now();
-            let client = req.header("user-agent").unwrap_or_default();
-            let client = cut(client, MAX_CLIENT_BYTES);
-            if s.client != client {
-                s.client = client.to_owned();
+            let client = cut(
+                req.header("user-agent").unwrap_or_default(),
+                MAX_CLIENT_BYTES,
+            );
+            if s.called(client, crate::state::now(), Instant::now())
+                && let Some(t) = tell
+            {
+                // Full means it is about to look.
+                let _ = t.try_send(());
             }
         }
         Ok(())
+    }
+
+    /// Lets `tell` know when there is something new in what is
+    /// [`seen`](Self::seen).
+    pub fn tell(&self, tell: mpsc::Sender<()>) {
+        self.raw().tell = Some(tell);
+    }
+
+    /// Looks at the agents there are, and at what is seen of those that
+    /// called.
+    pub fn seen<T>(&self, look: impl FnOnce(&[Agent], &mut HashMap<String, Seen>) -> T) -> T {
+        let live = &mut *self.live();
+        look(&live.book.agents, &mut live.seen)
     }
 
     /// `agent` sent this many events, and they are stored.
@@ -538,17 +624,27 @@ impl Access {
 impl Live {
     fn take(&mut self, book: Book, stamp: Option<Stamp>) {
         self.keys = (0..).zip(&book.agents).map(|(i, a)| (a.key, i)).collect();
-        self.seen
-            .retain(|n, _| book.agents.iter().any(|a| a.name == *n));
-        self.sessions.retain(|_, s| {
-            book.account(&s.account)
-                .is_some_and(|a| a.password == s.password)
+        let agents: HashSet<&str> = book.agents.iter().map(|a| a.name.as_str()).collect();
+        self.seen.retain(|n, _| agents.contains(n.as_str()));
+        self.sessions
+            .retain(|_, s| s.stands(book.account(&s.account)));
+        self.halves.retain(|_, h| h.stands(&book));
+        // Another password shuts out whoever gave the wrong codes, so its
+        // owner need not wait because of them.
+        let of = |b: &Book, n: &str| b.account(n).map(|a| a.password.clone());
+        self.wrong.retain(|n, _| {
+            let now = of(&book, n);
+            now.is_some() && now == of(&self.book, n)
         });
+        self.used.retain(|n, _| book.account(n).is_some());
         (self.book, self.stamp) = (book, stamp);
     }
 
-    /// Counts a try to sign in from `from`, unless it has to wait.
-    fn count_try(&mut self, from: Option<IpAddr>, now: Instant) -> Result<(), Status> {
+    /// Counts a try to sign in from `from`.
+    ///
+    /// # Errors
+    /// If it has to wait, with for how long.
+    fn count_try(&mut self, from: Option<IpAddr>, now: Instant) -> Result<(), Duration> {
         let Some(from) = from.map(subnet) else {
             return Ok(());
         };
@@ -562,27 +658,7 @@ impl Live {
                 }
             }
         }
-        let t = self.tries.entry(from).or_insert(Tries {
-            failed: 0,
-            last: now,
-            until: now,
-        });
-        if now.saturating_duration_since(t.last) >= FORGET {
-            t.failed = 0;
-        }
-        let wait = t.until.saturating_duration_since(now);
-        if !wait.is_zero() {
-            return Err(Status::resource_exhausted(format!(
-                "too many failed sign-ins from your address; try again in {} seconds",
-                wait.as_millis().div_ceil(1000)
-            )));
-        }
-        (t.failed, t.last) = (t.failed.saturating_add(1), now);
-        if let Some(over) = t.failed.checked_sub(FREE_TRIES) {
-            let wait = FIRST_WAIT.saturating_mul(1 << over.min(10));
-            t.until = now + wait.min(LONGEST_WAIT);
-        }
-        Ok(())
+        count_try(&mut self.tries, from, now)
     }
 
     /// Ends the sessions used longest ago where there are too many.
@@ -600,6 +676,44 @@ impl Live {
             }
         }
     }
+}
+
+/// Counts a try of `who`. After so many it has to wait, twice as long each
+/// time.
+///
+/// # Errors
+/// If it has to wait still, with for how long. Then it does not count.
+fn count_try<K: Eq + Hash>(
+    tries: &mut HashMap<K, Tries>,
+    who: K,
+    now: Instant,
+) -> Result<(), Duration> {
+    let t = tries.entry(who).or_insert(Tries {
+        failed: 0,
+        last: now,
+        until: now,
+    });
+    if now.saturating_duration_since(t.last) >= FORGET {
+        t.failed = 0;
+    }
+    let left = t.until.saturating_duration_since(now);
+    if !left.is_zero() {
+        return Err(left);
+    }
+    (t.failed, t.last) = (t.failed.saturating_add(1), now);
+    if let Some(over) = t.failed.checked_sub(FREE_TRIES) {
+        let wait = FIRST_WAIT.saturating_mul(1 << over.min(10));
+        t.until = now + wait.min(LONGEST_WAIT);
+    }
+    Ok(())
+}
+
+/// What somebody is told who has to wait `left`, because of too many `what`.
+pub fn too_many(what: &str, left: Duration) -> Status {
+    Status::resource_exhausted(format!(
+        "too many {what}; try again in {} seconds",
+        left.as_millis().div_ceil(1000)
+    ))
 }
 
 /// Every value of the header `name`, in the order they came.
@@ -624,16 +738,16 @@ pub fn cookie<'a>(req: &Request<'a>) -> Option<&'a str> {
         })
 }
 
-/// The header that gives the browser a session, or with no `secret` takes
+/// The header that gives the browser a secret for so long, or with none takes
 /// it away. No script can read it and no other site can send it.
-pub fn set_cookie(req: &Request<'_>, tls: bool, secret: Option<&str>) -> String {
+pub fn set_cookie(req: &Request<'_>, tls: bool, secret: Option<(&str, Duration)>) -> String {
     // A proxy in front that speaks TLS says so. A client that says it by
     // itself only keeps its own cookie from being sent in the clear.
     let secure = tls || req.header("x-forwarded-proto") == Some("https");
+    let (secret, age) = secret.unwrap_or_default();
     format!(
-        "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-        secret.unwrap_or_default(),
-        secret.map_or(0, |_| SESSION_AGE.as_secs()),
+        "{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        age.as_secs(),
         if secure { "; Secure" } else { "" }
     )
 }
@@ -667,7 +781,7 @@ fn behind<'a>(peer: IpAddr, mut forwarded: impl DoubleEndedIterator<Item = &'a s
 }
 
 /// What one person can hold many addresses of: in IPv6 a /64.
-fn subnet(a: IpAddr) -> IpAddr {
+pub fn subnet(a: IpAddr) -> IpAddr {
     match a {
         IpAddr::V4(_) => a,
         IpAddr::V6(a) => Ipv6Addr::from_bits(a.to_bits() & (u128::MAX << 64)).into(),
@@ -710,13 +824,11 @@ mod tests {
         }
         let mut waits = Vec::new();
         for _ in 0..9 {
-            let e = l.count_try(ip(1), now).unwrap_err();
-            let mut words = e.message().split(' ').filter_map(|w| w.parse::<u64>().ok());
-            let wait = words.next_back().unwrap();
-            waits.push(wait);
+            let wait = l.count_try(ip(1), now).unwrap_err();
+            waits.push(wait.as_secs());
             // A moment before is too early, and asking again early does not
             // make it longer.
-            now += Duration::from_secs(wait) - Duration::from_millis(1);
+            now += wait.checked_sub(Duration::from_millis(1)).unwrap();
             assert!(l.count_try(ip(1), now).is_err());
             now += Duration::from_millis(1);
             l.count_try(ip(1), now).unwrap();
@@ -831,32 +943,22 @@ mod tests {
         let eve = access.live().book.account("eve").cloned().unwrap();
         let new = Password::new("quite another password").unwrap();
         access.change(|b| b.set_password("eve", new)).unwrap();
-        let secret = access.begin(eve).unwrap();
+        let secret = access.begin(&eve).unwrap();
         assert_eq!(access.whose(&secret), None);
-    }
-
-    #[test]
-    fn who_gets_the_password_right_starts_afresh() {
-        let (_dir, access) = live();
-        let access = Arc::new(access);
-        for _ in 0..3 {
-            for _ in 1..FREE_TRIES {
-                access.admit(ip(1)).unwrap();
-            }
-            let last = access.admit(ip(1)).unwrap();
-            assert!(access.sign_in(&last, "eve", PASSWORD).unwrap().is_some());
-        }
+        // Or the second factor.
+        let mut eve = access.live().book.account("eve").cloned().unwrap();
+        eve.factor.as_mut().unwrap().secret = [9; 20];
+        let secret = access.begin(&eve).unwrap();
+        assert_eq!(access.whose(&secret), None);
+        eve.factor = None;
+        assert!(access.begin(&eve).is_err());
     }
 
     #[test]
     fn an_agent_that_was_removed_leaves_nothing_behind() {
         let (_dir, access) = live();
         let seen = |n: &str| {
-            let seen = Seen {
-                events: 7,
-                ..Seen::default()
-            };
-            access.raw().seen.insert(n.to_owned(), seen);
+            access.raw().seen.insert(n.to_owned(), Seen::default());
         };
         seen("web-01");
         seen("web-02");

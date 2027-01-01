@@ -32,8 +32,10 @@ use wardeon_detect::ruleset::Memory;
 use crate::access::Access;
 use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
+use crate::door::Door;
 use crate::events;
 use crate::proto::wardeon::v1::PushResponse;
+use crate::silence::Watch;
 use crate::state::{Shared, now};
 
 /// How long an event of the hub's own may take to store.
@@ -94,31 +96,41 @@ pub struct Taker {
     thread: std::thread::JoinHandle<()>,
 }
 
-/// Starts the thread. If the store breaks it triggers `shutdown`: opening
-/// the store again is what repairs it.
+/// Starts the thread, which also looks after the agents that should call and
+/// tells whom `door` refused. If the store breaks it triggers `shutdown`:
+/// opening the store again is what repairs it.
 ///
 /// # Errors
 /// If the thread cannot be started.
 pub fn start(
     shared: Arc<Shared>,
     access: Arc<Access>,
+    door: Door,
     shutdown: Shutdown,
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let taker = Work::new(Arc::clone(&shared), shutdown);
-    // No spinning: an idle hub uses no CPU.
-    let runtime = kinetio::Builder::new().spin(Duration::ZERO).workers(1);
-    let thread = std::thread::Builder::new()
-        .name("wardeon-take".into())
-        .spawn(move || match runtime.build() {
-            Ok(rt) => rt.block_on(taker.run(rx)),
-            Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
-        })?;
     let ingest = Ingest {
         queue: queue.clone(),
         shared,
         access,
     };
+    let data = &ingest.shared.settings.data;
+    let watch = Watch::new(data, Arc::clone(&ingest.access), ingest.clone());
+    let tell = ingest.clone();
+    // No spinning: an idle hub uses no CPU.
+    let runtime = kinetio::Builder::new().spin(Duration::ZERO).workers(1);
+    let thread = std::thread::Builder::new()
+        .name("wardeon-take".into())
+        .spawn(move || match runtime.build() {
+            Ok(rt) => rt.block_on(async {
+                // They end with the runtime, once the last batch is taken.
+                drop(kinetio::spawn(watch.run()));
+                drop(kinetio::spawn(door.run(tell)));
+                taker.run(rx).await;
+            }),
+            Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
+        })?;
     Ok((ingest, Taker { queue, thread }))
 }
 
@@ -133,6 +145,20 @@ impl Taker {
 }
 
 impl Ingest {
+    /// One that takes nothing.
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    pub fn closed(access: &Arc<Access>, dir: &std::path::Path) -> Ingest {
+        let dir = dir.display().to_string();
+        let settings =
+            crate::Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.clone())).unwrap();
+        Ingest {
+            queue: mpsc::channel(1).0,
+            shared: Arc::new(Shared::open(settings, now()).unwrap()),
+            access: Arc::clone(access),
+        }
+    }
+
     async fn push(&self, batch: Batch) -> Result<PushResponse, Status> {
         let (reply, answer) = oneshot::channel();
         let gone = |_| Status::unavailable("the hub is stopping; send again later");
@@ -151,18 +177,20 @@ impl Ingest {
     }
 
     /// Takes an event of the hub's own. Waits for it to be stored, but not
-    /// for long: whoever caused it is waiting for an answer.
-    pub async fn note(&self, event: &Event) {
+    /// for long: whoever caused it is waiting for an answer. Says whether it
+    /// was.
+    pub async fn note(&self, event: &Event) -> bool {
         let mut batch = Batch::new();
         batch.clear(HUB);
         batch.push(event);
         let stored = kinetio::time::timeout(NOTE, self.push(batch)).await;
         let why = match stored {
-            Ok(Ok(_)) => return,
+            Ok(Ok(_)) => return true,
             Ok(Err(e)) => e.message().to_owned(),
             Err(_) => "the store is slow".to_owned(),
         };
         eprintln!("wardeon-hub: not stored ({why}): {}", event.message());
+        false
     }
 }
 

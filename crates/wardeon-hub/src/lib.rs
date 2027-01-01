@@ -19,9 +19,12 @@ mod api;
 mod cli;
 mod config;
 mod console;
+mod door;
 mod events;
+mod factor;
 mod ingest;
 mod secret;
+mod silence;
 mod state;
 #[cfg(test)]
 mod testing;
@@ -39,10 +42,11 @@ use kinetio_http::grpc::Routes;
 use kinetio_http::tls::ServerConfig;
 use kinetio_http::{Config, Request, Router, Server, Shutdown, routing::get};
 
-use access::{Access, Guard};
+use access::{Access, Guard, MAX_STRANGERS_BYTES};
 use api::Api;
 pub use cli::{HELP, run as command};
 pub use config::{Settings, TlsFiles};
+use door::Door;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, HubServiceServer,
 };
@@ -63,18 +67,23 @@ const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// than inherited, so a change in kinetio-http's defaults cannot loosen one.
 fn config() -> Config {
     let mut c = Config::default();
-    // A browser's cookies and headers fit; a slow-loris head does not.
-    c.max_head_size = 16 * 1024;
-    // Bodies past what any call needs are refused before they are read.
-    c.max_body_size = MAX_MESSAGE_BYTES;
+    // A browser's cookies and headers fit; a slow-loris head does not. One
+    // HTTP/2 connection can hold this for each of its streams.
+    c.max_head_size = 8 * 1024;
+    // For the console's files and what is not there, which take no body.
+    // Anybody may ask for them, and the server keeps a body until it is
+    // whole. Calls have a limit of their own, once it is known who calls.
+    c.max_body_size = MAX_STRANGERS_BYTES;
     c.keep_alive_timeout = Duration::from_secs(30);
     // A client that sends a request slower than this is cut off, so a
     // stalled peer cannot hold a connection open: no hang.
     c.request_timeout = Duration::from_secs(10);
     c.shutdown_grace = Duration::from_secs(5);
     c.read_buffer_size = 8 * 1024;
-    // Bounds the work one HTTP/2 connection can start (Rapid Reset).
-    c.max_concurrent_streams = 32;
+    // Bounds the work one HTTP/2 connection can start (Rapid Reset) and
+    // what it can make the hub hold. The console never has as many; more
+    // wait in the browser.
+    c.max_concurrent_streams = 16;
     // An idle hub sleeps instead of polling, so it costs no CPU while
     // the console is not looking, on a host whose cores belong to Gateon.
     c.idle_spin = Duration::ZERO;
@@ -103,9 +112,11 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
         .build_global();
     let (listen, workers) = (settings.listen.clone(), settings.workers);
     let shared = Arc::new(Shared::open(settings, state::now())?);
+    let door = Door::new(&shared.settings);
     let mut server = Server::bind(&listen)?
         .workers(workers)
         .config(config())
+        .limit_connections(door.limit())
         .with_shutdown(shutdown.clone());
     if let Some(t) = &shared.settings.tls {
         server = server.with_tls(Arc::new(tls(t)?));
@@ -122,7 +133,7 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
     if !access.has_accounts() {
         eprintln!("wardeon-hub: nobody can sign in yet; run `wardeon-hub account add NAME`");
     }
-    let (ingest, taker) = ingest::start(Arc::clone(&shared), Arc::clone(&access), shutdown)?;
+    let (ingest, taker) = ingest::start(Arc::clone(&shared), Arc::clone(&access), door, shutdown)?;
     eprintln!(
         "wardeon-hub {} listening on {listen} with {workers} worker(s), {} rules and {} events in {}",
         env!("CARGO_PKG_VERSION"),
