@@ -11,7 +11,7 @@ import { useState } from 'react'
 import { AgentDialog, type Task } from '../components/AgentDialog'
 import { TextLink } from '../components/TextLink'
 import { AgentState, Role, type Agent } from '../gen/wardeon/v1/access_pb'
-import { MAX_NAME } from '../lib/agents'
+import { MAX_NAME, STATE } from '../lib/agents'
 import { ago, count, searchFor, time } from '../lib/format'
 import { agents, call } from '../lib/hub'
 import { sessionQuery } from '../queryClient'
@@ -19,14 +19,6 @@ import { sessionQuery } from '../queryClient'
 const LIMIT = 100
 /** At most this many pages are held and drawn. */
 const MAX_PAGES = 20
-
-const STATE: Record<AgentState, { label: string; color: string }> = {
-  [AgentState.UNSPECIFIED]: { label: 'unknown', color: 'gray' },
-  [AgentState.NOT_SEEN]: { label: 'not seen', color: 'gray' },
-  [AgentState.REPORTING]: { label: 'reporting', color: 'teal' },
-  [AgentState.SILENT]: { label: 'silent', color: 'red' },
-  [AgentState.QUIET]: { label: 'quiet', color: 'gray' },
-}
 
 export default function Agents() {
   const [typed, setTyped] = useState('')
