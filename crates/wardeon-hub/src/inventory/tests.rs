@@ -218,13 +218,96 @@ fn accounts_are_told_with_what_changed_in_them() {
         told[2].1,
         "event.category=iam event.action=account-changed user.name=ann user.id=1000 \
          user.groups=ann,docker,sudo user.shell=/bin/bash user.home=/home/ann user.password=none \
-         user.administrator=yes user.can_sign_in=yes user.changed=groups,password \
-         user.added_to=docker,sudo"
+         user.administrator=yes user.can_sign_in=yes \
+         user.changed=groups,password,administrator user.added_to=docker,sudo"
     );
     assert!(
         told[3]
             .1
             .ends_with("user.changed=groups,shell user.removed_from=www-data")
+    );
+}
+
+#[test]
+fn accounts_of_windows_are_told_as_windows_has_them() {
+    let dir = Dir::new();
+    let at = open(&dir);
+    let one = |name: &str, number: u32, groups: &[&str]| LocalAccount {
+        name: name.into(),
+        id: format!("S-1-5-21-1-2-3-{number}"),
+        groups: groups.iter().map(|g| (*g).to_owned()).collect(),
+        administrator: groups.contains(&"Administrators"),
+        can_sign_in: true,
+        ..LocalAccount::default()
+    };
+    let tell = |accounts: &[LocalAccount]| {
+        let accounts = accounts.to_vec();
+        let all = Inventory {
+            accounts,
+            ..Inventory::default()
+        };
+        send(&at, InventoryPart::Accounts, &all)
+    };
+    let guest = LocalAccount {
+        can_sign_in: false,
+        ..one("Guest", 501, &["Guests"])
+    };
+    // The servers of its domain were away when the agent was started.
+    let far = LocalAccount {
+        name: "S-1-5-21-1-2-3-4000".into(),
+        ..one("", 4000, &["Administrators"])
+    };
+    let before = [one("Administrator", 500, &["Administrators"]), guest, far];
+    assert!(tell(&before).is_empty());
+    let root = LocalAccount {
+        home: r"C:\Users\root".into(),
+        ..one("root", 500, &["Administrators"])
+    };
+    let after = [
+        root,
+        one("Guest", 501, &["Administrators", "Guests"]),
+        one(r"CORP\ann", 4000, &["Administrators"]),
+        one("eve", 1002, &["Users"]),
+    ];
+    let told = tell(&after);
+    let text = [
+        "the account eve was added, with ID S-1-5-21-1-2-3-1002, in Users",
+        "the account Guest is now in Administrators; can sign in now",
+        r"the account root was called Administrator; has its home in C:\Users\root now",
+    ];
+    assert_eq!(says(&told), text);
+    let ends = [
+        "user.administrator=no user.can_sign_in=yes",
+        "user.changed=groups,can_sign_in,administrator user.added_to=Administrators",
+        "user.changed=name,home",
+    ];
+    for ((_, fields), end) in told.iter().zip(ends) {
+        assert!(fields.ends_with(end), "{fields}");
+    }
+    // And nobody has a name while they are away again.
+    assert!(tell(&before).iter().all(|(t, _)| !t.contains("4000")));
+}
+
+#[test]
+fn a_program_of_one_account_is_told_with_whose_it_is() {
+    let dir = Dir::new();
+    let at = open(&dir);
+    let of = |user: &str, version: &str| Package {
+        user: user.into(),
+        ..package("Notes", version)
+    };
+    let tell = |all: &[Package]| send(&at, InventoryPart::Packages, &packages(all));
+    assert!(tell(&[of("ann", "1"), of("bob", "1")]).is_empty());
+    let told = tell(&[of("", "1"), of("ann", "2"), of("bob", "1")]);
+    let text = [
+        "Notes 1 was installed",
+        "Notes was updated from 1 to 2 for ann",
+    ];
+    assert_eq!(says(&told), text);
+    assert!(!told[0].1.contains("user.name") && told[1].1.ends_with("user.name=ann"));
+    assert_eq!(
+        says(&tell(&[of("", "1"), of("ann", "2")])),
+        ["Notes 1 was removed for bob"]
     );
 }
 

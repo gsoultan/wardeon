@@ -64,15 +64,17 @@ impl Item for Package {
             &mut self.vendor,
             &mut self.source,
             &mut self.format,
+            &mut self.user,
         ] {
             tidy(text, MAX_TEXT);
         }
     }
 
     fn order(&self, other: &Self) -> Ordering {
-        (&self.name, &self.architecture, &self.version).cmp(&(
+        (&self.name, &self.architecture, &self.user, &self.version).cmp(&(
             &other.name,
             &other.architecture,
+            &other.user,
             &other.version,
         ))
     }
@@ -85,6 +87,7 @@ impl Item for Package {
             &self.vendor,
             &self.source,
             &self.format,
+            &self.user,
         ];
         all.iter().any(|t| within(t, word))
     }
@@ -190,7 +193,8 @@ impl Item for LocalAccount {
 
     fn has(&self, word: &str) -> bool {
         let all = [&self.name, &self.full_name, &self.home, &self.shell];
-        self.id == word || all.into_iter().chain(&self.groups).any(|t| within(t, word))
+        self.id.eq_ignore_ascii_case(word)
+            || all.into_iter().chain(&self.groups).any(|t| within(t, word))
     }
 
     fn on(self, host: &str) -> InventoryItem {

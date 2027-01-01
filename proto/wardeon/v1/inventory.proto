@@ -107,10 +107,13 @@ message Package {
   string vendor = 4;
   // What it was built from, if that has another name.
   string source = 5;
-  // "deb" or "rpm".
+  // "deb" or "rpm". On Windows "msi" or "exe" for what installed a program,
+  // "appx" for an app of the Store and "update" for one of Windows itself.
   string format = 6;
   // 0 if that is not known.
   int64 installed_unix_nanos = 7;
+  // Whose it is, if only one account has it.
+  string user = 8;
 }
 
 // A port somebody listens on.
@@ -145,19 +148,21 @@ enum PasswordState {
   PASSWORD_STATE_SET = 3;
 }
 
-// An account of the host itself.
+// An account of the host itself. On Windows also whoever else administers it,
+// such as a group of its domain.
 message LocalAccount {
   string name = 1;
-  // The number the system knows it by.
+  // The number the system knows it by, such as "1000" or "S-1-5-21-1-2-3-1001".
   string id = 2;
   string full_name = 3;
   string home = 4;
+  // None on Windows.
   string shell = 5;
   repeated string groups = 6;
   PasswordState password = 7;
-  // It can become root, or is.
+  // It can become root, or is. On Windows, it is an administrator.
   bool administrator = 8;
-  // Its shell lets somebody sign in.
+  // Its shell lets somebody sign in. On Windows, it is not disabled.
   bool can_sign_in = 9;
 }
 

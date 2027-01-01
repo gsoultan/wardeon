@@ -12,8 +12,9 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use kinetio::sync::mpsc::Sender;
+use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
+use wardeon_agent::inventory::{self, Host};
 use wardeon_agent::{os, say};
 use wardeon_core::service::BAD_SETTINGS;
 use wardeon_update::command::FOLDER;
@@ -380,9 +381,22 @@ pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io
     eventlog::spawn(Arc::clone(shared), config, state)
 }
 
-/// Begins to tell the hub what is on this host. Not on Windows yet.
-pub fn inventory(_: &Channel, _: &Config) -> Option<Sender<()>> {
-    None
+/// Begins to tell the hub what is on this host, if it is to. What is given
+/// asks for all of it at once.
+pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
+    let (ask, asked) = mpsc::channel(1);
+    let (channel, name) = (channel.clone(), config.name.clone());
+    // Beside what else the agent keeps, in a folder nobody else can read.
+    let saved = config.state.as_ref().map(|s| s.with_file_name("programs"));
+    config.inventory.then(|| {
+        drop(kinetio::spawn(inventory::run(
+            channel,
+            name,
+            Host::new(saved),
+            asked,
+        )));
+        ask
+    })
 }
 
 /// Nothing to do before a thread is started, here.

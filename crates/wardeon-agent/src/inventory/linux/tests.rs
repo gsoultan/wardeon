@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use kinetio_http::protobuf::Message;
 
-use super::*;
+use super::super::*;
 
 #[derive(Message, Default, Debug)]
 struct Told {
@@ -168,6 +168,11 @@ struct Account {
 struct Host(PathBuf);
 
 impl Host {
+    /// What looks at it.
+    fn agent(&self) -> Look {
+        Look::new(super::Host::new(&self.0))
+    }
+
     fn new(name: &str) -> Host {
         let dir = std::env::temp_dir().join(format!("wardeon-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -238,7 +243,7 @@ fn accounts_say_who_can_sign_in_and_become_root() {
     let host = Host::new("accounts");
     host.with("etc/passwd", PASSWD).with("etc/group", GROUP);
     host.with("etc/shadow", SHADOW);
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     let told = look(&mut at, true);
     let told = &told[&(Part::Accounts as u8)].accounts;
     let names: Vec<&str> = told.iter().map(|a| a.name.as_str()).collect();
@@ -301,7 +306,7 @@ fn packages_are_those_that_dpkg_has_installed() {
     host.with("var/lib/dpkg/status", STATUS);
     host.with("var/lib/dpkg/info/bash.list", "/.\n");
     host.with("var/lib/dpkg/info/libc6:amd64.list", "/.\n");
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     let told = look(&mut at, true);
     let told = &told[&(Part::Packages as u8)].packages;
     let all: Vec<[&str; 6]> = told
@@ -347,7 +352,7 @@ fn rpm_is_asked_for_its_packages_and_again_if_it_fails() {
     let host = Host::new("rpm");
     host.with("var/lib/rpm/rpmdb.sqlite", "1");
     rpm(&host, "exit 1");
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     assert!(!look(&mut at, true).contains_key(&(Part::Packages as u8)));
     rpm(
         &host,
@@ -400,7 +405,7 @@ fn ports_are_those_that_somebody_listens_on() {
     host.with("proc/net/tcp", TCP);
     host.with("proc/net/tcp6", TCP6)
         .with("proc/net/udp", udp(asks));
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     // Meanwhile somebody asks with another one.
     let waiting = std::thread::spawn({
         let (path, asks) = (
@@ -454,7 +459,7 @@ fn a_port_has_its_program_if_that_may_be_seen() {
             .with("proc/812/comm", "nginx\n");
         host.with("proc/812/fd/0", "");
         symlink("socket:[22]", host.0.join("proc/812/fd/6")).unwrap();
-        let told = look(&mut Look::new(&host.0), true);
+        let told = look(&mut host.agent(), true);
         let ports = &told[&(Part::Ports as u8)].ports;
         let web = ports.iter().find(|p| p.port == 80).unwrap();
         assert_eq!(web.process, name);
@@ -497,7 +502,7 @@ fn processes_are_told_without_the_passwords_in_them() {
     {
         process(&host, 30 + i as u64, 1, "x", 1000, line);
     }
-    let told = look(&mut Look::new(&host.0), true);
+    let told = look(&mut host.agent(), true);
     let told = &told[&(Part::Processes as u8)].processes;
     assert_eq!(
         told.iter().map(|p| p.pid).take(3).collect::<Vec<_>>(),
@@ -556,7 +561,7 @@ fn the_system_and_the_machine_are_told() {
         .with("sys/block/loop0/size", "8\n");
     host.with("sys/block/nvme0n1/size", "2048\n");
     host.with("sys/block/nvme0n1/device/model", "Samsung SSD 980   \n");
-    let told = look(&mut Look::new(&host.0), true);
+    let told = look(&mut host.agent(), true);
     let s = told[&(Part::System as u8)].system.as_ref().unwrap();
     assert_eq!(
         (&*s.os, &*s.os_id, &*s.os_version),
@@ -650,7 +655,7 @@ fn the_network_has_its_addresses_gateways_and_resolvers() {
         "run/systemd/resolve/resolv.conf",
         "nameserver 9.9.9.9\nnameserver 10.0.0.1\n",
     );
-    let told = look(&mut Look::new(&host.0), true);
+    let told = look(&mut host.agent(), true);
     let n = told[&(Part::Network as u8)].network.as_ref().unwrap();
     assert_eq!(n.gateways, ["10.0.0.1", "fe80::1"]);
     assert_eq!(n.dns, ["9.9.9.9", "10.0.0.1"]);
@@ -678,7 +683,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
     host.with("etc/passwd", PASSWD).with("etc/group", GROUP);
     host.with("var/lib/dpkg/status", STATUS)
         .with("proc/net/tcp", TCP);
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6]);
     assert!(look(&mut at, false).is_empty());
     // Written again, and the same.
@@ -708,7 +713,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
 #[test]
 fn a_host_that_shows_nothing_is_no_error() {
     let host = Host::new("empty");
-    let mut at = Look::new(&host.0);
+    let mut at = host.agent();
     let told = look(&mut at, true);
     // That nobody has an account there cannot be.
     assert_eq!(parts(&told), [1, 2, 3, 4, 5]);

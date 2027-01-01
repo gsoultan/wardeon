@@ -11,7 +11,8 @@ use std::sync::Arc;
 use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
-use wardeon_agent::{inventory, say};
+use wardeon_agent::inventory::{self, Host};
+use wardeon_agent::say;
 use wardeon_core::service;
 
 use crate::Shared;
@@ -108,7 +109,7 @@ pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
         drop(kinetio::spawn(inventory::run(
             channel,
             name,
-            "/".into(),
+            Host::new("/".as_ref()),
             asked,
         )));
         ask
