@@ -230,15 +230,16 @@ impl Host for Told {
 fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
     let dir = std::env::temp_dir().join(format!("wardeon-alloc-files-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    let files = ["passwd", "group"].map(|f| dir.join(f));
-    for f in &files {
-        std::fs::write(f, "root").unwrap();
-    }
     let scope = Scope {
         paths: vec![dir.clone()],
         skip: vec![PathBuf::from("/etc/mtab")],
     }
     .by_real_names();
+    // By the name it has there: a test's folder may be given by a short one.
+    let files = ["passwd", "group"].map(|f| scope.paths[0].join(f));
+    for f in &files {
+        std::fs::write(f, "root").unwrap();
+    }
     let mut checker = Checker::new("web-01", scope, None).unwrap();
     let mut told = Told(Batch::new(), Vec::new());
     checker.scan(&mut told);
