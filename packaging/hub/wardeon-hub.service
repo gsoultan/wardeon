@@ -12,6 +12,11 @@ ExecStart=/usr/bin/wardeon-hub
 EnvironmentFile=-/etc/wardeon/hub.env
 # Where wardeon-hub-update takes a new version from.
 Environment=WARDEON_UPDATE_DIR=/var/lib/wardeon/update
+# Large buffers go back to the system once they are free. Left to itself the
+# C library learns from the first merge of stored files to keep those of the
+# next ones, and the hub stays as large as it ever was.
+Environment=MALLOC_MMAP_THRESHOLD_=131072
+Environment=MALLOC_TRIM_THRESHOLD_=262144
 User=wardeon
 Group=wardeon
 StateDirectory=wardeon

@@ -107,7 +107,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -477,7 +477,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -533,7 +533,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -640,8 +640,8 @@ dependencies = [
 
 [[package]]
 name = "talus"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
+version = "0.2.2"
+source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
 dependencies = [
  "bytehunt",
  "looma",
@@ -653,16 +653,16 @@ dependencies = [
 
 [[package]]
 name = "talus-env"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
+version = "0.2.2"
+source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "talus-format"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
+version = "0.2.2"
+source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
 dependencies = [
  "bytehunt",
  "bytesum",
@@ -672,8 +672,8 @@ dependencies = [
 
 [[package]]
 name = "talus-ship"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
+version = "0.2.2"
+source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
 dependencies = [
  "bytesum",
  "lz4",
@@ -682,8 +682,8 @@ dependencies = [
 
 [[package]]
 name = "talus-wal"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
+version = "0.2.2"
+source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
 dependencies = [
  "bytesum",
  "talus-env",
@@ -812,12 +812,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
 
 [[package]]
-name = "windows-link"
-version = "0.101.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
-
-[[package]]
 name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -833,15 +827,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.101.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
-dependencies = [
- "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -916,18 +901,18 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zstd"
-version = "0.13.6"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+checksum = "d25f36787002b70aac879a442581115c6e081666bcb8c3ed9e84ce39d7808e7f"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "7.4.2"
+version = "8.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+checksum = "0f95732a2aa71ff534f91aeeab9563307c63f6cf74e84c6dac899e6bcdec8fcc"
 dependencies = [
  "zstd-sys",
 ]
