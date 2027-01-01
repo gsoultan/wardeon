@@ -628,6 +628,74 @@ mod tests {
         e
     }
 
+    /// As the public rules for Sigma are written, in the names they use.
+    #[test]
+    fn a_rule_for_a_maker_sees_the_lines_of_its_devices() {
+        let rule = |id: &str, log: &str, selection: &str| {
+            format!(
+                "title: {id}\nid: {id}\nlevel: low\nlogsource: {{{log}}}\ndetection:\n  s: {selection}\n  condition: s\n"
+            )
+        };
+        let rules = [
+            rule("aaa", "product: cisco, service: aaa", "['no logging']"),
+            rule("asa", "product: cisco, service: asa", "['no logging']"),
+            rule("ios", "product: cisco, service: ios", "['no logging']"),
+            rule(
+                "admin",
+                "product: fortigate, service: event",
+                "{action: Add, cfgpath: system.admin, user: ann}",
+            ),
+            rule(
+                "telnet",
+                "category: firewall",
+                "{dst_port: 23, action: [accept, permitted]}",
+            ),
+            rule(
+                "wall",
+                "product: cisco, category: firewall",
+                "{dst_ip: 10.0.0.2}",
+            ),
+            rule("any", "category: network_device", "{event.code: '*'}"),
+        ];
+        let set = load(&rules.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(set.running(), rules.len(), "{:?}", set.infos());
+        let mut s = Scratch::new();
+        let mut ids = |line: &str| {
+            let mut e = Event::new(0, wardeon_core::source::SYSLOG, Limits::DEFAULT);
+            e.set_message(line);
+            decode(&mut e);
+            let all = set.matches(&e, &mut s).iter();
+            let mut ids: Vec<_> = all.map(|r| set.info(*r).unwrap().id.as_str()).collect();
+            ids.sort_unstable();
+            ids
+        };
+        for (line, want) in [
+            (
+                "%ASA-5-111008: User 'a' executed the 'no logging enable' command.",
+                &["aaa", "any", "asa"][..],
+            ),
+            (
+                "%PARSER-5-CFGLOG_LOGGEDCMD: User:a  logged command:no logging on",
+                &["aaa", "any", "ios"],
+            ),
+            (
+                "%ASA-6-106100: access-list a permitted tcp in/10.0.0.1(9) -> out/10.0.0.2(23) hit-cnt 1",
+                &["any", "telnet", "wall"],
+            ),
+            (
+                r#"date=1 devid="F" logid="1" type="event" user="ann" action="Add" cfgpath="system.admin""#,
+                &["admin", "any"],
+            ),
+            ("<1>Dec 29 12:00:01 a app: no logging, dst_port=23", &[]),
+        ] {
+            assert_eq!(ids(line), want, "{line}");
+        }
+        let odd = rule("odd", "product: cisco, category: proxy", "[x]");
+        let set = load(&[&odd]);
+        let why = format!("{:?}", state(&set, "odd"));
+        assert!(why.contains("`proxy` is not a category"), "{why}");
+    }
+
     #[test]
     fn a_chain_of_correlations_runs_end_to_end() {
         // Given out of order: what follows comes first.

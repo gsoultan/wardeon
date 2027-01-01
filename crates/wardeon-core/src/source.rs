@@ -10,6 +10,9 @@
 pub const HUB: &str = "wardeon.hub";
 /// What an agent finds when it checks the files of its host.
 pub const INTEGRITY: &str = "wardeon.integrity";
+/// A line a device sent over the network. What is in the line says which
+/// program wrote it.
+pub const SYSLOG: &str = "syslog";
 /// A log line that says it is from one of these.
 pub const FORGED: &str = "not-wardeon";
 

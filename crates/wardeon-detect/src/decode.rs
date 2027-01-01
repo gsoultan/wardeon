@@ -3,10 +3,11 @@
 
 //! Names what is in a log line, so rules can test and group by it.
 //!
-//! A line from a file says who wrote it only in its text, and `sshd` puts
-//! the address and the user in a sentence. This finds them: the syslog
-//! header, `sshd`, `sudo`, `su`, account tools, `cron` and web access logs in
-//! the common and combined formats.
+//! A line from a file or from the network says who wrote it only in its
+//! text, and `sshd` puts the address and the user in a sentence. This finds
+//! them: the syslog header, `sshd`, `sudo`, `su`, account tools, `cron`, web
+//! access logs in the common and combined formats, and what firewalls,
+//! routers and switches write.
 //!
 //! Part of every line is chosen by whoever is attacking (a login name may be
 //! `x from 10.0.0.1 port 22 ssh2`), so each format is read from the side the
@@ -16,15 +17,41 @@
 use std::net::IpAddr;
 use std::ops::Range;
 
-use wardeon_core::{Event, ecs, time};
+use wardeon_core::{Event, Severity, ecs, source};
+
+mod cef;
+mod cisco;
+mod line;
+mod lists;
+mod pairs;
+mod router;
+#[cfg(test)]
+mod samples;
+mod words;
+
+pub use cef::{CEF, UNIFI};
+pub use cisco::{ASA, IOS};
+pub use lists::PALO_ALTO;
+pub use pairs::{FORTIGATE, SONICWALL, SOPHOS};
+pub use router::{JUNOS, MIKROTIK};
+
+use line::Line;
 
 /// The source given to lines of a web server's access log.
 pub const WEB_ACCESS: &str = "web.access";
 /// The source the agent gives a line it knows only the file of.
 const FILE: &str = "file";
 
-/// The most fields one line yields.
-const MAX_FOUND: usize = 12;
+/// How far from when it arrived a line from the network may say it was
+/// written. Past it the clock of the device is wrong, and nothing but when
+/// the line arrived says when it was.
+const MAX_BEHIND: i64 = 24 * 3600 * 1_000_000_000;
+const MAX_AHEAD: i64 = 5 * 60 * 1_000_000_000;
+
+/// The most fields one line yields: those with a part of it as their value,
+/// and those with a fixed word.
+const MAX_FOUND: usize = 24;
+const MAX_WORDS: usize = 6;
 
 /// What was found in a message: field names and where their values are.
 #[derive(Default)]
@@ -32,8 +59,9 @@ struct Found {
     at: [(&'static str, u32, u32); MAX_FOUND],
     len: usize,
     /// Fields whose value is a fixed word.
-    words: [(&'static str, &'static str); 2],
+    words: [(&'static str, &'static str); MAX_WORDS],
     source: Source,
+    severity: Option<Severity>,
     time_unix_nanos: Option<i64>,
 }
 
@@ -46,15 +74,17 @@ enum Source {
 }
 
 impl Found {
-    /// Records that `name` is `part`, a piece of `all`.
+    /// Records that `name` is `part`, a piece of `all`, unless it is known.
     fn put(&mut self, name: &'static str, all: &str, part: &str) {
+        if part.is_empty() || self.has(name) {
+            return;
+        }
         let r = place(all, part);
         if let (Some(slot), Ok(a), Ok(b)) = (
             self.at.get_mut(self.len),
             u32::try_from(r.start),
             u32::try_from(r.end),
-        ) && !part.is_empty()
-        {
+        ) {
             *slot = (name, a, b);
             self.len += 1;
         }
@@ -68,14 +98,76 @@ impl Found {
         }
     }
 
+    /// Records that `name` is `word`, whatever it was before.
+    fn word(&mut self, name: &'static str, word: &'static str) {
+        let slot = self.words.iter_mut();
+        let mut free = slot.skip_while(|(n, _)| !n.is_empty() && *n != name);
+        if let Some(slot) = free.next() {
+            *slot = (name, word);
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.at.iter().take(self.len).any(|(n, ..)| *n == name)
+    }
+
     fn outcome(&mut self, action: &'static str, success: bool) {
-        self.words = [
-            (ecs::EVENT_ACTION, action),
-            (
-                ecs::EVENT_OUTCOME,
-                if success { "success" } else { "failure" },
-            ),
-        ];
+        self.word(ecs::EVENT_ACTION, action);
+        let outcome = if success { "success" } else { "failure" };
+        self.word(ecs::EVENT_OUTCOME, outcome);
+    }
+
+    /// Somebody logged in to a device or through it, or could not.
+    fn login(&mut self, action: &'static str, success: bool) {
+        self.outcome(action, success);
+        self.word(ecs::EVENT_CATEGORY, "authentication");
+    }
+
+    /// The same where the device has its own word for what was done.
+    fn verdict(&mut self, success: bool) {
+        let outcome = if success { "success" } else { "failure" };
+        self.word(ecs::EVENT_OUTCOME, outcome);
+        self.word(ecs::EVENT_CATEGORY, "authentication");
+    }
+
+    /// Something passed from one address to another, or was not let.
+    fn traffic(&mut self, allowed: Option<bool>) {
+        self.word(ecs::EVENT_CATEGORY, "network");
+        if let Some(a) = allowed {
+            self.word(ecs::EVENT_TYPE, if a { "allowed" } else { "denied" });
+        }
+    }
+
+    fn transport(&mut self, protocol: &str) {
+        if let Some(p) = words::transport(protocol) {
+            self.word(ecs::NETWORK_TRANSPORT, p);
+        }
+    }
+
+    /// The address in `part`, and the port if it has one: of where something
+    /// came from if `source`, else of where it went.
+    fn end(&mut self, all: &str, part: &str, source: bool) {
+        if let Some(at) = words::end(part) {
+            self.put_end(all, at, source);
+        }
+    }
+
+    fn put_end(&mut self, all: &str, (address, port): (&str, &str), source: bool) {
+        let (ip, number) = if source {
+            (ecs::SOURCE_IP, ecs::SOURCE_PORT)
+        } else {
+            (ecs::DESTINATION_IP, ecs::DESTINATION_PORT)
+        };
+        self.put(ip, all, address);
+        self.put(number, all, port);
+    }
+
+    /// The digits `part` begins with.
+    fn number(&mut self, name: &'static str, all: &str, part: &str) {
+        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=20).contains(&digits) {
+            self.put(name, all, part.get(..digits).unwrap_or(""));
+        }
     }
 }
 
@@ -89,28 +181,40 @@ fn place(all: &str, part: &str) -> Range<usize> {
 /// the event's buffers have grown.
 pub fn decode(event: &mut Event) {
     let mut found = Found::default();
+    let network = event.source() == source::SYSLOG;
     {
         let all = event.message();
-        let mut body = all;
-        let mut program = event.source();
-        if program == FILE {
-            if let Some(h) = header(all) {
-                body = h.body;
-                program = h.program;
-                found.source = Source::Part(place(all, program));
-                found.time_unix_nanos = h.time_unix_nanos;
+        let mut line = Line {
+            program: event.source(),
+            text: all,
+            body: all,
+            ..Line::default()
+        };
+        // Whether the line has to say itself who wrote it.
+        let mut device = network;
+        if network {
+            line = line::read(all);
+            found.severity = line.severity;
+            found.put(ecs::HOST_NAME, all, line.host);
+        } else if line.program == FILE {
+            // As a syslog server writes what devices sent to it, too.
+            line = line::in_file(all);
+            device = true;
+        }
+        if device {
+            found.time_unix_nanos = line.time_unix_nanos;
+            if !line.program.is_empty() {
+                found.source = Source::Part(place(all, line.program));
                 if event.field(ecs::PROCESS_PID).is_none() {
-                    found.put(ecs::PROCESS_PID, all, h.pid);
+                    found.put(ecs::PROCESS_PID, all, line.pid);
                 }
-            } else if web(all, &mut found) {
-                found.source = Source::Word(WEB_ACCESS);
-                program = WEB_ACCESS;
             }
         }
-        match program {
+        let body = line.body;
+        match line.program {
             // From 9.8, OpenSSH logs as the program that serves one session.
             "sshd" | "sshd-session" | "sshd-auth" => {
-                if program != "sshd" {
+                if line.program != "sshd" {
                     found.source = Source::Word("sshd");
                 }
                 sshd(all, body, &mut found);
@@ -121,82 +225,74 @@ pub fn decode(event: &mut Event) {
                 accounts(all, body, &mut found);
             }
             "CRON" | "cron" | "crond" => cron(all, body, &mut found),
+            "kernel" => {
+                pairs::netfilter(all, body, &mut found);
+            }
+            _ if device => of_device(all, &line, &mut found),
             _ => {}
         }
     }
-    let Found {
-        at,
-        len,
-        words,
-        source,
-        time_unix_nanos,
-    } = found;
-    for (name, a, b) in at.into_iter().take(len) {
-        if event.field(name).is_none() {
+    // What the sender named stands. Only that is looked through for each:
+    // no name was found twice.
+    let given = event.field_count();
+    let new = |event: &Event, name| event.fields().take(given).all(|(n, _)| n != name);
+    for &(name, a, b) in found.at.iter().take(found.len) {
+        if new(event, name) {
             event.push_message_part(name, a as usize..b as usize);
         }
     }
-    for (name, word) in words {
-        if !name.is_empty() && event.field(name).is_none() {
+    for &(name, word) in found.words.iter().take_while(|(n, _)| !n.is_empty()) {
+        if !found.has(name) && new(event, name) {
             event.push_field(name, word);
         }
     }
-    match source {
+    match found.source {
         Source::Same => {}
         Source::Word(w) => {
             event.set_source(w);
         }
         Source::Part(r) => event.set_source_from_message(r),
     }
-    if let Some(t) = time_unix_nanos {
-        event.set_time_unix_nanos(t);
+    if let Some(s) = found.severity {
+        event.set_severity(s);
+    }
+    if let Some(t) = found.time_unix_nanos {
+        let came = event.time_unix_nanos();
+        let near = came.saturating_sub(MAX_BEHIND)..=came.saturating_add(MAX_AHEAD);
+        // An agent reads a file again after it was away, however long.
+        if !network || near.contains(&t) {
+            event.set_time_unix_nanos(t);
+        }
     }
 }
 
-struct Header<'a> {
-    program: &'a str,
-    pid: &'a str,
-    body: &'a str,
-    time_unix_nanos: Option<i64>,
-}
-
-/// Reads a syslog line's `time host program[pid]: `, in the traditional
-/// form (`Dec 29 12:00:01`) or with an ISO 8601 time.
-fn header(line: &str) -> Option<Header<'_>> {
-    let (time_unix_nanos, rest) = if line.as_bytes().first()?.is_ascii_digit() {
-        let (stamp, rest) = line.split_once(' ')?;
-        (Some(time::parse(stamp)?), rest)
-    } else {
-        // `Mmm dd hh:mm:ss `, always 16 bytes. It has no year and no zone,
-        // so the time the agent read the line stands.
-        let (stamp, rest) = line.split_at_checked(16)?;
-        let b = stamp.as_bytes();
-        let ok = b.first()?.is_ascii_uppercase()
-            && b.get(3) == Some(&b' ')
-            && b.get(6) == Some(&b' ')
-            && b.get(9) == Some(&b':')
-            && b.get(12) == Some(&b':')
-            && b.get(15) == Some(&b' ');
-        if !ok {
-            return None;
+/// Reads a line of a program this has no name for by what it looks like.
+fn of_device(all: &str, line: &Line<'_>, found: &mut Found) {
+    let body = line.body;
+    let named = |name: &str, c: &str| {
+        // `CEF:0|...` right after the host looks as if a program wrote it.
+        if line.program == name {
+            Some(body)
+        } else {
+            body.strip_prefix(c)
         }
-        (None, rest)
     };
-    let (_host, rest) = rest.split_once(' ')?;
-    let end = rest.find(|c: char| c == ':' || c == '[' || c.is_whitespace())?;
-    let (program, rest) = rest.split_at_checked(end)?;
-    let (pid, rest) = match rest.strip_prefix('[') {
-        Some(r) => r.split_once(']')?,
-        None => ("", rest),
-    };
-    let body = rest.strip_prefix(':')?.trim_start_matches(' ');
-    let pid_ok = pid.bytes().all(|b| b.is_ascii_digit());
-    (!program.is_empty() && pid_ok).then_some(Header {
-        program,
-        pid,
-        body,
-        time_unix_nanos,
-    })
+    if let Some(r) = named("CEF", "CEF:") {
+        cef::cef(all, r, found);
+    } else if let Some(r) = named("LEEF", "LEEF:") {
+        cef::leef(all, r, found);
+    } else if line.program == "filterlog" {
+        lists::filterlog(all, body, found);
+    } else if web(all, body, found) {
+        found.source = Source::Word(WEB_ACCESS);
+    } else {
+        let _ = cisco::read(all, line, found)
+            || router::junos(all, line, found)
+            || router::mikrotik(all, line.text, found)
+            || lists::palo_alto(all, line.text, found)
+            || pairs::netfilter(all, body, found)
+            || pairs::read(all, body, found);
+    }
 }
 
 /// `... <user> from <address> port <port>[ ssh2...]`, read from the end:
@@ -393,7 +489,7 @@ fn cron(all: &str, body: &str, found: &mut Found) {
 }
 
 /// `ADDRESS IDENT USER [time] "METHOD TARGET VERSION" STATUS BYTES "REFERRER" "AGENT"`
-fn web(line: &str, found: &mut Found) -> bool {
+fn web(all: &str, line: &str, found: &mut Found) -> bool {
     let Some((address, rest)) = line.split_once(' ') else {
         return false;
     };
@@ -417,11 +513,11 @@ fn web(line: &str, found: &mut Found) -> bool {
     if status.len() != 3 || !status.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    found.address(line, address);
+    found.address(all, address);
     if let Some((_, user)) = who.split_once(' ')
         && user != "-"
     {
-        found.put(ecs::USER_NAME, line, user);
+        found.put(ecs::USER_NAME, all, user);
     }
     // A request that is not HTTP at all (a TLS hello on a plain port) keeps
     // its bytes as the target.
@@ -435,29 +531,29 @@ fn web(line: &str, found: &mut Found) -> bool {
         }
         _ => ("", request),
     };
-    found.put(ecs::HTTP_METHOD, line, method);
-    found.put(ecs::URL_ORIGINAL, line, target);
+    found.put(ecs::HTTP_METHOD, all, method);
+    found.put(ecs::URL_ORIGINAL, all, target);
     match target.split_once('?') {
         Some((path, query)) => {
-            found.put(ecs::URL_PATH, line, path);
-            found.put(ecs::URL_QUERY, line, query);
+            found.put(ecs::URL_PATH, all, path);
+            found.put(ecs::URL_QUERY, all, query);
         }
-        None => found.put(ecs::URL_PATH, line, target),
+        None => found.put(ecs::URL_PATH, all, target),
     }
-    found.put(ecs::HTTP_STATUS, line, status);
+    found.put(ecs::HTTP_STATUS, all, status);
     if let Some(bytes) = words.next() {
-        number(ecs::HTTP_BYTES, line, bytes, found);
+        number(ecs::HTTP_BYTES, all, bytes, found);
     }
     if let Some(rest) = words.next()
         && let Some((referrer, rest)) = rest.strip_prefix('"').and_then(quoted)
     {
         if referrer != "-" {
-            found.put(ecs::HTTP_REFERRER, line, referrer);
+            found.put(ecs::HTTP_REFERRER, all, referrer);
         }
         if let Some((agent, _)) = rest.trim_start().strip_prefix('"').and_then(quoted)
             && agent != "-"
         {
-            found.put(ecs::USER_AGENT, line, agent);
+            found.put(ecs::USER_AGENT, all, agent);
         }
     }
     true

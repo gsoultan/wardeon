@@ -47,6 +47,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
+/// How many kinds of line there are.
+const KINDS: usize = 13;
+
 /// Lines of every kind the decoders and the built-in rules know, attacks
 /// among them, with a number that changes from round to round.
 fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
@@ -79,12 +82,39 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
             text,
             "Dec 29 12:00:01 web-1 kernel: nginx[{n}]: segfault at {n} ip 0 sp 0 error 4"
         ),
-        _ => write!(text, "GET /health 200 in {n}ms from 10.1.0.{ip}"),
+        6 => write!(text, "GET /health 200 in {n}ms from 10.1.0.{ip}"),
+        // From here on what devices send over the network.
+        7 => write!(
+            text,
+            "<189>date=2026-12-29 time=12:00:01 devname=\"F\" devid=\"FG\" logid=\"0000000013\" type=\"traffic\" srcip=10.1.0.{ip} srcport={n} dstip=192.0.2.1 dstport={n} proto=6 action=\"deny\" policyid={n} service=\"RDP\""
+        ),
+        8 => write!(
+            text,
+            "<164>Dec 29 2026 12:00:01 fw1 : %ASA-4-106023: Deny tcp src outside:10.1.0.{ip}/{n} dst inside:192.0.2.1/{n} by access-group \"OUT\" [0x0, 0x0]"
+        ),
+        9 => write!(
+            text,
+            "<27>Dec 29 12:00:01 R1 login failure for user u{n} from 10.1.0.{ip} via ssh"
+        ),
+        10 => write!(
+            text,
+            "<134>1 2026-12-29T05:00:01Z OPN filterlog {n} - [meta sequenceId=\"{n}\"] 4,,,10,em0,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,10.1.0.{ip},192.0.2.1,{n},{n},0,S"
+        ),
+        11 => write!(
+            text,
+            "<14>1,2026/12/29 12:00:01,0018,TRAFFIC,drop,1,2026/12/29 12:00:01,10.1.0.{ip},192.0.2.1,,,deny,,,ssh,vsys1,a,b,e1,,l,t,0,1,{n},{n},0,0,0x0,tcp,deny,60,60,0"
+        ),
+        _ => write!(
+            text,
+            "<14>Dec 29 12:00:01 UDM CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Login failed|7|act=blocked src=10.1.0.{ip} dst=192.0.2.1 dpt={n} suser=u{n} msg=Login failed for u{n}"
+        ),
     };
-    e.reset(
-        i as i64 * 1_000_000_000,
-        if kind == 6 { "app" } else { "file" },
-    );
+    let from = match kind {
+        6 => "app",
+        0..6 => "file",
+        _ => "syslog",
+    };
+    e.reset(i as i64 * 1_000_000_000, from);
     e.set_message(text);
     e.push_field(ecs::HOST_NAME, "web-1");
 }
@@ -100,7 +130,7 @@ fn an_event_is_named_matched_and_counted_without_allocating() {
     let mut run = |from: usize, to: usize| {
         let mut total = 0;
         for i in from..to {
-            line(&mut e, i % 7, i, &mut text);
+            line(&mut e, i % KINDS, i, &mut text);
             ON.set(true);
             decode(&mut e);
             hits.clear();
@@ -119,7 +149,7 @@ fn an_event_is_named_matched_and_counted_without_allocating() {
     };
     // The regular expressions build their automata as they meet new text,
     // so a few rounds pass before every kind of line has been seen.
-    run(0, 70_000);
-    assert_eq!(run(70_000, 140_000), 0);
-    assert!(matched > 70_000, "the lines set nothing off: {matched}");
+    run(0, 130_000);
+    assert_eq!(run(130_000, 260_000), 0);
+    assert!(matched > 200_000, "the lines set nothing off: {matched}");
 }

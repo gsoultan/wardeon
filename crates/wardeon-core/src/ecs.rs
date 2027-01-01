@@ -24,14 +24,47 @@ pub const HOST_NAME: &str = "host.name";
 pub const EVENT_ACTION: &str = "event.action";
 /// `success` or `failure`.
 pub const EVENT_OUTCOME: &str = "event.outcome";
+/// What kind of thing it is about: `network`, `authentication`,
+/// `configuration`, `intrusion_detection`, `malware` or `web`.
+pub const EVENT_CATEGORY: &str = "event.category";
+/// Of something that passed a firewall, `allowed`, and else `denied`.
+pub const EVENT_TYPE: &str = "event.type";
+/// What the program that wrote the record calls this kind of it.
+pub const EVENT_CODE: &str = "event.code";
 /// The program that wrote the record: `sshd`, `sudo`, `gateon`.
 pub const PROCESS_NAME: &str = "process.name";
 /// A file the event is about.
 pub const FILE_PATH: &str = "file.path";
 /// The request path of an HTTP request.
 pub const URL_PATH: &str = "url.path";
-/// The ID of the detection rule that matched.
+/// The ID of the rule of a firewall that matched.
 pub const RULE_ID: &str = "rule.id";
+/// The name of that rule.
+pub const RULE_NAME: &str = "rule.name";
+/// What a device found in what passed it: an attack or a virus, by name.
+pub const THREAT_NAME: &str = "threat.name";
+/// A file by its name alone.
+pub const FILE_NAME: &str = "file.name";
+/// `tcp`, `udp`, `icmp` and so on.
+pub const NETWORK_TRANSPORT: &str = "network.transport";
+/// What was spoken over that: `https`, `ssh`.
+pub const NETWORK_PROTOCOL: &str = "network.protocol";
+/// The application a firewall saw in it.
+pub const NETWORK_APPLICATION: &str = "network.application";
+/// Bytes of a connection, both ways.
+pub const NETWORK_BYTES: &str = "network.bytes";
+/// Bytes sent by who began it.
+pub const SOURCE_BYTES: &str = "source.bytes";
+/// Bytes sent back.
+pub const DESTINATION_BYTES: &str = "destination.bytes";
+/// The interface of a firewall something came in by.
+pub const INGRESS: &str = "observer.ingress.interface.name";
+/// The one it went out by.
+pub const EGRESS: &str = "observer.egress.interface.name";
+/// Who made the device.
+pub const OBSERVER_VENDOR: &str = "observer.vendor";
+/// What they call it.
+pub const OBSERVER_PRODUCT: &str = "observer.product";
 /// The port a connection or request came from.
 pub const SOURCE_PORT: &str = "source.port";
 /// The port a connection went to.
@@ -77,6 +110,8 @@ pub const HTTP_REFERRER: &str = "http.request.referrer";
 pub const HTTP_STATUS: &str = "http.response.status_code";
 /// The size of the answer to an HTTP request.
 pub const HTTP_BYTES: &str = "http.response.body.bytes";
+/// The host in a request.
+pub const URL_DOMAIN: &str = "url.domain";
 /// The request target of an HTTP request, as it was sent.
 pub const URL_ORIGINAL: &str = "url.original";
 /// What follows the `?` in a request target.
