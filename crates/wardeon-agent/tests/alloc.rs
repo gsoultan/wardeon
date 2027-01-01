@@ -237,7 +237,8 @@ fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
     let scope = Scope {
         paths: vec![dir.clone()],
         skip: vec![PathBuf::from("/etc/mtab")],
-    };
+    }
+    .by_real_names();
     let mut checker = Checker::new("web-01", scope, None).unwrap();
     let mut told = Told(Batch::new(), Vec::new());
     checker.scan(&mut told);

@@ -42,6 +42,14 @@ pub fn seen_at(path: &Path) -> io::Result<Seen> {
     file::facts_behind(path).map(|f| of(&f))
 }
 
+/// What is at `path`: a link itself, and not what it leads to.
+///
+/// # Errors
+/// If there is nothing, or it cannot be looked at.
+pub fn seen_itself(path: &Path) -> io::Result<Seen> {
+    file::facts_itself(path).map(|f| of(&f))
+}
+
 /// Opens the file at `path` to read it. Others may write to it, move it and
 /// delete it meanwhile.
 ///
@@ -73,11 +81,12 @@ pub fn read_dir(dir: &Path) -> io::Result<ReadDir> {
     std::fs::read_dir(file::as_it_is(dir))
 }
 
-/// Whether there is a folder at `path`, and not a link to one.
+/// Whether there is a folder at `path`, and not a link to one. A disk is one
+/// wherever it leads.
 #[must_use]
 pub fn is_dir(path: &Path) -> bool {
     let facts = file::facts_itself(path);
-    facts.is_ok_and(|f| f.attributes & file::DIRECTORY != 0 && !f.link)
+    facts.is_ok_and(|f| f.attributes & file::DIRECTORY != 0 && (!f.link || path.parent().is_none()))
 }
 
 /// Where the link at `path` leads.

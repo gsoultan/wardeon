@@ -188,7 +188,6 @@ impl Agent {
     }
 
     /// One that checks files, of which there are two and two folders.
-    #[cfg_attr(windows, expect(dead_code))]
     fn checking(name: &str, addr: &str) -> Agent {
         let (dir, url) = (folder(name), format!("http://{addr}"));
         std::fs::create_dir_all(dir.join("etc")).unwrap();
@@ -214,7 +213,16 @@ impl Agent {
             assert!(kill.unwrap().success());
         }
         #[cfg(windows)]
-        wardeon_windows::console::ask_to_stop(pid).unwrap();
+        {
+            if wardeon_windows::eventlog::is_wine() {
+                // It does not pass that on. The agent has saved by then what
+                // it would at its end.
+                sleep(Duration::from_millis(1500));
+                self.crash();
+                return Duration::ZERO;
+            }
+            wardeon_windows::console::ask_to_stop(pid).unwrap();
+        }
         let status = loop {
             if let Some(s) = self.child.try_wait().unwrap() {
                 break s;
@@ -240,10 +248,22 @@ impl Agent {
         self.dir.join("app.log")
     }
 
-    /// Checks that it sleeps. Not on Windows, where it asks files kept open
-    /// how long they are.
+    /// Checks that it has nothing to do. On Windows it does not sleep: it
+    /// asks a log file that it keeps open how long it is.
     #[cfg(windows)]
-    fn rests(&self) {}
+    fn rests(&self) {
+        let busy = || wardeon_windows::console::busy(self.child.id()).unwrap();
+        // The other tests keep it busy: there is more to hear of than on Linux.
+        let rests = (0..12).any(|_| {
+            let before = busy();
+            sleep(Duration::from_secs(3));
+            let more = busy() - before;
+            println!("busy for {more:?}");
+            // Windows counts in steps of 15.6 ms.
+            more < Duration::from_millis(32)
+        });
+        assert!(rests, "it works with nothing to do");
+    }
 
     /// Checks that it sleeps. It is on the lookout in the folder that all
     /// tests are in, so one that starts or ends wakes it: then it has
@@ -632,17 +652,15 @@ fn systemd_hears_when_the_agent_is_up() {
 }
 
 /// The next change the agent told of, with its own folder left out, and when.
-#[cfg_attr(windows, expect(dead_code))]
 fn change(
     agent: &Agent,
     from: &Receiver<(Instant, String)>,
     wait: Duration,
 ) -> Option<(Instant, String)> {
-    let dir = format!("{}/", agent.dir.display());
-    line(from, wait).map(|(at, l)| (at, l.replace(&dir, "")))
+    let dir = agent.dir.join("").display().to_string();
+    line(from, wait).map(|(at, l)| (at, l.replace(&dir, "").replace('\\', "/")))
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn a_change_to_a_file_is_told_soon_and_once() {
     let addr = free_address();
@@ -662,7 +680,12 @@ fn a_change_to_a_file_is_told_soon_and_once() {
 
     // As an editor does it: it is one change, and nothing about the other.
     std::fs::write(&new, "root\neve\n").unwrap();
-    std::fs::rename(&new, &passwd).unwrap();
+    // Under Wine not while the agent reads the one before.
+    let replaced = (0..100).any(|_| {
+        sleep(Duration::from_millis(5));
+        std::fs::rename(&new, &passwd).is_ok()
+    });
+    assert!(replaced);
     let written = Instant::now();
     let (heard, what) = change(&agent, &got, LONG).unwrap();
     let told = "etc/passwd was changed: its content, from 5 to 9 bytes";
@@ -671,11 +694,25 @@ fn a_change_to_a_file_is_told_soon_and_once() {
     assert!(took < Duration::from_secs(2), "took {took:?}");
     none(&agent);
     // Nobody writes to a file to do this to it.
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
-    std::fs::set_permissions(&passwd, mode).unwrap();
-    let told = next(&agent);
-    let mode = told.starts_with("etc/passwd was changed: its mode") && told.ends_with(" to 0600");
-    assert!(mode, "{told}");
+    #[cfg(unix)]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        std::fs::set_permissions(&passwd, mode).unwrap();
+        let told = next(&agent);
+        let mode = "etc/passwd was changed: its mode";
+        assert!(
+            told.starts_with(mode) && told.ends_with(" to 0600"),
+            "{told}"
+        );
+    }
+    #[cfg(windows)]
+    {
+        let rights = "D:P(A;;FA;;;WD)";
+        wardeon_windows::file::set_rights(&passwd, rights).unwrap();
+        let told = next(&agent);
+        let who = "etc/passwd was changed: who may do what with it";
+        assert!(told.starts_with(who), "{told}");
+    }
 
     // Somebody new, whose folder was not there to be watched.
     std::fs::create_dir_all(at("home/bob/.ssh")).unwrap();
@@ -709,7 +746,6 @@ fn a_change_to_a_file_is_told_soon_and_once() {
 
 /// Reading all the programs of a host for the first time takes minutes, and
 /// whoever changes a file does not wait for that.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_change_is_told_while_there_is_much_to_read() {
     let addr = free_address();
@@ -735,6 +771,16 @@ fn a_change_is_told_while_there_is_much_to_read() {
 
     // Read to its end, it is known by more than its size and times.
     agent.start_again();
+    let asked = Instant::now();
+    let is_read = || {
+        let known = std::fs::read_to_string(agent.dir.join("baseline")).unwrap_or_default();
+        let line = known.lines().rfind(|l| l.ends_with("large"));
+        line.is_some_and(|l| l.split(' ').nth(8).is_some_and(|hash| !hash.is_empty()))
+    };
+    while !is_read() {
+        assert!(asked.elapsed() < LONG, "it was not read");
+        sleep(Duration::from_millis(100));
+    }
     agent.rests();
     let file = File::options().write(true).open(&large).unwrap();
     std::io::Write::write_all(&mut &file, b"x").unwrap();
@@ -743,7 +789,36 @@ fn a_change_is_told_while_there_is_much_to_read() {
     assert!(next(&agent).starts_with("etc/large was changed: its content"));
 }
 
-#[cfg(target_os = "linux")]
+/// A watch is of a folder and not of its name.
+#[test]
+fn what_takes_the_place_of_a_folder_is_watched_as_it_was() {
+    let addr = free_address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let agent = Agent::checking("place", &addr);
+    assert!(lines(&got, 1)[0].starts_with("Began"));
+    let ssh = agent.dir.join("home/eve/.ssh");
+    let next = || change(&agent, &got, LONG).expect("a change was not told").1;
+    let keys = "home/eve/.ssh/authorized_keys";
+    std::fs::rename(&ssh, agent.dir.join("home/eve/before")).unwrap();
+    let gone = [
+        "home/eve/.ssh was deleted",
+        &format!("{keys} was deleted")[..],
+    ]
+    .map(String::from);
+    let mut told = [next(), next()];
+    told.sort_unstable();
+    assert_eq!(told, gone);
+    std::fs::create_dir(&ssh).unwrap();
+    assert_eq!(next(), "home/eve/.ssh was created");
+    std::fs::write(ssh.join("authorized_keys"), "key").unwrap();
+    assert_eq!(next(), format!("{keys} was created"));
+    // Nobody hears of the one before by the name it had.
+    std::fs::write(agent.dir.join("home/eve/before/authorized_keys"), "key").unwrap();
+    std::fs::write(ssh.join("config"), "x").unwrap();
+    assert_eq!(next(), "home/eve/.ssh/config was created");
+}
+
 #[test]
 fn many_changes_at_once_are_told_at_once() {
     let addr = free_address();
@@ -770,7 +845,6 @@ fn many_changes_at_once_are_told_at_once() {
 
 /// A stop waits for what the hub took to be saved, and that does not wait
 /// for a file that never rests to do so.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_file_that_never_rests_does_not_hold_up_a_stop() {
     let addr = free_address();
@@ -801,7 +875,6 @@ fn a_file_that_never_rests_does_not_hold_up_a_stop() {
 
 /// The kernel keeps so many changes for a watcher and drops the rest, and a
 /// user can make as many as they like in a folder of their own.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_user_cannot_drown_out_a_change_to_the_host() {
     let addr = free_address();
@@ -838,5 +911,6 @@ fn a_user_cannot_drown_out_a_change_to_the_host() {
     stop.send(()).unwrap();
     let made = eve.join().unwrap();
     // Or this shows nothing.
-    assert!(made > 40_000, "only {made} changes");
+    let many = if cfg!(windows) { 4_000 } else { 40_000 };
+    assert!(made > many, "only {made} changes");
 }

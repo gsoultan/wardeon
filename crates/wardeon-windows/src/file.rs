@@ -14,8 +14,9 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_COMPLETE_IF_OPLOCKED, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
+    FILE_COMPLETE_IF_OPLOCKED, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+    FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_OPTIONS,
+    NtCreateFile,
 };
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE, LocalFree, OBJ_CASE_INSENSITIVE,
@@ -34,10 +35,10 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-    FILE_BASIC_INFO, FILE_GENERIC_READ, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
-    FileIdInfo, FileStandardInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx,
-    READ_CONTROL, SYNCHRONIZE, WIN32_FIND_DATAW,
+    FILE_BASIC_INFO, FILE_GENERIC_READ, FILE_ID_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
+    FileBasicInfo, FileIdInfo, FileStandardInfo, FindClose, FindFirstFileW,
+    GetFileInformationByHandleEx, READ_CONTROL, SYNCHRONIZE, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -365,7 +366,21 @@ pub fn open(path: &Path) -> io::Result<File> {
 fn open_at(path: &Path, access: u32, how: NTCREATEFILE_CREATE_OPTIONS) -> io::Result<(File, bool)> {
     PATH.with_borrow_mut(|buf| {
         exact(path, KERNEL, buf)?;
-        open_exactly(buf, access, how)
+        open_exactly(buf, access, how | FILE_SYNCHRONOUS_IO_NONALERT)
+    })
+}
+
+/// Opens the folder at exactly `path` to be told of changes in it, and not
+/// what a link there leads to.
+///
+/// # Errors
+/// If there is none, or it may not be read.
+pub(crate) fn open_folder(path: &Path) -> io::Result<File> {
+    PATH.with_borrow_mut(|buf| {
+        exact(path, KERNEL, buf)?;
+        let how = FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT;
+        let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
+        Ok(open_exactly(buf, access, how)?.0)
     })
 }
 
@@ -407,7 +422,7 @@ fn open_exactly(
             0,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             FILE_OPEN,
-            how | FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED,
+            how | FILE_COMPLETE_IF_OPLOCKED,
             null(),
             0,
         )

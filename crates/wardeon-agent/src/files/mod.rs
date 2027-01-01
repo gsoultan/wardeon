@@ -17,25 +17,32 @@ use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use kinetio::fs::{Change, Changes, WatchId, Watcher};
 use kinetio::sync::mpsc::Receiver;
-use wardeon_agent::integrity::{Checker, Host, Scope};
+use wardeon_agent::integrity::{Checker, Host, Place, Scope};
 use wardeon_agent::say;
 use wardeon_core::Event;
 
 use crate::Shared;
 use crate::config::Config;
 
-/// What to hear of. Each folder has all of it, as one watch has one set.
-/// A file is looked at once whoever wrote it has closed it.
-const HEARD: Changes = Changes::WRITTEN
-    .with(Changes::ATTRIBUTES)
-    .with(Changes::CREATED)
-    .with(Changes::REMOVED)
-    .with(Changes::MOVED_IN)
-    .with(Changes::MOVED_OUT)
-    .with(Changes::GONE)
-    .with(Changes::MOVED);
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod own;
+
+use own::{Change, Changes, MAX_WATCHED, WatchId, Watcher};
+
+/// What is not the same of all folders that are watched.
+#[derive(Clone, Copy)]
+struct Ear {
+    /// All that is below it is checked too.
+    deep: bool,
+    /// It is one user's, and not the host's.
+    of_a_user: bool,
+}
+
+/// Something came to where it is, or went away.
+const CAME: Changes = Changes::CREATED.with(Changes::MOVED_IN);
+const WENT: Changes = Changes::REMOVED.with(Changes::MOVED_OUT);
 
 /// From the first sign of a change to the look at it, so that the steps in
 /// which an editor or a package manager replaces a file are one change. It
@@ -60,9 +67,6 @@ const HEAR: Duration = Duration::from_millis(1);
 /// The pause after each quarter of a MiB read: 25 MiB a second at most, or
 /// about 2% of a core.
 const REST: Duration = Duration::from_millis(10);
-/// Most folders watched, of the host and of its users together twice that.
-/// Each keeps about 1 KiB in the kernel.
-const MAX_WATCHED: usize = 4096;
 /// Most paths to look at apart. With more, everything is looked at.
 const MAX_CHANGED: usize = 1024;
 /// Most files of users looked at before the host's are again.
@@ -99,8 +103,7 @@ struct Here<'a> {
     shared: &'a Shared,
     /// The name this host's events carry.
     name: &'a str,
-    /// Whether a folder is one user's and not the host's.
-    is_a_users: &'a dyn Fn(&Path) -> bool,
+    scope: &'a Scope,
     host: Ears,
     /// A user can make more changes in their own folders than the kernel
     /// keeps. Watched apart, they drown out nothing but their own.
@@ -114,12 +117,21 @@ struct Here<'a> {
 
 impl Host for Here<'_> {
     fn watch(&mut self, dir: &Path) {
-        let ears = if (self.is_a_users)(dir) {
+        let is_deep = |dir| own::IS_DEEP && self.scope.place(dir) == Place::Inside;
+        let ear = Ear {
+            deep: is_deep(dir),
+            of_a_user: self.scope.is_a_users(dir),
+        };
+        // With the one it is in, all that happens in this one is heard.
+        if ear.deep && dir.parent().is_some_and(is_deep) {
+            return;
+        }
+        let ears = if ear.of_a_user {
             &mut self.users
         } else {
             &mut self.host
         };
-        if let Err(e) = ears.watch(dir, self.scan) {
+        if let Err(e) = ears.watch(dir, ear, self.scan) {
             let blind = || format!("{}: {e}", dir.display());
             self.blind.get_or_insert_with(blind);
         }
@@ -161,11 +173,11 @@ struct Heard {
 }
 
 impl Ears {
-    fn watch(&mut self, dir: &Path, scan: u32) -> io::Result<()> {
+    fn watch(&mut self, dir: &Path, ear: Ear, scan: u32) -> io::Result<()> {
         let Some(w) = &mut self.watcher else {
             return Err(io::Error::other("there are no watchers left"));
         };
-        let id = match w.add(dir, HEARD) {
+        let id = match own::watch(w, dir, ear) {
             Ok(id) => id,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
@@ -221,12 +233,6 @@ impl Ears {
             let Some(c) = now.await else { break };
             self.heard.note(&c?, checker);
         }
-        if !self.heard.moved.is_empty() {
-            // Its watches went with a folder that was moved. Where it is now,
-            // it is watched again if that matters.
-            let moved = std::mem::take(&mut self.heard.moved);
-            self.unwatch(|dir, _| dir.ancestors().any(|d| moved.contains(d)));
-        }
         Ok(())
     }
 }
@@ -246,17 +252,18 @@ impl Heard {
             return;
         };
         let path = match name {
-            Some(name) => dir.join(name),
+            Some(name) => own::place(dir.join(name)),
             None => dir.clone(),
         };
-        if name.is_none() && what.has(Changes::MOVED) {
-            keep(&mut self.moved, dir.clone(), &mut self.all);
+        let cares = checker.cares(&path);
+        // Not every system tells a folder itself that it was moved.
+        if (name.is_none() && what.has(Changes::MOVED)) || (own::IS_DEEP && cares && what.has(WENT))
+        {
+            keep(&mut self.moved, path.clone(), &mut self.all);
         }
         // Of a folder on the way, only what comes and goes in it matters.
-        let comes_or_goes = name.is_some()
-            && what
-                .has(Changes::CREATED | Changes::MOVED_IN | Changes::REMOVED | Changes::MOVED_OUT);
-        if checker.checks(&path) || (comes_or_goes && checker.cares(&path)) {
+        let comes_or_goes = name.is_some() && what.has(CAME.with(WENT));
+        if checker.checks(&path) || (comes_or_goes && cares) {
             keep(&mut self.paths, path, &mut self.all);
         }
     }
@@ -285,6 +292,18 @@ impl Here<'_> {
         self.users.unwatch(|_, at| at != scan);
     }
 
+    /// The watches of a folder that was moved went with it. They end here, and
+    /// where it is now it is watched again if that matters.
+    fn follow(&mut self) {
+        let mut moved = std::mem::take(&mut self.host.heard.moved);
+        moved.append(&mut self.users.heard.moved);
+        if !moved.is_empty() {
+            let moved = |dir: &Path, _| dir.ancestors().any(|d| moved.contains(d));
+            self.host.unwatch(moved);
+            self.users.unwatch(moved);
+        }
+    }
+
     /// Looks at what was heard of: what is the host's, and then some of what
     /// is its users', so that none of them can keep it busy.
     fn look(&mut self, checker: &mut Checker) {
@@ -307,7 +326,7 @@ async fn run(
     state: Option<PathBuf>,
     mut taken: Receiver<()>,
 ) -> io::Result<()> {
-    let whose = scope.clone();
+    let all = scope.clone();
     let mut checker = Checker::new(name, scope, state)?;
     let ears = || Ears {
         watcher: Watcher::new().ok(),
@@ -316,7 +335,7 @@ async fn run(
     let mut here = Here {
         shared,
         name,
-        is_a_users: &|dir| whose.is_a_users(dir),
+        scope: &all,
         host: ears(),
         users: ears(),
         scan: 0,
@@ -385,6 +404,7 @@ async fn run(
         }
         here.host.drain(&checker).await?;
         here.users.drain(&checker).await?;
+        here.follow();
     }
 }
 

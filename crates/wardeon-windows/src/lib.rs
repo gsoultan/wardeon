@@ -19,6 +19,7 @@ pub mod console;
 pub mod eventlog;
 pub mod file;
 pub mod service;
+pub mod watch;
 mod wide;
 
 use std::io;
