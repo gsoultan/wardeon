@@ -7,10 +7,11 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
-or a value in the registry that matters changes, syslog from firewalls, routers
+or a value in the registry that matters changes, an inventory of each Linux host
+(packages, open ports, processes, accounts), syslog from firewalls, routers
 and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (181 come with it), alerts that show what they are based on and go to
+rules (189 come with it), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -21,7 +22,7 @@ can use TLS. The hub and the agents update themselves from signed releases.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, and what changes about files and registry values that matter. Inventory and responses are to come |
+| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, and on Linux what is on the host. Responses are to come |
 | `wardeon-windows` | What the agent asks of Windows |
 | `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
 
@@ -223,6 +224,32 @@ The answer is 200, or 202 for GELF, once the events are stored. 503 means to
 send them again later. Give each program a key of its own: then each has its
 name on the Agents page, and one that was given away can be taken back alone.
 
+## Inventory
+
+The Inventory page lists the hosts with an agent on Linux, and finds on which of
+them a package, an open port, a process or an account is. The page of a host shows
+what machine it is and how it is connected too. An agent looks once a minute at
+packages, ports and accounts, and once an hour at the rest, and tells only what
+changed. "Look again" on the page of a host makes it look at all of it at once.
+
+What is new, gone or changed of packages, ports and accounts is an event with the
+source `wardeon.inventory`, and rules run on it: another account with the user ID
+of root, one that signs in without a password, a port the web server's account
+opened, a tool of attackers that was installed, and a defence that was removed are
+alerts.
+
+Passwords in the commands of processes are left out as far as the agent can tell
+them. Whoever may look at the console sees all the rest.
+
+Which program has a port is not shown for most: the kernel tells that only to
+who may look into every process, and the agent may not. To let it, run
+`sudo systemctl edit wardeon-agent` and add the lines below. Whoever breaks into
+the agent can then read all that is in memory, too.
+
+    [Service]
+    AmbientCapabilities=CAP_SYS_PTRACE
+    CapabilityBoundingSet=CAP_SYS_PTRACE
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to
@@ -360,6 +387,7 @@ through it count for all its clients together.
 | `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |
+| `WARDEON_AGENT_INVENTORY` | `on` | Whether to tell what is on the host. On Linux only |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
 | `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
