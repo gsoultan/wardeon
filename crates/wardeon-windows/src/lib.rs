@@ -16,6 +16,7 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 pub mod console;
+pub mod eventlog;
 pub mod file;
 pub mod service;
 mod wide;

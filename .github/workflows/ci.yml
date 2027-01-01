@@ -21,6 +21,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  windows:
+    # The agent and what it is made of. The hub runs on Linux only.
+    runs-on: windows-latest
+    env:
+      # There is no NASM here, so what it would make comes with aws-lc.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p wardeon-windows -p wardeon-agent --all-targets -- -D warnings
+      - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent
+
   console:
     runs-on: ubuntu-latest
     defaults:

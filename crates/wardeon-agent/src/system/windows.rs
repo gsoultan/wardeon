@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wardeon_agent::{os, say};
@@ -15,7 +16,12 @@ use wardeon_core::service::BAD_SETTINGS;
 use wardeon_windows::file::{self, Security};
 use wardeon_windows::{console, service};
 
-use crate::settings;
+use crate::config::Config;
+use crate::state::State;
+use crate::{Shared, settings};
+
+#[path = "eventlog.rs"]
+mod eventlog;
 
 /// What Windows calls the service.
 const SERVICE: &str = "wardeon-agent";
@@ -249,6 +255,45 @@ pub fn integrity_skip() -> String {
         format!(r"{tasks}\UpdateOrchestrator"),
     ]
     .join(",")
+}
+
+/// The logs that are read unless the settings say otherwise. Not every host
+/// has all of them: Sysmon and the SSH server bring their own.
+pub const EVENT_LOGS: &str = "\
+Security,System,Application,Windows PowerShell,\
+Microsoft-Windows-PowerShell/Operational,\
+Microsoft-Windows-Windows Defender/Operational,\
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,\
+Microsoft-Windows-Sysmon/Operational,\
+Microsoft-Windows-TaskScheduler/Operational,\
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational,\
+Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational,\
+Microsoft-Windows-WMI-Activity/Operational,\
+Microsoft-Windows-AppLocker/EXE and DLL,\
+OpenSSH/Operational";
+
+/// What is left out of them: what Windows writes again and again and says
+/// nothing of an attack that something else does not say better.
+pub const EVENT_SKIP: &str = "\
+Security:4627,4634,4656,4658,4673,4674,4690,4703,4907,4985,\
+5152,5153,5154,5155,5156,5157,5158,5159,5447,\
+System:16,7036,10016,\
+Windows PowerShell:600,\
+Microsoft-Windows-PowerShell/Operational:4105,4106,40961,40962,53504,\
+Microsoft-Windows-Windows Defender/Operational:1000,1001,1002,1150,1151,2000,2002,2010,\
+Microsoft-Windows-TaskScheduler/Operational:\
+100,102,107,108,109,110,114,118,119,129,153,200,201,322,325,\
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational:32,34,41,42,\
+Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational:261,\
+Microsoft-Windows-WMI-Activity/Operational:5857,5858,\
+Microsoft-Windows-AppLocker/EXE and DLL:8002";
+
+/// Reads them.
+///
+/// # Errors
+/// If the thread that does cannot be started.
+pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io::Result<()> {
+    eventlog::spawn(Arc::clone(shared), config, state)
 }
 
 /// Nothing to do before a thread is started, here.

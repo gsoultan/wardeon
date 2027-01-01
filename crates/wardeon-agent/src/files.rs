@@ -23,8 +23,8 @@ use wardeon_agent::integrity::{Checker, Host, Scope};
 use wardeon_agent::say;
 use wardeon_core::Event;
 
+use crate::Shared;
 use crate::config::Config;
-use crate::{MAX_BATCH_BYTES, Shared, lock};
 
 /// What to hear of. Each folder has all of it, as one watch has one set.
 /// A file is looked at once whoever wrote it has closed it.
@@ -126,23 +126,13 @@ impl Host for Here<'_> {
     }
 
     fn send(&mut self, event: &Event) {
-        let mut p = lock(&self.shared.pending);
-        // With no room, wait: what changes meanwhile is still there later.
-        while p.batch.encoded_len() >= MAX_BATCH_BYTES && !self.shared.stop.load(Ordering::Acquire)
-        {
-            let waited = self.shared.room.wait(p);
-            p = waited.unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        if p.batch.is_empty() {
-            p.batch.clear(self.name);
-        }
-        p.batch.push(event);
-        // Before the hub can have it, so that a stop right after waits.
-        self.shared.integrity_unsaved.store(true, Ordering::Release);
-        self.sent += 1;
-        p.integrity = self.sent;
-        drop(p);
-        let _ = self.shared.wake.try_send(());
+        let sent = &mut self.sent;
+        self.shared.push(self.name, event, |p| {
+            // Before the hub can have it, so that a stop right after waits.
+            self.shared.integrity_unsaved.store(true, Ordering::Release);
+            *sent += 1;
+            p.integrity = *sent;
+        });
     }
 
     fn rest(&mut self) {

@@ -4,8 +4,7 @@
 //! The sources only Wardeon's own programs give their events.
 //!
 //! Anybody on a host may write a line to its log under any name. Whoever
-//! reads such a line asks [`is_ours`], and gives one that says it is
-//! Wardeon's the source [`FORGED`] instead.
+//! reads such a line gives it a source that is [`allowed`].
 
 /// What the hub records about itself: who signed in, who added an agent.
 pub const HUB: &str = "wardeon.hub";
@@ -23,6 +22,13 @@ pub fn is_ours(source: &str) -> bool {
     start.is_some_and(|s| s.eq_ignore_ascii_case(OURS))
 }
 
+/// The source for a program that calls itself `name`, which it chose: any
+/// but one of Wardeon's own.
+#[must_use]
+pub fn allowed(name: &str) -> &str {
+    if is_ours(name) { FORGED } else { name }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,9 +37,11 @@ mod tests {
     fn a_name_is_ours_however_it_is_written() {
         for s in [HUB, INTEGRITY, "Wardeon.HUB", "wardeon."] {
             assert!(is_ours(s), "{s}");
+            assert_eq!(allowed(s), FORGED);
         }
         for s in [FORGED, "wardeon", "wardeon-hub", "wardeon-agent", "", "é"] {
             assert!(!is_ours(s), "{s}");
+            assert_eq!(allowed(s), s);
         }
     }
 }

@@ -6,10 +6,15 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use kinetio::signal::{self, Signal, Signals};
 use wardeon_agent::say;
 use wardeon_core::service;
+
+use crate::Shared;
+use crate::config::Config;
+use crate::state::State;
 
 /// What `--help` says of the commands there are only here.
 pub const HELP: &str = "\
@@ -51,6 +56,18 @@ pub fn integrity_paths() -> String {
 /// What is in those and changes by itself.
 pub fn integrity_skip() -> String {
     "/etc/adjtime,/etc/mtab,/etc/cups/subscriptions.conf,/boot/grub/grubenv".into()
+}
+
+/// The logs of Windows, which are not here, and what to leave out of them.
+pub const EVENT_LOGS: &str = "";
+pub const EVENT_SKIP: &str = "";
+
+/// Reads them.
+///
+/// # Errors
+/// None.
+pub fn read_logs(_: &Arc<Shared>, _: &Config, _: &mut State) -> io::Result<()> {
+    Ok(())
 }
 
 /// To be called before any thread is started, so that a signal to stop

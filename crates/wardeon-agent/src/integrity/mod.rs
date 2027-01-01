@@ -36,10 +36,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest::{Context, SHA256, digest};
+use wardeon_core::time::Time;
 use wardeon_core::{Event, Limits, ecs, source};
 
 use crate::os;
-use crate::say::Time;
 use baseline::{Entry, Files, Found, Hash, Kind, Store};
 use own::Eyes;
 pub use scope::{Place, Scope};

@@ -16,7 +16,7 @@
 use std::net::IpAddr;
 use std::ops::Range;
 
-use wardeon_core::{Event, ecs};
+use wardeon_core::{Event, ecs, time};
 
 /// The source given to lines of a web server's access log.
 pub const WEB_ACCESS: &str = "web.access";
@@ -165,7 +165,7 @@ struct Header<'a> {
 fn header(line: &str) -> Option<Header<'_>> {
     let (time_unix_nanos, rest) = if line.as_bytes().first()?.is_ascii_digit() {
         let (stamp, rest) = line.split_once(' ')?;
-        (Some(iso_time(stamp)?), rest)
+        (Some(time::parse(stamp)?), rest)
     } else {
         // `Mmm dd hh:mm:ss `, always 16 bytes. It has no year and no zone,
         // so the time the agent read the line stands.
@@ -197,61 +197,6 @@ fn header(line: &str) -> Option<Header<'_>> {
         body,
         time_unix_nanos,
     })
-}
-
-/// An ISO 8601 time with a zone, such as `2026-12-29T12:00:01.5+07:00`, in
-/// nanoseconds since the Unix epoch.
-fn iso_time(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    let num = |from: usize, len: usize| -> Option<i64> {
-        let part = s.get(from..from + len)?;
-        part.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    if b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') || b.get(10) != Some(&b'T') {
-        return None;
-    }
-    let (year, month, day) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
-    let (hour, minute, second) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    let mut rest = s.get(19..)?;
-    let mut nanos = 0;
-    if let Some(r) = rest.strip_prefix('.') {
-        let digits = r.bytes().take_while(u8::is_ascii_digit).count();
-        let mut scale = 100_000_000;
-        for d in r.bytes().take(digits.min(9)) {
-            nanos += i64::from(d - b'0') * scale;
-            scale /= 10;
-        }
-        rest = r.get(digits..)?;
-    }
-    let offset = match rest.as_bytes().first()? {
-        b'Z' => 0,
-        sign @ (b'+' | b'-') => {
-            let at = s.len() - rest.len() + 1;
-            let colon = usize::from(rest.as_bytes().get(3) == Some(&b':'));
-            let secs = num(at, 2)? * 3600 + num(at + 2 + colon, 2)? * 60;
-            if *sign == b'-' { -secs } else { secs }
-        }
-        _ => return None,
-    };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
-        return None;
-    }
-    let secs =
-        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
-    secs.checked_mul(1_000_000_000)?.checked_add(nanos)
-}
-
-/// Days since 1970-01-01, by Howard Hinnant's algorithm.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// `... <user> from <address> port <port>[ ssh2...]`, read from the end:
@@ -571,20 +516,6 @@ mod tests {
         assert_eq!(e.field(ecs::EVENT_OUTCOME), Some("success"));
         let e = of("file", "just some text: here");
         assert_eq!((e.source(), e.field_count()), ("file", 0));
-    }
-
-    #[test]
-    fn iso_times_convert() {
-        for (s, want) in [
-            ("1970-01-01T00:00:00Z", Some(0)),
-            ("2000-02-29T12:00:00Z", Some(951_825_600)),
-            ("2026-12-29T00:00:00-0330", Some(1_798_515_000)),
-            ("2026-13-29T00:00:00Z", None),
-            ("2026-12-29 00:00:00Z", None),
-            ("2026-12-29T00:00:00", None),
-        ] {
-            assert_eq!(iso_time(s), want.map(|s| s * 1_000_000_000), "{s}");
-        }
     }
 
     #[test]

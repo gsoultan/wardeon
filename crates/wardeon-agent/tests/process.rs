@@ -455,6 +455,11 @@ fn a_crash_and_a_rotation_together_skip_no_line() {
 
 #[test]
 fn a_stop_signal_ends_a_quiet_agent_at_once() {
+    // Wine ends one thread of the program and never asks the program.
+    #[cfg(windows)]
+    if wardeon_windows::eventlog::is_wine() {
+        return;
+    }
     let addr = free_address();
     let (to, got) = channel();
     let _hub = Hub::start(&addr, &to);
@@ -522,6 +527,77 @@ fn an_agent_that_was_set_up_needs_nothing_else() {
     let _ = child.kill();
     let _ = child.wait();
     assert_eq!(sent.unwrap(), ["line"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Writes `text` to the log of Windows that every program may write to.
+#[cfg(windows)]
+fn write_event(text: &str) {
+    let made = Command::new("eventcreate")
+        .args(["/L", "APPLICATION", "/SO", "wardeon-test"])
+        .args(["/T", "WARNING", "/ID", "77", "/D", text])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// Also those that are written while the agent is not there, before it has
+/// seen any of that log.
+#[cfg(windows)]
+#[test]
+fn events_of_windows_are_sent_once_and_none_is_missed() {
+    if wardeon_windows::eventlog::is_wine() {
+        return;
+    }
+    let addr = free_address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let dir = folder("events");
+    let start = || {
+        let mut agent = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
+        agent
+            .env("ProgramData", &dir)
+            .env("WARDEON_AGENT_HUB", format!("http://{addr}"))
+            .env("WARDEON_AGENT_KEY", KEY)
+            .env("WARDEON_AGENT_NAME", "web-01")
+            .env("WARDEON_AGENT_INTEGRITY", "off")
+            .env("WARDEON_AGENT_STATE", dir.join("positions"))
+            .env("WARDEON_AGENT_EVENT_LOGS", "Application,Contoso/None")
+            .stderr(Stdio::null());
+        agent.spawn().unwrap()
+    };
+    let id = std::process::id();
+    // Others write to this log too.
+    let next = || loop {
+        let (at, text) = line(&got, LONG).expect("an event did not arrive");
+        if text.contains(&format!("of {id}")) {
+            return (at, text);
+        }
+    };
+    write_event(&format!("before of {id}"));
+    let mut agent = start();
+    assert_eq!(got.recv_timeout(LONG).unwrap().1, beat("web-01"));
+    // It notes where the logs end before it says that it is there, or soon
+    // after: then nothing has been read yet.
+    let started = Instant::now();
+    while !dir.join("positions").exists() {
+        assert!(started.elapsed() < LONG, "it did not note where it is");
+        sleep(Duration::from_millis(10));
+    }
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    write_event(&format!("while it was away of {id}"));
+    let mut agent = start();
+    assert_eq!(next().1, format!("while it was away of {id}"));
+    write_event(&format!("now of {id}"));
+    let written = Instant::now();
+    let (heard, text) = next();
+    assert_eq!(text, format!("now of {id}"));
+    // `eventcreate` takes a moment to end after it has written.
+    let took = heard.saturating_duration_since(written);
+    assert!(took < Duration::from_millis(500), "took {took:?}");
+    agent.kill().unwrap();
+    agent.wait().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

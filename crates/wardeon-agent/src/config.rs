@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! The agent's settings, from the environment or its own file, all checked at start:
-//! a value the agent cannot use stops it with a message naming the setting,
-//! rather than being replaced quietly.
+//! The agent's settings, from the environment or its own file, all checked at
+//! start: a value the agent cannot use stops it with a message naming the
+//! setting, rather than being replaced quietly.
 
 use std::io;
 use std::net::IpAddr;
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use wardeon_agent::integrity::Scope;
 use wardeon_agent::tail::Start;
 use wardeon_agent::update::AGENT;
+use wardeon_agent::winlog::Log;
 use wardeon_update::command;
 
 use crate::system;
@@ -38,6 +39,8 @@ pub struct Config {
     pub ca: Option<PathBuf>,
     pub files: Vec<PathBuf>,
     pub journald: bool,
+    /// The logs of Windows to read.
+    pub logs: Vec<Log>,
     pub start: Start,
     pub max_line: usize,
     /// Where positions are saved; `None` to save nothing.
@@ -55,6 +58,11 @@ pub struct Config {
 
 /// Most paths to check or to skip.
 const MAX_PATHS: usize = 64;
+
+/// Most logs of Windows to read, which is what it can wait for at once, and
+/// most kinds of events to leave out in all of them.
+const MAX_LOGS: usize = 64;
+const MAX_SKIPPED: usize = 256;
 
 fn bad(name: &str, why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("{name}: {why}"))
@@ -108,6 +116,57 @@ fn paths(
         ));
     }
     Ok(paths)
+}
+
+/// The logs of Windows to read. What to leave out is a list of numbers, with
+/// the name of a log before those that are of that one: `Security:4634,4658`.
+fn logs(get: &impl Fn(&str) -> Option<String>) -> io::Result<Vec<Log>> {
+    const LOGS: &str = "WARDEON_AGENT_EVENT_LOGS";
+    const SKIP: &str = "WARDEON_AGENT_EVENT_SKIP";
+    let listed = get(LOGS).unwrap_or_else(|| system::EVENT_LOGS.into());
+    let mut logs: Vec<Log> = Vec::new();
+    for name in listed.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        // Windows does not mind capitals in it.
+        if logs.iter().any(|l| l.name.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let name = name.to_owned();
+        logs.push(Log {
+            name,
+            skip: Vec::new(),
+        });
+    }
+    if !cfg!(windows) && !logs.is_empty() {
+        return Err(bad(LOGS, "only Windows has these logs".into()));
+    }
+    if logs.len() > MAX_LOGS {
+        return Err(bad(LOGS, format!("at most {MAX_LOGS}, got {}", logs.len())));
+    }
+    let listed = get(SKIP).unwrap_or_else(|| system::EVENT_SKIP.into());
+    let mut of: Option<String> = None;
+    let mut number = 0;
+    for part in listed.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let id = match part.rsplit_once(':') {
+            Some((name, id)) => {
+                of = Some(name.trim().to_owned());
+                id.trim()
+            }
+            None => part,
+        };
+        let (Some(of), Ok(id)) = (&of, id.parse::<u32>()) else {
+            let why = format!("must be like Security:4634,4658,System:7036, got {part:?}");
+            return Err(bad(SKIP, why));
+        };
+        number += 1;
+        // One that is not read has nothing to leave out.
+        if let Some(log) = logs.iter_mut().find(|l| l.name.eq_ignore_ascii_case(of)) {
+            log.skip.push(id);
+        }
+    }
+    if number > MAX_SKIPPED {
+        return Err(bad(SKIP, format!("at most {MAX_SKIPPED}, got {number}")));
+    }
+    Ok(logs)
 }
 
 impl Config {
@@ -212,6 +271,7 @@ impl Config {
             ca,
             files,
             journald,
+            logs: logs(&get)?,
             start,
             max_line,
             state,
@@ -293,6 +353,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn logs_of_windows_are_read_there_without_what_is_only_noise() {
+        let logs = |pairs| with(pairs).map(|c| c.logs);
+        if !cfg!(windows) {
+            assert!(logs(&[]).is_ok_and(|l| l.is_empty()));
+            let e = logs(&[("WARDEON_AGENT_EVENT_LOGS", "Security")]);
+            assert!(e.is_err_and(|e| e.to_string().contains("only Windows")));
+            return;
+        }
+        let of = |name: &str, skip: &[u32]| Log {
+            name: name.into(),
+            skip: skip.into(),
+        };
+        let default = logs(&[]).unwrap_or_default();
+        let security = default.iter().find(|l| l.name == "Security");
+        assert!(security.is_some_and(|l| l.skip.contains(&5156) && !l.skip.contains(&4625)));
+        assert!(default.len() > 9);
+        let set = [
+            (
+                "WARDEON_AGENT_EVENT_LOGS",
+                "Security, A B/Operational,security",
+            ),
+            (
+                "WARDEON_AGENT_EVENT_SKIP",
+                "SECURITY:1, 2,System:3,A B/Operational: 4",
+            ),
+        ];
+        let want = [of("Security", &[1, 2]), of("A B/Operational", &[4])];
+        assert_eq!(logs(&set).unwrap_or_default(), want);
+        assert!(logs(&[("WARDEON_AGENT_EVENT_LOGS", "")]).is_ok_and(|l| l.is_empty()));
+    }
+
     /// Whoever can read the key can send events as this host.
     #[test]
     fn the_key_does_not_cross_a_network_in_the_clear() {
@@ -334,6 +426,8 @@ mod tests {
             ("WARDEON_AGENT_KEY", ""),
             ("WARDEON_AGENT_KEY", "two words"),
             ("WARDEON_AGENT_INSECURE_HTTP", "perhaps"),
+            ("WARDEON_AGENT_EVENT_SKIP", "4634"),
+            ("WARDEON_AGENT_EVENT_SKIP", "Security:logoff"),
         ] {
             assert!(with(&[(k, v)]).is_err(), "{k}={v} was accepted");
         }

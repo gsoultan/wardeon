@@ -12,6 +12,10 @@ pub const SOURCE_IP: &str = "source.ip";
 pub const DESTINATION_IP: &str = "destination.ip";
 /// The account an action was done as.
 pub const USER_NAME: &str = "user.name";
+/// The Windows domain, or the host, that knows the account.
+pub const USER_DOMAIN: &str = "user.domain";
+/// The number the system knows the account by.
+pub const USER_ID: &str = "user.id";
 /// The sender of the event, as the hub knows it.
 pub const AGENT_NAME: &str = "agent.name";
 /// The host the event was recorded on.
@@ -32,11 +36,19 @@ pub const RULE_ID: &str = "rule.id";
 pub const SOURCE_PORT: &str = "source.port";
 /// The port a connection went to.
 pub const DESTINATION_PORT: &str = "destination.port";
+/// The name of the host a connection went to.
+pub const DESTINATION_DOMAIN: &str = "destination.domain";
+/// The name that was asked of the DNS.
+pub const DNS_QUESTION: &str = "dns.question.name";
 /// The account an action was done as, where that differs from who did it:
 /// the account `sudo` or `su` switched to.
 pub const USER_EFFECTIVE_NAME: &str = "user.effective.name";
 /// The group an action is about.
 pub const GROUP_NAME: &str = "group.name";
+/// The Windows domain, or the host, that knows the group.
+pub const GROUP_DOMAIN: &str = "group.domain";
+/// The number the system knows the group by.
+pub const GROUP_ID: &str = "group.id";
 /// A program's process ID.
 pub const PROCESS_PID: &str = "process.pid";
 /// A program's file.
@@ -45,6 +57,18 @@ pub const PROCESS_EXECUTABLE: &str = "process.executable";
 pub const PROCESS_COMMAND_LINE: &str = "process.command_line";
 /// The directory a program ran in.
 pub const PROCESS_WORKING_DIRECTORY: &str = "process.working_directory";
+/// The file of the program that started another.
+pub const PARENT_EXECUTABLE: &str = "process.parent.executable";
+/// That program with its arguments.
+pub const PARENT_COMMAND_LINE: &str = "process.parent.command_line";
+/// Its process ID.
+pub const PARENT_PID: &str = "process.parent.pid";
+/// A service, as the system knows it.
+pub const SERVICE_NAME: &str = "service.name";
+/// A value in the registry of Windows, with its whole path.
+pub const REGISTRY_PATH: &str = "registry.path";
+/// What was put there.
+pub const REGISTRY_VALUE: &str = "registry.data.strings";
 /// The method of an HTTP request.
 pub const HTTP_METHOD: &str = "http.request.method";
 /// The page an HTTP request says it came from.

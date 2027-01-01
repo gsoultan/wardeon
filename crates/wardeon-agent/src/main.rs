@@ -46,6 +46,7 @@ use wardeon_agent::say;
 use wardeon_agent::tail::{Position, Tail};
 use wardeon_agent::update::{self, AGENT, Updates};
 use wardeon_agent::watch::{LOOK_EVERY, Watch};
+use wardeon_agent::winlog::Place;
 use wardeon_update::{Keys, Version, arch, command};
 
 /// Files the system cannot watch (on Windows, or with no more watches to be
@@ -100,11 +101,13 @@ pub(crate) struct Pending {
     files: Vec<Option<Position>>,
     /// The journal cursor after the last entry in `batch`.
     pub(crate) cursor: String,
+    /// The place of the last event of each log of Windows in `batch`.
+    pub(crate) logs: Vec<Option<Place>>,
     /// How many integrity events there have been, with those in `batch`.
     pub(crate) integrity: u64,
 }
 
-/// Shared between the shipping loop and the journal thread.
+/// Shared between the shipping loop and the threads that read the rest.
 pub(crate) struct Shared {
     pub(crate) pending: Mutex<Pending>,
     /// Signalled when a batch is taken for sending, so a source waiting for
@@ -120,6 +123,31 @@ pub(crate) struct Shared {
     /// Wakes the shipping loop: there is something in `pending`, or it is
     /// time to stop. One unread wake is enough, so a full channel is fine.
     pub(crate) wake: Sender<()>,
+}
+
+impl Shared {
+    /// Puts `event` in the next batch, for the host `name`, and has `note`
+    /// say there how far it has been read. With no room it waits. `false` if
+    /// the agent stops, and then it is not in the batch.
+    pub(crate) fn push(&self, name: &str, event: &Event, note: impl FnOnce(&mut Pending)) -> bool {
+        let mut p = lock(&self.pending);
+        // Rather than drop it: where it comes from it is still there later.
+        while p.batch.encoded_len() >= MAX_BATCH_BYTES && !self.stop.load(Ordering::Acquire) {
+            let waited = self.room.wait(p);
+            p = waited.unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if self.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        if p.batch.is_empty() {
+            p.batch.clear(name);
+        }
+        p.batch.push(event);
+        note(&mut p);
+        drop(p);
+        let _ = self.wake.try_send(());
+        true
+    }
 }
 
 pub(crate) fn lock(m: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
@@ -206,6 +234,7 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
             batch: Batch::new(),
             files: vec![None; config.files.len()],
             cursor: String::new(),
+            logs: vec![None; config.logs.len()],
             integrity: 0,
         }),
         room: Condvar::new(),
@@ -221,15 +250,20 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
         stop.room.notify_all();
         let _ = stop.wake.try_send(());
     })?;
-    let state = State::load(config.state.as_deref());
+    let mut state = State::load(config.state.as_deref());
     say!(
-        "version {}, shipping {} file(s){}{} to {} as {}",
+        "version {}, shipping {} file(s){}{}{} to {} as {}",
         wardeon_core::VERSION,
         config.files.len(),
         if config.journald {
             " and the journal"
         } else {
             ""
+        },
+        if config.logs.is_empty() {
+            ""
+        } else {
+            " and the event logs"
         },
         if config.integrity.is_some() {
             " and changes to files that matter"
@@ -242,6 +276,7 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
     if config.journald {
         journald::spawn(Arc::clone(&shared), &config, state.cursor())?;
     }
+    system::read_logs(&shared, &config, &mut state)?;
     if let Some(scope) = &config.integrity {
         files::spawn(Arc::clone(&shared), &config, scope.clone(), taking)?;
     }
@@ -317,6 +352,7 @@ async fn run(
     let mut beat_at = Instant::now();
     let mut inflight_files: Vec<Option<Position>> = vec![None; files.len()];
     let mut inflight_cursor = String::new();
+    let mut inflight_logs: Vec<Option<Place>> = vec![None; config.logs.len()];
     let mut inflight_integrity = 0;
     let mut retry_at: Option<Instant> = None;
     let mut backoff = RETRY_MIN;
@@ -342,6 +378,7 @@ async fn run(
                 p.batch.clear(&config.name);
                 inflight_files.clone_from(&p.files);
                 inflight_cursor.clone_from(&p.cursor);
+                inflight_logs.clone_from(&p.logs);
                 inflight_integrity = p.integrity;
                 drop(p);
                 shared.room.notify_all();
@@ -368,6 +405,11 @@ async fn run(
                         sent_at = None;
                     } else {
                         state.took(&config.files, &inflight_files, &inflight_cursor);
+                        for (log, place) in config.logs.iter().zip(&inflight_logs) {
+                            if let Some(place) = *place {
+                                state.took_log(&log.name, place);
+                            }
+                        }
                         let before = shared
                             .integrity_taken
                             .swap(inflight_integrity, Ordering::Release);

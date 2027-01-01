@@ -24,6 +24,7 @@ use wardeon_agent::journal::Reader;
 use wardeon_agent::tail::{Start, Tail};
 #[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
+use wardeon_agent::winlog;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -165,6 +166,50 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     });
     assert_eq!(n, 0, "reading the journal allocated {n} times");
     assert_eq!(entries, 105 * 90);
+}
+
+#[test]
+fn reading_an_event_of_windows_allocates_nothing() {
+    let xml = |id: u32, data: &str| {
+        format!(
+            "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>\
+             <Provider Name='Microsoft-Windows-Security-Auditing'/><EventID>{id}</EventID>\
+             <Level>0</Level><Keywords>0x8020000000000000</Keywords>\
+             <TimeCreated SystemTime='2026-12-29T12:00:01.1234567Z'/>\
+             <EventRecordID>229977</EventRecordID><Channel>Security</Channel>\
+             <Computer>dc01.corp.local</Computer><Security/></System>\
+             <EventData>{data}</EventData></Event>"
+        )
+    };
+    let events = [
+        xml(
+            4688,
+            "<Data Name='SubjectUserName'>eve</Data><Data Name='NewProcessId'>0x1f0c</Data>\
+             <Data Name='NewProcessName'>C:\\Windows\\System32\\cmd.exe</Data>\
+             <Data Name='CommandLine'>cmd /c &quot;whoami &amp; hostname&quot;</Data>",
+        ),
+        xml(
+            4625,
+            "<Data Name='TargetUserName'>eve</Data><Data Name='IpAddress'>203.0.113.7</Data>\
+             <Data Name='SubStatus'>0xc000006a</Data><Data Name='LogonType'>3</Data>",
+        ),
+        // One with no sentence, and one with values that have no name.
+        xml(1, "<Data Name='A'>1</Data><Data Name='B'>2</Data>"),
+        xml(2, "<Data>one</Data><Data>two</Data>"),
+    ];
+    let mut reader = winlog::Reader::new(Limits::DEFAULT);
+    let mut batch = Batch::new();
+    let mut read = 0usize;
+    let n = allocs(|_| {
+        batch.clear("dc01");
+        for xml in &events {
+            let (event, _) = reader.read(xml).unwrap();
+            batch.push(event);
+            read += 1;
+        }
+    });
+    assert_eq!(n, 0, "reading events allocated {n} times");
+    assert_eq!(read, 105 * events.len());
 }
 
 /// Puts what a [`Checker`] says into a batch.
