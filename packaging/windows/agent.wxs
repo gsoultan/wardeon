@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved. -->
+<!-- SPDX-License-Identifier: MIT -->
+
+<!-- The installer of the agent for Windows, made by packaging/msi.sh, which
+     also does what wixl has no words for (ADR 0014). -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- The UpgradeCode and the Guid of the component stay for ever: by these
+       Windows knows that one version follows another. -->
+  <Product Id="*" Name="Wardeon agent" Language="1033" Version="$(var.Version)" Manufacturer="Gembit Soultan Shirazi" UpgradeCode="7c0c64e8-7f0c-4f6a-9d8e-2f5d1b8a6e31">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Description="Wardeon agent $(var.Version)" Comments="Sends what happens on this host to a Wardeon hub."/>
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes"/>
+    <MajorUpgrade DowngradeErrorMessage="A later version of the Wardeon agent is installed already."/>
+
+    <!-- As the lines that the console shows; see packaging/windows/agent.env. -->
+    <Property Id="WARDEON_AGENT_HUB" Secure="yes"/>
+    <Property Id="WARDEON_AGENT_NAME" Secure="yes"/>
+    <Property Id="WARDEON_AGENT_KEY" Secure="yes"/>
+    <Property Id="WARDEON_AGENT_CA" Secure="yes"/>
+
+    <!-- Only there from Windows 10 on, which is Windows Server 2016. -->
+    <Property Id="WINDOWS10">
+      <RegistrySearch Id="Windows10" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentMajorVersionNumber" Type="raw" Win64="yes"/>
+    </Property>
+    <Condition Message="The Wardeon agent needs Windows Server 2016, Windows 10 or a later version.">Installed OR WINDOWS10</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Wardeon">
+          <Component Id="Agent" Guid="e1f2b6b4-0a6f-4f3e-8a0b-5d8c9f3b7a42" Win64="yes">
+            <File Id="Program" Name="wardeon-agent.exe" Source="$(var.Program)" KeyPath="yes"/>
+            <ServiceInstall Id="Service" Name="wardeon-agent" DisplayName="Wardeon agent" Description="Sends what happens on this host to a Wardeon hub." Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" Vital="yes"/>
+            <!-- Without settings it ends again, which is no reason to undo it all. -->
+            <ServiceControl Id="Start" Name="wardeon-agent" Start="install" Wait="no"/>
+            <!-- A program that still runs cannot be deleted. -->
+            <ServiceControl Id="Stop" Name="wardeon-agent" Stop="both" Remove="uninstall" Wait="yes"/>
+            <!-- By which name Windows lists it: an update puts its version there. -->
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Wardeon\Agent" Name="Product" Type="string" Value="[ProductCode]"/>
+          </Component>
+          <Component Id="Licence" Guid="3a9f0f5c-4b1d-4a57-9c35-6c1e7d20b8f5" Win64="yes">
+            <File Id="Licence" Name="LICENSE.txt" Source="$(var.Licence)" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Agent" Title="Wardeon agent" Level="1">
+      <ComponentRef Id="Agent"/>
+      <ComponentRef Id="Licence"/>
+    </Feature>
+
+    <!-- Puts the settings in a folder for administrators only, and has Windows
+         start the service again when it falls over. -->
+    <CustomAction Id="Setup" FileKey="Program" ExeCommand="setup --given &quot;WARDEON_AGENT_HUB=[WARDEON_AGENT_HUB]&quot; &quot;WARDEON_AGENT_NAME=[WARDEON_AGENT_NAME]&quot; &quot;WARDEON_AGENT_KEY=[WARDEON_AGENT_KEY]&quot; &quot;WARDEON_AGENT_CA=[WARDEON_AGENT_CA]&quot;" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes"/>
+    <InstallExecuteSequence>
+      <Custom Action="Setup" After="InstallServices">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

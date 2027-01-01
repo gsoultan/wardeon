@@ -61,6 +61,10 @@ pub fn arch() -> &'static str {
     }
 }
 
+/// How the name of a package for this system ends. On Windows that is the
+/// program itself (ADR 0014).
+pub const ENDING: &str = if cfg!(windows) { ".exe" } else { ".deb" };
+
 /// One file of a release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
@@ -173,10 +177,11 @@ impl Release {
         })
     }
 
-    /// The package of `part`, such as `wardeon-hub`, for `arch`.
+    /// The package of `part`, such as `wardeon-hub`, for `arch` and this
+    /// system.
     #[must_use]
     pub fn package(&self, part: &str, arch: &str) -> Option<&File> {
-        let name = format!("{part}_{}_{arch}.deb", self.version);
+        let name = format!("{part}_{}_{arch}{ENDING}", self.version);
         self.files.iter().find(|f| f.name == name)
     }
 

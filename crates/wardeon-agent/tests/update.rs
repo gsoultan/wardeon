@@ -17,7 +17,7 @@ use kinetio_http::protobuf::Message;
 use kinetio_http::{Config, CoreServer, Shutdown};
 use wardeon_agent::update::{AGENT, Settings, Updates};
 use wardeon_update::testing::{Dir, Signer, release};
-use wardeon_update::{Outcome, Report, Signed, Version, arch};
+use wardeon_update::{ENDING, Outcome, Report, Signed, Version, arch};
 
 use ports::free_address;
 
@@ -86,7 +86,7 @@ impl GrpcService for Packages {
         }
         call.unary(async |req: Read| {
             assert_eq!(req.sender, "web-01");
-            assert_eq!(req.name, format!("{AGENT}_0.2.0_{}.deb", arch()));
+            assert_eq!(req.name, format!("{AGENT}_0.2.0_{}{ENDING}", arch()));
             let from = usize::try_from(req.offset).unwrap();
             let rest = self.package.get(from..).unwrap_or_default();
             let data = rest.get(..100_000).unwrap_or(rest).to_vec();
@@ -127,6 +127,7 @@ fn update(dir: &Dir, offer: Offer, package: Vec<u8>, n: usize) -> Vec<Asked> {
         dir: dir.path().join("update"),
         report: dir.path().join("report"),
         keys: Signer::new(1).keys(),
+        install: wardeon_update::ask,
     };
     let ask = settings.dir.join("ask");
     kinetio::block_on(async {

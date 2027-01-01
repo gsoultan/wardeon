@@ -11,7 +11,7 @@
 
 use std::cell::Cell;
 use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +19,7 @@ use crate::say;
 use aws_lc_rs::digest;
 use kinetio_http::grpc::{Channel, Status};
 use kinetio_http::protobuf::Message;
-use wardeon_update::{File, Keys, Outcome, Report, Signed, Version, arch, ask, empty};
+use wardeon_update::{File, Keys, Outcome, Report, Signed, Version, arch, empty};
 
 /// What a package of the agent is called.
 pub const AGENT: &str = "wardeon-agent";
@@ -69,6 +69,15 @@ struct ReadPackageResponse {
     data: Vec<u8>,
 }
 
+/// What is said of a service that installs and was not heard of.
+const NO_ANSWER: &str = if cfg!(windows) {
+    "what installs updates did not answer; run `wardeon-agent apply-update` in the agent's folder \
+     on that host as an administrator, and it says why"
+} else {
+    "the service that installs updates did not answer; see systemctl status wardeon-agent-update \
+     on that host"
+};
+
 /// Why an attempt ended before the service was asked.
 #[derive(Debug)]
 enum Problem {
@@ -94,6 +103,8 @@ pub struct Settings {
     pub report: PathBuf,
     /// Who signs releases.
     pub keys: Keys,
+    /// Has what is in `dir` installed, and does not wait for it.
+    pub install: fn(&Path) -> io::Result<()>,
 }
 
 /// The agent's updates.
@@ -208,11 +219,11 @@ impl Updates {
         let dir = s.dir.clone();
         disk(move || empty(&dir)).await?;
         self.fetch(file).await?;
-        let (dir, attempt) = (s.dir.clone(), offer.attempt);
+        let (dir, attempt, install) = (s.dir.clone(), offer.attempt, s.install);
         disk(move || {
             signed.write(&dir)?;
             std::fs::write(dir.join(ATTEMPT), format!("{attempt} {}\n", now()))?;
-            ask(&dir)
+            install(&dir)
         })
         .await?;
         Ok(version)
@@ -282,12 +293,7 @@ impl Last {
             Some(r) if r.outcome == Outcome::Done => Last::None,
             Some(r) => Last::Failed(attempt, r.why),
             None if u128::from(now.abs_diff(at)) < TAKES.as_nanos() => Last::UnderWay,
-            None => Last::Failed(
-                attempt,
-                "the service that installs updates did not answer; see systemctl status \
-                 wardeon-agent-update on that host"
-                    .into(),
-            ),
+            None => Last::Failed(attempt, NO_ANSWER.into()),
         }
     }
 }
@@ -321,7 +327,7 @@ mod tests {
         assert_eq!(of(None, 99 + long), Last::UnderWay);
         for late in [100 + long, -long] {
             let last = of(None, late);
-            let told = matches!(&last, Last::Failed(7, w) if w.contains("systemctl status"));
+            let told = matches!(&last, Last::Failed(7, w) if w.contains("did not answer"));
             assert!(told, "{last:?}");
         }
     }

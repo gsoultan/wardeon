@@ -472,7 +472,9 @@ fn agent_packages(u: &Updates) -> Result<Signed, Problem> {
     let (dir, own) = (packages(&u.data), u.own);
     let of_agents = |s: &Signed| -> Vec<File> {
         let all = s.release.files.iter();
-        all.filter(|f| f.name.starts_with(AGENT)).cloned().collect()
+        // The installer for Windows is for people.
+        let wanted = |f: &&File| f.name.starts_with(AGENT) && !f.name.ends_with(".msi");
+        all.filter(wanted).cloned().collect()
     };
     let here = Signed::read(&dir, &u.keys).ok().filter(|s| {
         let whole = |f: &File| std::fs::read(dir.join(&f.name)).is_ok_and(|b| f.is(&b));

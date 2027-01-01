@@ -1,0 +1,5 @@
+# The agent for Windows is one file that needs nothing else on the host: the C
+# library is in it. And the system ends a program that is made to jump to a
+# place where no function begins.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-Ctarget-feature=+crt-static", "-Ccontrol-flow-guard=yes"]

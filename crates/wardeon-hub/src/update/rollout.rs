@@ -22,7 +22,8 @@ const TAKES: Duration = Duration::from_secs(15 * 60);
 /// The most at a time.
 const MAX_AT_ONCE: usize = 50;
 
-/// What an agent says it is: `wardeon-agent/0.1.0 (linux amd64 deb)`.
+/// What an agent says it is: `wardeon-agent/0.1.0 (linux amd64 deb)`, or
+/// `(windows amd64 exe)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program {
     pub version: Version,
@@ -37,7 +38,7 @@ impl Program {
         let (version, more) = rest.split_once(' ').unwrap_or((rest, ""));
         Some(Program {
             version: Version::parse(version)?,
-            able: more.ends_with(" deb)"),
+            able: [" deb)", " exe)"].iter().any(|kind| more.ends_with(kind)),
         })
     }
 }
@@ -218,6 +219,8 @@ mod tests {
     fn an_agent_says_what_it_is_and_whether_it_can() {
         let of = |c| Program::of(c).map(|p| (p.version.to_string(), p.able));
         assert_eq!(of(OLD), Some(("0.1.0".into(), true)));
+        let windows = "wardeon-agent/0.1.0 (windows amd64 exe)";
+        assert_eq!(of(windows), Some(("0.1.0".into(), true)));
         assert_eq!(
             of("wardeon-agent/0.1.0 (linux amd64)"),
             Some(("0.1.0".into(), false))
