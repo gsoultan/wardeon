@@ -15,7 +15,7 @@ mod systems;
 mod words;
 mod zip;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -139,15 +139,15 @@ fn make(from: &Path, to: &Path) -> io::Result<()> {
         );
         std::fs::write(to.join(&index.add(&system, &bytes).name), bytes)?;
     }
-    let mut about = Writer::default();
+    let mut about = BTreeMap::new();
     for cve in &cves {
         let mut a = all.about(*cve);
         a.exploited = exploited.contains_key(cve);
         a.ransom = exploited.get(cve).copied().unwrap_or_default();
         a.likely = likely.get(cve).copied().unwrap_or_default();
-        about.add(&About::key(*cve), &a.encode())?;
+        about.insert(*cve, a);
     }
-    let bytes = about.finish()?;
+    let bytes = About::write_all(&about)?;
     println!("{} vulnerabilities, {} bytes", cves.len(), bytes.len());
     std::fs::write(to.join(&index.add(ABOUT, &bytes).name), bytes)?;
     std::fs::write(to.join(INDEX), index.to_string())

@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufReader};
 use std::time::Instant;
 
-use wardeon_vuln::{ABOUT, About, Cve, Level, Table};
+use wardeon_vuln::{ABOUT, About, Cve, Known, Level};
 
 use super::Vulnerabilities;
 use super::found::{Fix, Found, Row};
@@ -121,11 +121,21 @@ fn has<'t>(words: &[&str], texts: impl IntoIterator<Item = &'t str>) -> Words {
     found
 }
 
+/// Whether `word` can be part of the number of a vulnerability.
+fn may_be_number(word: &str) -> bool {
+    { word.bytes() }.all(|b| {
+        matches!(
+            b,
+            b'0'..=b'9' | b'-' | b'c' | b'v' | b'e' | b'C' | b'V' | b'E'
+        )
+    })
+}
+
 impl Vulnerabilities {
-    fn about(&self) -> io::Result<Option<Table<BufReader<File>>>> {
+    fn about(&self) -> io::Result<Option<Known<BufReader<File>>>> {
         let index = self.live().index.clone();
         match index.list(ABOUT) {
-            Some(file) => self.folder.list(file),
+            Some(file) => Ok(self.folder.list(file)?.map(Known::new)),
             None => Ok(None),
         }
     }
@@ -140,16 +150,15 @@ impl Vulnerabilities {
         let all = Words::try_from(all).unwrap_or(Words::MAX);
         // Those of which a word is in the description.
         let mut told: HashMap<Cve, Words> = HashMap::new();
-        if let Some(table) = about.as_mut().filter(|_| all != 0) {
-            table.each(|key, value| {
-                let about = About::decode(value);
-                let text = about.as_ref().map(|a| a.text.as_str());
-                let found = has(ask.words, text);
-                if let Some(key) = key.first_chunk::<4>().filter(|_| found != 0) {
-                    told.insert(Cve::of(u32::from_be_bytes(*key)), found);
+        if let Some(known) = about.as_mut().filter(|_| all != 0) {
+            known.texts(|cve, text| {
+                let found = has(ask.words, [text]);
+                if found != 0 {
+                    told.insert(cve, found);
                 }
             })?;
         }
+        let by_number = ask.words.iter().any(|w| may_be_number(w));
         let (mut counts, mut names) = (HashMap::new(), Names::default());
         let mut page = Page::default();
         for (i, host) in ask.hosts.iter().enumerate() {
@@ -178,7 +187,7 @@ impl Vulnerabilities {
                 if words != all {
                     words |= told.get(&r.cve).copied().unwrap_or(0);
                 }
-                if words != all {
+                if words != all && by_number {
                     words |= has(ask.words, [r.cve.to_string().as_str()]);
                 }
                 if words == all {
@@ -281,17 +290,21 @@ impl Sum {
 }
 
 /// Fills in what each of `all` is.
-fn describe(all: &mut [Sum], about: Option<&mut Table<BufReader<File>>>) -> io::Result<()> {
-    let Some(table) = about else {
+fn describe(all: &mut [Sum], about: Option<&mut Known<BufReader<File>>>) -> io::Result<()> {
+    let Some(known) = about else {
         return Ok(());
     };
     // In the order of the table, which then is read once.
     let mut all: Vec<&mut Sum> = all.iter_mut().collect();
     all.sort_by_key(|s| s.cve);
-    for s in all {
-        let known = table.get(&About::key(s.cve))?.and_then(About::decode);
-        if let Some(about) = known {
+    for s in &mut all {
+        if let Some(about) = known.rated(s.cve)? {
             s.about = about;
+        }
+    }
+    for s in all {
+        if let Some(text) = known.text(s.cve)? {
+            text.clone_into(&mut s.about.text);
         }
     }
     Ok(())

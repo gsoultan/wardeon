@@ -599,7 +599,7 @@ mod tests {
         let npm = "1:9.6.7-1.module+el8.8.0";
         assert!(got(&[of("npm", npm, "nodejs:18")]).is_empty());
         // What came without a module is not what came with one.
-        assert!(got(&[of("nodejs", "2:16.1.0-1nodesource", "")]).is_empty());
+        assert!(got(&[of("nodejs", "1:18.17.0-1nodesource", "")]).is_empty());
         let perl = "4:5.26.1-1.module+el8.3.0";
         assert!(got(&[of("perl", perl, "perl:5.26")]).is_empty());
         assert_eq!(got(&[of("perl", "4:5.26.1-1", "")]).len(), 1);
@@ -663,6 +663,35 @@ mod tests {
         assert_eq!(
             lines(&got(&rt)),
             ["kernel-rt 5.14.0-427.el9_4 CVE-2024-0003 5.14.0-500.el9_5"]
+        );
+    }
+
+    /// Else the group would have one version, and be gone in that of a part.
+    #[test]
+    fn a_part_with_a_number_of_its_own_says_less_than_what_it_is_of() {
+        let mut list = list(&[
+            ("a-part", "CVE-2024-0001", "1.0-2", "", false),
+            ("a-part", "CVE-2024-0002", "1.0-2", "", false),
+            ("tool", "CVE-2024-0001", "5.0-2", "", false),
+            ("z-part", "CVE-2024-0001", "3.0-2", "", false),
+        ]);
+        let part = |name, version| Installed {
+            source_version: "5.0-1",
+            ..p(name, version, "tool")
+        };
+        let all = [
+            part("a-part", "1.0-1"),
+            p("tool", "5.0-1", ""),
+            part("z-part", "3.0-1"),
+        ];
+        let rocky = System::of("rocky", "9.4").unwrap();
+        let got = find(&rocky, "", &all, &mut list).unwrap();
+        assert_eq!(
+            lines(&got),
+            [
+                "tool 5.0-1 CVE-2024-0001 5.0-2",
+                "tool 5.0-1 CVE-2024-0002 1.0-2"
+            ]
         );
     }
 

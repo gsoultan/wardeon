@@ -20,7 +20,7 @@ mod system;
 mod table;
 mod version;
 
-pub use about::{About, Level};
+pub use about::{About, Known, Level};
 pub use cve::Cve;
 pub use index::{ABOUT, INDEX, Index, MAX_INDEX_BYTES, MAX_LIST_BYTES};
 pub use list::{Fix, List, MAX_FIXES, Rows};

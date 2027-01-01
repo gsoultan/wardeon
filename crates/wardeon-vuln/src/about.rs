@@ -3,7 +3,10 @@
 
 //! What a vulnerability is.
 
-use crate::Cve;
+use std::collections::BTreeMap;
+use std::io::{self, Read, Seek};
+
+use crate::{Cve, Table, Writer};
 
 /// How bad it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -81,28 +84,33 @@ const EXPLOITED: u8 = 1;
 const RANSOM: u8 = 2;
 
 impl About {
-    /// The key it has in its table.
-    #[must_use]
-    pub fn key(cve: Cve) -> [u8; 4] {
-        cve.number().to_be_bytes()
+    /// Writes the file that [`Known`] reads.
+    ///
+    /// # Errors
+    /// If a text is too long.
+    pub fn write_all(all: &BTreeMap<Cve, About>) -> io::Result<Vec<u8>> {
+        let mut to = Writer::default();
+        for (cve, about) in all {
+            to.add(&key(RATED, *cve), &about.encode())?;
+        }
+        for (cve, about) in all {
+            to.add(&key(TOLD, *cve), about.text.as_bytes())?;
+        }
+        to.finish()
     }
 
-    /// As it is written there.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
+    /// All but its text.
+    fn encode(&self) -> [u8; 7] {
         let flags = (u8::from(self.exploited) * EXPLOITED) | (u8::from(self.ransom) * RANSOM);
-        let mut to = vec![self.score, self.level as u8, flags];
-        to.extend_from_slice(&self.likely.to_le_bytes());
-        to.extend_from_slice(&self.published.to_le_bytes());
-        to.extend_from_slice(self.text.as_bytes());
-        to
+        let [l0, l1] = self.likely.to_le_bytes();
+        let [p0, p1] = self.published.to_le_bytes();
+        [self.score, self.level as u8, flags, l0, l1, p0, p1]
     }
 
-    /// Reads what [`encode`](Self::encode) wrote.
-    #[must_use]
-    pub fn decode(from: &[u8]) -> Option<About> {
-        let (head, text) = from.split_first_chunk::<7>()?;
-        let [score, level, flags, l0, l1, p0, p1] = *head;
+    fn decode(from: &[u8]) -> Option<About> {
+        let [score, level, flags, l0, l1, p0, p1] = *from else {
+            return None;
+        };
         Some(About {
             score,
             level: Level::ALL.get(usize::from(level)).copied()?,
@@ -110,17 +118,72 @@ impl About {
             ransom: flags & RANSOM != 0,
             likely: u16::from_le_bytes([l0, l1]),
             published: u16::from_le_bytes([p0, p1]),
-            text: std::str::from_utf8(text).ok()?.to_owned(),
+            text: String::new(),
+        })
+    }
+}
+
+/// What is known of each, in a table of its own. What can be counted comes
+/// first and the texts after all of it: they are most of the file, and who
+/// compares a host needs none of them.
+pub struct Known<R>(Table<R>);
+
+/// The first byte of the keys.
+const RATED: u8 = 0;
+const TOLD: u8 = 1;
+
+fn key(kind: u8, cve: Cve) -> [u8; 5] {
+    let [a, b, c, d] = cve.number().to_be_bytes();
+    [kind, a, b, c, d]
+}
+
+impl<R: Read + Seek> Known<R> {
+    /// Reads `table`.
+    pub fn new(table: Table<R>) -> Known<R> {
+        Known(table)
+    }
+
+    /// What is known of `cve`, without its text. Those asked for in their
+    /// order cost least.
+    ///
+    /// # Errors
+    /// If the file cannot be read or is damaged.
+    pub fn rated(&mut self, cve: Cve) -> io::Result<Option<About>> {
+        Ok(self.0.get(&key(RATED, cve))?.and_then(About::decode))
+    }
+
+    /// The text about `cve`.
+    ///
+    /// # Errors
+    /// If the file cannot be read or is damaged.
+    pub fn text(&mut self, cve: Cve) -> io::Result<Option<&str>> {
+        let text = self.0.get(&key(TOLD, cve))?;
+        Ok(text.and_then(|t| std::str::from_utf8(t).ok()))
+    }
+
+    /// Gives every text to `each`.
+    ///
+    /// # Errors
+    /// If the file cannot be read or is damaged.
+    pub fn texts(&mut self, mut each: impl FnMut(Cve, &str)) -> io::Result<()> {
+        self.0.each_from(&[TOLD], |key, text| {
+            if let ([TOLD, n @ ..], Ok(text)) = (key, std::str::from_utf8(text))
+                && let Ok(n) = <[u8; 4]>::try_from(n)
+            {
+                each(Cve::of(u32::from_be_bytes(n)), text);
+            }
         })
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
     #[test]
     fn it_reads_as_it_was_written() {
+        let mut all = BTreeMap::new();
         for level in Level::ALL {
             for (exploited, ransom) in [(false, false), (true, false), (true, true)] {
                 let about = About {
@@ -130,14 +193,48 @@ mod tests {
                     ransom,
                     likely: 9_321,
                     published: 20_454,
-                    text: "Größe of a buffer".into(),
+                    text: format!("Größe of a buffer, {}", all.len()),
                 };
-                assert_eq!(About::decode(&about.encode()), Some(about));
+                all.insert(Cve::of(u32::MAX - 7 * all.len() as u32), about);
             }
         }
+        let file = About::write_all(&all).unwrap();
+        let mut known = Known::new(Table::open(io::Cursor::new(file)).unwrap());
+        let mut texts = Vec::new();
+        known
+            .texts(|cve, text| texts.push((cve, text.to_owned())))
+            .unwrap();
+        let wanted: Vec<_> = all.iter().map(|(c, a)| (*c, a.text.clone())).collect();
+        assert_eq!(texts, wanted);
+        for (cve, about) in all {
+            let text = known.text(cve).unwrap().unwrap().to_owned();
+            let rated = known.rated(cve).unwrap().unwrap();
+            assert_eq!(rated.text, "");
+            assert_eq!(About { text, ..rated }, about);
+        }
+        let none = Cve::of(u32::MAX - 1);
+        assert_eq!(known.rated(none).unwrap(), None);
+        assert_eq!(known.text(none).unwrap(), None);
+    }
+
+    #[test]
+    fn what_is_not_as_it_was_written_says_nothing() {
+        assert!(About::decode(&[98, 4, 0, 0, 0, 0, 0]).is_some());
         assert_eq!(About::decode(&[98, 4, 0, 0, 0, 0]), None);
+        assert_eq!(About::decode(&[98, 4, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(About::decode(&[98, 5, 0, 0, 0, 0, 0]), None);
-        assert_eq!(About::decode(&[98, 4, 0, 0, 0, 0, 0, 0xff]), None);
+        let mut w = Writer::default();
+        w.add(&key(TOLD, Cve::of(2)), b"\xff").unwrap();
+        w.add(&key(TOLD, Cve::of(3)), b"fine").unwrap();
+        w.add(&[TOLD, 0, 0, 1], b"short").unwrap();
+        let file = io::Cursor::new(w.finish().unwrap());
+        let mut known = Known::new(Table::open(file).unwrap());
+        let mut texts = Vec::new();
+        known
+            .texts(|cve, text| texts.push((cve.number(), text.to_owned())))
+            .unwrap();
+        assert_eq!(texts, [(3, "fine".to_owned())]);
+        assert_eq!(known.text(Cve::of(2)).unwrap(), None);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use wardeon_update::testing::Dir;
-use wardeon_vuln::{ABOUT, About, INDEX, Index, Installed, Level, System, Table, find};
+use wardeon_vuln::{ABOUT, About, INDEX, Index, Installed, Known, Level, System, Table, find};
 
 #[path = "../src/zip.rs"]
 #[allow(dead_code)]
@@ -199,10 +199,12 @@ fn what_is_published_is_what_a_host_is_told() {
         ]
     );
 
-    let mut table = made.open(ABOUT);
+    let mut known = Known::new(made.open(ABOUT));
     let mut about = |name: &str| {
-        let found = table.get(&About::key(name.parse().unwrap())).unwrap();
-        found.map(|a| About::decode(a).unwrap())
+        let cve = name.parse().unwrap();
+        let text = known.text(cve).unwrap().map(str::to_owned);
+        let rated = known.rated(cve).unwrap();
+        rated.zip(text).map(|(a, text)| About { text, ..a })
     };
     let published = 19_811;
     assert_eq!(

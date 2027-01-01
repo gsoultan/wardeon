@@ -9,7 +9,7 @@ use std::io::{self, BufReader};
 
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits, Severity, ecs, source};
-use wardeon_vuln::{ABOUT, About, Affected, Cve, Index, Installed, Level, System, Table, find};
+use wardeon_vuln::{ABOUT, About, Affected, Cve, Index, Installed, Known, Level, System, find};
 
 use super::found::{Fix, Found, Group, Head, Row, best};
 use super::lists::Folder;
@@ -74,7 +74,7 @@ impl Looking<'_> {
         };
         let about = self.index.list(ABOUT);
         let about = about.map(|f| Ok::<_, io::Error>((f, self.folder.list(f)?)));
-        let Some((about_file, Some(mut about))) = about.transpose()? else {
+        let Some((about_file, Some(about))) = about.transpose()? else {
             return Ok(Look::Away);
         };
         let Some(mut known) = self.folder.list(file)? else {
@@ -93,7 +93,7 @@ impl Looking<'_> {
             },
             ..Found::default()
         };
-        self.fill(&mut found, affected, &mut about)?;
+        self.fill(&mut found, affected, &mut Known::new(about))?;
         let events = events(self.host, self.old.as_ref(), &found, self.now);
         Ok(Look::Done(Box::new((found, events))))
     }
@@ -108,7 +108,7 @@ impl Looking<'_> {
         &self,
         found: &mut Found,
         affected: Affected,
-        about: &mut Table<BufReader<File>>,
+        about: &mut Known<BufReader<File>>,
     ) -> io::Result<()> {
         // In the order of the table, which then is read once.
         let mut known: BTreeMap<Cve, About> = BTreeMap::new();
@@ -116,8 +116,7 @@ impl Looking<'_> {
             known.entry(m.cve).or_default();
         }
         for (cve, to) in &mut known {
-            let value = about.get(&About::key(*cve))?;
-            *to = value.and_then(About::decode).unwrap_or_default();
+            *to = about.rated(*cve)?.unwrap_or_default();
         }
         let before = self.old.as_ref().map(|o| best(&o.rows));
         let before = before.unwrap_or_default();

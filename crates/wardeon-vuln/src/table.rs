@@ -169,6 +169,8 @@ pub struct Table<R> {
     pieces: Vec<Piece>,
     /// Which of them is in `raw`.
     open: Option<usize>,
+    /// Where in it what was asked for last begins, or what comes after it.
+    next: usize,
     packed: Vec<u8>,
     raw: Vec<u8>,
 }
@@ -199,6 +201,7 @@ impl<R: Read + Seek> Table<R> {
             from,
             pieces: Vec::new(),
             open: None,
+            next: 0,
             packed: Vec::new(),
             raw: Vec::new(),
         };
@@ -210,7 +213,7 @@ impl<R: Read + Seek> Table<R> {
 
     /// Reads and unpacks what is at `at`, whose checksum is `sum`.
     fn read(&mut self, at: u64, packed: usize, raw: usize, sum: u32) -> io::Result<()> {
-        self.open = None;
+        (self.open, self.next) = (None, 0);
         self.packed.clear();
         self.from.seek(SeekFrom::Start(at))?;
         // What it says it has is made room for as it comes.
@@ -243,8 +246,15 @@ impl<R: Read + Seek> Table<R> {
         let Some(i) = after.checked_sub(1) else {
             return Ok(None);
         };
-        let mut left = self.piece(i)?;
+        self.piece(i)?;
+        // Those asked for in their order go on where the last one was.
+        let mut left = self.raw.get(self.next..).unwrap_or_default();
+        let mut ahead = left;
+        if ahead.is_empty() || entry(&mut ahead)?.0 > key {
+            left = &self.raw;
+        }
         while !left.is_empty() {
+            self.next = self.raw.len() - left.len();
             let (k, v) = entry(&mut left)?;
             match k.cmp(key) {
                 std::cmp::Ordering::Less => {}
@@ -259,12 +269,27 @@ impl<R: Read + Seek> Table<R> {
     ///
     /// # Errors
     /// If the file cannot be read or is damaged.
-    pub fn each(&mut self, mut each: impl FnMut(&[u8], &[u8])) -> io::Result<()> {
-        for i in 0..self.pieces.len() {
+    pub fn each(&mut self, each: impl FnMut(&[u8], &[u8])) -> io::Result<()> {
+        self.each_from(&[], each)
+    }
+
+    /// Gives what belongs to `first` and all after it to `each`, in order.
+    ///
+    /// # Errors
+    /// If the file cannot be read or is damaged.
+    pub fn each_from(
+        &mut self,
+        first: &[u8],
+        mut each: impl FnMut(&[u8], &[u8]),
+    ) -> io::Result<()> {
+        let after = self.pieces.partition_point(|p| &*p.first <= first);
+        for i in after.saturating_sub(1)..self.pieces.len() {
             let mut left = self.piece(i)?;
             while !left.is_empty() {
                 let (k, v) = entry(&mut left)?;
-                each(k, v);
+                if k >= first {
+                    each(k, v);
+                }
             }
         }
         Ok(())
@@ -339,6 +364,43 @@ mod tests {
         }
         let pieces = Table::open(Cursor::new(table(9_999))).unwrap().pieces.len();
         assert!((10..40).contains(&pieces), "{pieces} pieces");
+    }
+
+    #[test]
+    fn what_is_asked_for_is_found_in_whatever_order() {
+        let mut t = Table::open(Cursor::new(table(3_000))).unwrap();
+        let on: Vec<u32> = (0..3_000).collect();
+        let back = on.iter().rev().copied();
+        let jumps = on.iter().map(|i| i * 1_237 % 3_000);
+        for i in on.iter().copied().chain(back).chain(jumps) {
+            for _ in 0..2 {
+                let got = t.get(format!("key {i:06}").as_bytes()).unwrap();
+                assert_eq!(got.unwrap().len(), (i % 97) as usize, "{i}");
+            }
+            let not = format!("key {i:06}x");
+            assert_eq!(t.get(not.as_bytes()).unwrap(), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn what_comes_after_a_key_is_given_alone() {
+        let mut t = Table::open(Cursor::new(table(3_000))).unwrap();
+        for (first, wanted) in [
+            ("", 0),
+            ("key 000000", 0),
+            ("key 000007", 7),
+            ("key 000007x", 8),
+            ("key 002999", 2_999),
+            ("key 002999x", 3_000),
+        ] {
+            let mut all = Vec::new();
+            t.each_from(first.as_bytes(), |k, _| all.push(k.to_vec()))
+                .unwrap();
+            let wanted: Vec<_> = (wanted..3_000)
+                .map(|i| format!("key {i:06}").into_bytes())
+                .collect();
+            assert!(all == wanted, "from {first}: {}", all.len());
+        }
     }
 
     #[test]

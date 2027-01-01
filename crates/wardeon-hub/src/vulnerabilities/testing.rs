@@ -32,8 +32,7 @@ impl Published {
         }
     }
 
-    fn add(mut self, name: &str, writer: Writer) -> Published {
-        let bytes = writer.finish().unwrap();
+    fn add(mut self, name: &str, bytes: Vec<u8>) -> Published {
         let name = self.index.add(name, &bytes).name.clone();
         self.files.push((name, bytes));
         self
@@ -42,25 +41,20 @@ impl Published {
     /// Says what each vulnerability is: its number, its score in tenths and
     /// whether attackers use it.
     pub fn about(self, all: &[(&str, u8, bool)]) -> Published {
-        let mut all: Vec<_> = all
-            .iter()
-            .map(|(n, s, e)| (n.parse::<Cve>().unwrap(), *s, *e))
-            .collect();
-        all.sort_unstable();
-        let mut w = Writer::default();
-        for (cve, score, exploited) in all {
+        let all = all.iter().map(|(name, score, exploited)| {
             let about = About {
-                score,
-                level: Level::of_score(score),
-                exploited,
+                score: *score,
+                level: Level::of_score(*score),
+                exploited: *exploited,
                 ransom: false,
-                likely: u16::from(score) * 10,
+                likely: u16::from(*score) * 10,
                 published: 20_000,
-                text: format!("What {cve} is, in a parser of Größen"),
+                text: format!("What {name} is, in a parser of Größen"),
             };
-            w.add(&About::key(cve), &about.encode()).unwrap();
-        }
-        self.add(ABOUT, w)
+            (name.parse().unwrap(), about)
+        });
+        let bytes = About::write_all(&all.collect()).unwrap();
+        self.add(ABOUT, bytes)
     }
 
     /// Adds the list of `system`: of each vulnerability the package, its
@@ -84,7 +78,7 @@ impl Published {
             let rows = Rows::new(rows).unwrap().encode();
             w.add(package.as_bytes(), &rows).unwrap();
         }
-        self.add(system, w)
+        self.add(system, w.finish().unwrap())
     }
 
     /// Puts all into the folder `dir`, as nobody signed it.
