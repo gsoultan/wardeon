@@ -639,3 +639,70 @@ fn what_fails_comes_first_and_the_worst_of_it() {
     let page = hub.all.list(&late).unwrap();
     assert!(page.partial && page.checks.len() == 1 && page.total == 61);
 }
+
+#[test]
+fn one_that_was_left_out_before_is_not_called_new() {
+    let hub = Hub::new();
+    let with = |n: std::ops::Range<u32>| {
+        let each = n.map(|i| format!("account.root-too = yes : r{i}\n"));
+        format!("linux.there = yes\n{}", each.collect::<String>())
+    };
+    // 50 of them are told and ten are not, of which one takes the place of
+    // the first that is fixed.
+    assert!(hub.tell("web-1", &with(0..60)).is_empty());
+    assert!(hub.tell("web-1", &with(1..60)).is_empty());
+}
+
+#[test]
+fn a_host_a_check_is_not_about_is_not_listed_for_it() {
+    let hub = Hub::new();
+    hub.tell("web-1", "linux.there = yes\nsudo.there = yes\n");
+    hub.tell("web-2", "linux.there = yes\n");
+    let c = hub.all.find("sudo-password").unwrap();
+    let hosts = ["web-1".to_owned(), "web-2".to_owned()];
+    let soon = Instant::now() + Duration::from_secs(60);
+    let (results, counts, _) = hub.all.of(c, &hosts, soon).unwrap();
+    let named: Vec<&str> = results.iter().map(|r| r.host.as_str()).collect();
+    assert_eq!((named, counts.passed), (vec!["web-1"], 1));
+}
+
+#[test]
+fn there_are_no_more_checks_and_decisions_than_fit() {
+    let dir = Dir::new();
+    let own = |n: std::ops::Range<usize>| -> String {
+        let one = |i| {
+            format!(
+                "id: o-{i}\ntitle: T\narea: A\nlevel: low\nwhy: W\nfix: F\napplies: [x]\nexpect: [x]\n"
+            )
+        };
+        n.map(one).collect::<Vec<_>>().join("---\n")
+    };
+    let room = MAX_CHECKS - load(None).unwrap().len();
+    for (n, fits) in [(room, true), (room + 1, false)] {
+        // No file holds as many documents as that.
+        for (i, from) in (0..n).step_by(100).enumerate() {
+            let text = own(from..n.min(from + 100));
+            std::fs::write(dir.path().join(format!("{i:02}.yml")), text).unwrap();
+        }
+        let all = load(Some(dir.path()));
+        assert_eq!(all.map(|a| a.len()).ok(), fits.then_some(MAX_CHECKS));
+    }
+
+    let mut text = "wardeon-accepted-risks 1\n".to_owned();
+    for i in 1..accepted::MAX_ACCEPTED {
+        text += &format!("risk {i}\ncheck c\nhost h-{i}\nby ann\nmade 1\nreason x\n");
+    }
+    std::fs::write(dir.path().join("accepted-risks"), text).unwrap();
+    let all = Accepted::open(dir.path()).unwrap();
+    let add = |host: &str| {
+        let risk = AcceptedRisk {
+            check_id: "c".into(),
+            host: host.into(),
+            reason: "x".into(),
+            ..AcceptedRisk::default()
+        };
+        all.add(&risk, "ann", NOW)
+    };
+    assert!(add("last").is_ok());
+    assert!(matches!(add("more"), Err(Failed::Asked(why)) if why.contains("the most")));
+}

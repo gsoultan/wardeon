@@ -81,6 +81,18 @@ done
 [ "${found:-}" ] || fail "what is written to the journal does not reach the hub"
 
 says 30 "Began to check" || fail "no file is checked"
+# The agent reads the settings of this host, as far as its unit lets it.
+checks() {
+    call ConfigurationService/ListChecks "{\"host\":\"smoke-01\",\"state\":\"CHECK_STATE_$1\",\"limit\":500}"
+}
+for _ in $(seq 60); do
+    [[ $(checks PASSED) == *'"total":'* ]] && set_up=yes && break
+    sleep 1
+done
+[ "${set_up:-}" ] || fail "nobody knows how this host is set up"
+! checks UNKNOWN | grep '"unread":true' || fail "the agent may not read some settings"
+checks FAILED | grep -q 'mount\.' || checks PASSED | grep -q 'mount\.' || fail "how disks are mounted is not told"
+
 # A program that is told of alerts.
 told=$(mktemp)
 python3 -c 'import http.server, sys

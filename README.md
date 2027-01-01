@@ -8,7 +8,7 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
 or a value in the registry that matters changes, an inventory of each host
-(packages, open ports, processes, accounts) and what is known to be wrong with
+(packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
 rules (193 come with it), alerts that show what they are based on and go to
@@ -258,6 +258,30 @@ the agent can then read all that is in memory, too.
     AmbientCapabilities=CAP_SYS_PTRACE
     CapabilityBoundingSet=CAP_SYS_PTRACE
 
+## Configuration
+
+The Configuration page shows how each Linux host is set up, against 61 checks: who can
+sign in over SSH and how, who becomes root, how passwords are kept, who may
+read and change the files that matter, what the kernel and the network let
+through, and whether there is a firewall, updates and a log. Each check says why it
+matters, what to do, and which controls of NIST SP 800-53 it is part of. Those that
+fail come first, the worst before the others.
+
+Agents tell the settings and the hub judges them, so a new check holds at once for
+every host, also for one that is turned off. An agent runs no command for it, and no
+hub can ask it to. It looks once a minute, and tells only what changed. What could not
+be read is shown as not known, and never as passed.
+
+A host that gets worse or better is an event with the source `wardeon.configuration`. What
+makes a check of medium severity or more fail is an alert. What an administrator decides to
+live with, on one host or on all, no longer counts and raises no alert. It stays on
+the page with who decided it and why.
+
+To write checks of your own, or to change one of these, put them into the folder that
+`WARDEON_HUB_CHECKS` names. [doc/checks.md](doc/checks.md) says how, and names every
+setting that agents tell. Windows is to come.
+[ADR 0023](doc/adr/0023-the-hub-judges-settings-that-agents-tell.md) says how it works.
+
 ## Vulnerabilities
 
 The Vulnerabilities page shows what is known to be wrong with the packages of each
@@ -412,6 +436,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_DISK_MIB` | `5120` | The most disk events may take; the oldest are deleted first |
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
 | `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own. One with the id of a built-in rule takes its place |
+| `WARDEON_HUB_CHECKS` | none | A folder with checks of your own of how hosts are set up. One with the id of a built-in check takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
 | `WARDEON_HUB_CONNECTIONS` | `500` | The most connections open at once. About twice as many agents fit, since each needs one for half of the time |
 | `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |
