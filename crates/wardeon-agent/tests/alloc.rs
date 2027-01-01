@@ -213,13 +213,15 @@ fn reading_an_event_of_windows_allocates_nothing() {
 }
 
 /// Puts what a [`Checker`] says into a batch.
-struct Told(Batch, usize);
+struct Told(Batch, Vec<String>);
 
 impl Host for Told {
     fn watch(&mut self, _: &Path) {}
     fn send(&mut self, event: &Event) {
         self.0.push(event);
-        self.1 += 1;
+        ON.set(false);
+        self.1.push(event.message().to_owned());
+        ON.set(true);
     }
     fn rest(&mut self) {}
 }
@@ -237,9 +239,9 @@ fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
         skip: vec![PathBuf::from("/etc/mtab")],
     };
     let mut checker = Checker::new("web-01", scope, None).unwrap();
-    let mut told = Told(Batch::new(), 0);
+    let mut told = Told(Batch::new(), Vec::new());
     checker.scan(&mut told);
-    told.1 = 0;
+    told.1.clear();
     let n = allocs(|i| {
         ON.set(false);
         std::fs::write(&files[0], b"x".repeat(i * 1000)).unwrap();
@@ -251,5 +253,10 @@ fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(n, 0, "looking at files allocated {n} times");
-    assert_eq!(told.1, 105);
+    assert!(
+        told.1.iter().all(|m| m.contains("passwd was changed")),
+        "{:?}",
+        told.1
+    );
+    assert_eq!(told.1.len(), 105, "{:?}", told.1);
 }

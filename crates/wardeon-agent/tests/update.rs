@@ -11,9 +11,10 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kinetio::net::TcpListener;
 use kinetio_http::grpc::{Call, Channel, GrpcService, Routes, Status};
 use kinetio_http::protobuf::Message;
-use kinetio_http::{Server, Shutdown};
+use kinetio_http::{Config, CoreServer, Shutdown};
 use wardeon_agent::update::{AGENT, Settings, Updates};
 use wardeon_update::testing::{Dir, Signer, release};
 use wardeon_update::{Outcome, Report, Signed, Version, arch};
@@ -105,11 +106,15 @@ fn update(dir: &Dir, offer: Offer, package: Vec<u8>, n: usize) -> Vec<Asked> {
         package: Arc::new(package),
         asked: Arc::clone(&asked),
     };
-    let server = Server::bind(&addr).unwrap().workers(1);
-    let server = server.with_shutdown(stop.clone());
+    let (at, ended) = (addr.clone(), stop.clone());
     let hub = std::thread::spawn(move || {
-        let routes = move |_| Routes::new().add_service(packages.clone());
-        server.serve(routes).unwrap();
+        let serve = async {
+            let on = TcpListener::bind(at.as_str())?;
+            let routes = Routes::new().add_service(packages);
+            let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
+            server.listen(on).serve().await
+        };
+        kinetio::block_on(serve).unwrap();
     });
     let deadline = Instant::now() + LONG;
     while TcpStream::connect(&addr).is_err() {

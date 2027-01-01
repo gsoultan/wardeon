@@ -161,6 +161,7 @@ fn spawn(dir: &Path, url: &str, checks: bool) -> Child {
         .env("WARDEON_AGENT_KEY", KEY)
         .env("WARDEON_AGENT_FILES", dir.join("app.log"))
         .env("WARDEON_AGENT_JOURNALD", "off")
+        .env("WARDEON_AGENT_EVENT_LOGS", "")
         .env("WARDEON_AGENT_INTEGRITY", if checks { "on" } else { "off" })
         .env("WARDEON_AGENT_INTEGRITY_PATHS", paths)
         // The file may be there before the agent looks.
@@ -516,6 +517,7 @@ fn an_agent_that_was_set_up_needs_nothing_else() {
         .arg("WARDEON_AGENT_NAME=web-01")
         .arg("WARDEON_AGENT_START=beginning")
         .arg("WARDEON_AGENT_INTEGRITY=off")
+        .arg("WARDEON_AGENT_EVENT_LOGS=")
         .arg(format!(
             "WARDEON_AGENT_FILES={}",
             dir.join("app log").display()
