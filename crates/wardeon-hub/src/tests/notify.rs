@@ -12,7 +12,7 @@ use aws_lc_rs::hmac;
 use kinetio_http::json::{Value, from_slice};
 
 use super::*;
-use crate::notify::channel::key as key_of;
+use crate::notify::channel::{MAX_CHANNELS, key as key_of};
 use crate::proto::wardeon::v1::channel::To;
 use crate::secret::unbase64;
 
@@ -802,6 +802,30 @@ fn a_chat_that_moved_is_followed() {
     let running = hub(&dir, &desk);
     let c = running.channels().pop().unwrap().channel.unwrap();
     assert!(matches!(c.to, Some(To::Telegram(t)) if t.chat_id == "-1007" && t.token.is_empty()));
+}
+
+#[test]
+fn a_channel_is_told_what_opens_right_after_it_was_added() {
+    let (dir, desk) = (Dir::new(), Desk::good());
+    let hub = hub(&dir, &desk);
+    // Each while the task is still busy with the one before.
+    let all: Vec<String> = (0..MAX_CHANNELS).map(|n| format!("user-{n}")).collect();
+    for who in &all {
+        let to = webhook(&format!("{}/{who}", desk.url()));
+        hub.set(channel(who, to)).unwrap();
+        hub.opens("loud", &[who]);
+    }
+    let told = |who: &String| {
+        let got = desk.all();
+        let got = got.iter().filter(|g| g.path == format!("/{who}"));
+        about(&got.cloned().collect::<Vec<_>>()).contains(who)
+    };
+    let deadline = Instant::now() + LONG;
+    while !all.iter().all(told) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let not: Vec<_> = all.iter().filter(|w| !told(w)).collect();
+    assert!(not.is_empty(), "not told: {not:?}");
 }
 
 #[test]

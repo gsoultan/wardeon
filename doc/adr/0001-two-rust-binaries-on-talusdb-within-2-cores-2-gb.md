@@ -54,7 +54,8 @@ and Redis drivers).
 - A missing feature in kinetio, kinetio-http or TalusDB is fixed there, not
   worked around with another crate.
 - The 2 core / 2 GB claim must be proved by a published load test before
-  release 0.1, with Gateon's p99 measured during a log flood.
+  release 0.1, with Gateon's p99 measured during a log flood. It is in
+  [load-test.md](../load-test.md).
 
 ## Phases
 

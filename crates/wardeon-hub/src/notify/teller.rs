@@ -152,18 +152,23 @@ impl Teller {
         let super::Live { book, states } = &mut *live;
         for c in book.channels.iter().filter(|c| c.enabled) {
             let state = states.entry(c.id).or_default();
+            let on_from = state.on_from.take();
             let line = self.lines.iter_mut().find(|l| l.channel.id == c.id);
             let line = match line {
                 Some(l) if l.stamp == state.stamp => continue,
                 Some(l) => l,
                 None => {
                     // It is told what opened while the hub was away, or
-                    // from now on if it was not on before.
+                    // since it was turned on if it was not on before: this
+                    // task may have been busy then, and come here after an
+                    // alert that it has to tell.
                     let kept = self.kept.0.remove(&c.id);
                     new |= kept.is_none();
-                    let (told, sent) = kept.unwrap_or((latest, 0));
+                    let (told, sent) = kept.unwrap_or((on_from.unwrap_or(latest), 0));
                     state.sent = state.sent.max(sent);
-                    let waiting = kept.map(|_| Waiting {
+                    // Look at once: whoever said that one opened may have
+                    // done so before this channel was among the lines.
+                    let waiting = Some(Waiting {
                         since: Instant::now(),
                         worst: i32::MAX,
                     });
