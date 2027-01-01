@@ -65,6 +65,8 @@ impl Item for Package {
             &mut self.source,
             &mut self.format,
             &mut self.user,
+            &mut self.source_version,
+            &mut self.module,
         ] {
             tidy(text, MAX_TEXT);
         }

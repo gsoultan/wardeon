@@ -30,9 +30,11 @@ const RPM: &[&str] = &[
     "usr/lib/sysimage/rpm/Packages.db",
 ];
 
-/// What `rpm` is asked for each package.
+/// What `rpm` is asked for each package, and then which module it came with,
+/// of which one from before 2018 knows nothing.
 const QUERY: &str = "%{NAME}\\t%|EPOCH?{%{EPOCH}:}|%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\t\
-                     %{SOURCERPM}\\t%{INSTALLTIME}\\n";
+                     %{SOURCERPM}\\t%{INSTALLTIME}";
+const MODULE: &str = "\\t%{MODULARITYLABEL}";
 /// How long it may take. It takes a second.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The most it may say.
@@ -60,7 +62,10 @@ pub fn write(root: &Path, reader: &mut Reader, to: &mut Body) -> io::Result<()> 
         return Err(e);
     }
     if RPM.iter().any(|p| root.join(p).exists()) {
-        rpm(&root.join("usr/bin/rpm"), to)?;
+        let program = root.join("usr/bin/rpm");
+        let text = rpm(&program, &format!("{QUERY}{MODULE}\\n"))
+            .or_else(|_| rpm(&program, &format!("{QUERY}\\n")))?;
+        text.split(|b| *b == b'\n').for_each(|l| answer(l, to));
     }
     Ok(())
 }
@@ -73,6 +78,7 @@ struct Entry {
     architecture: Vec<u8>,
     vendor: Vec<u8>,
     source: Vec<u8>,
+    source_version: Vec<u8>,
     installed: bool,
 }
 
@@ -84,6 +90,7 @@ impl Entry {
             &mut self.architecture,
             &mut self.vendor,
             &mut self.source,
+            &mut self.source_version,
         ] {
             text.clear();
         }
@@ -100,7 +107,11 @@ impl Entry {
             // `Ubuntu Developers <ubuntu-devel@lists.ubuntu.com>`, and
             // `glibc (2.39-0ubuntu8)` where its version is another one.
             b"Maintainer" => return set(&mut self.vendor, split(value, b'<').0),
-            b"Source" => return set(&mut self.source, split(value, b'(').0),
+            b"Source" => {
+                let (name, version) = split(value, b'(');
+                set(&mut self.source, name);
+                return set(&mut self.source_version, split(version, b')').0);
+            }
             b"Status" => {
                 let state = words(value).nth(2).unwrap_or_default();
                 // Of a package that was removed its settings may be left.
@@ -124,6 +135,7 @@ impl Entry {
                 p.text(5, &self.source);
                 p.text(6, b"deb");
                 p.number(7, when);
+                p.text(9, &self.source_version);
             });
         }
         self.clear();
@@ -177,9 +189,9 @@ fn debian(root: &Path, reader: &mut Reader, to: &mut Body) -> io::Result<()> {
 }
 
 /// Asks `program` what is installed.
-fn rpm(program: &Path, to: &mut Body) -> io::Result<()> {
+fn rpm(program: &Path, query: &str) -> io::Result<Vec<u8>> {
     let mut child = Command::new(program)
-        .args(["-qa", "--queryformat", QUERY])
+        .args(["-qa", "--queryformat", query])
         .env_clear()
         .env("LC_ALL", "C.UTF-8")
         .env("PATH", "/usr/bin:/bin")
@@ -206,10 +218,7 @@ fn rpm(program: &Path, to: &mut Body) -> io::Result<()> {
     if !ended.success() {
         return Err(io::Error::other(format!("{}: {ended}", program.display())));
     }
-    for line in text?.split(|b| *b == b'\n') {
-        answer(line, to);
-    }
-    Ok(())
+    text
 }
 
 /// Writes what `rpm` said of one package.
@@ -220,25 +229,50 @@ fn answer(line: &[u8], to: &mut Body) {
         text => text,
     };
     let (name, version, architecture) = (next(), next(), next());
-    let (vendor, source, when) = (next(), next(), next());
+    let (vendor, source, when, module) = (next(), next(), next(), next());
     // It keeps the keys it trusts as if they were packages.
     if name.is_empty() || name == b"gpg-pubkey" {
         return;
     }
+    let (source, source_version) = from_file(source);
+    // The epoch is not in the name of a file.
+    let plain = match split(version, b':') {
+        (_, b"") => version,
+        (_, plain) => plain,
+    };
     to.item(PACKAGES, MAX_PACKAGES, |p| {
         p.text(1, name);
         p.text(2, version);
         p.text(3, architecture);
         p.text(4, vendor);
-        p.text(5, from_file(source));
+        p.text(5, source);
         p.text(6, b"rpm");
         p.number(7, number(when).unwrap_or(0).saturating_mul(NANOS));
+        if source_version != plain {
+            p.text(9, source_version);
+        }
+        p.text(10, stream(module));
     });
 }
 
-/// The name of the package in `bash-5.1.8-6.el9.src.rpm`.
-fn from_file(file: &[u8]) -> &[u8] {
+/// The name and the version of the package in `bash-5.1.8-6.el9.src.rpm`.
+fn from_file(file: &[u8]) -> (&[u8], &[u8]) {
+    let ends = [&b".nosrc.rpm"[..], b".src.rpm"];
+    let Some(file) = ends.iter().find_map(|e| file.strip_suffix(*e)) else {
+        return (b"", b"");
+    };
     let mut dashes = file.iter().enumerate().rev().filter(|(_, b)| **b == b'-');
-    let end = dashes.nth(1).map_or(0, |(i, _)| i);
-    file.get(..end).unwrap_or_default()
+    let Some((at, _)) = dashes.nth(1) else {
+        return (b"", b"");
+    };
+    let (name, version) = file.split_at(at);
+    (name, version.get(1..).unwrap_or_default())
+}
+
+/// The module and its stream in `nodejs:18:8090020240101:a75119d5`. What
+/// follows is which build of it.
+fn stream(label: &[u8]) -> &[u8] {
+    let mut colons = label.iter().enumerate().filter(|(_, b)| **b == b':');
+    let end = colons.nth(1).map_or(label.len(), |(i, _)| i);
+    label.get(..end).unwrap_or_default()
 }
