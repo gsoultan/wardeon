@@ -204,16 +204,17 @@ fn apply(
     value: &[u8],
     cut: bool,
 ) {
-    // Journal values are usually UTF-8, but nothing enforces it; invalid
-    // bytes are replaced rather than the field dropped.
-    let text = std::str::from_utf8(value).unwrap_or("\u{fffd}");
     if cut {
         event.add_lost(1);
     }
+    if name == b"MESSAGE" {
+        event.set_message_bytes(value);
+        return;
+    }
+    // The other values are usually UTF-8, but nothing enforces it; one that
+    // is not is replaced rather than the field dropped.
+    let text = std::str::from_utf8(value).unwrap_or("\u{fffd}");
     match name {
-        b"MESSAGE" => {
-            event.set_message(text);
-        }
         b"__CURSOR" => {
             cursor.clear();
             cursor.push_str(text);
@@ -302,6 +303,19 @@ mod tests {
         };
         assert_eq!(e.field("user.id"), None);
         assert_eq!(e.field("process.user.id"), Some("0"));
+    }
+
+    /// Whoever gets a byte that is no UTF-8 into what a program logs would
+    /// otherwise hide the rest of it, or all of it.
+    #[test]
+    fn a_byte_that_is_no_text_does_not_hide_the_message() {
+        let input = b"__CURSOR=c1\nMESSAGE=login of \xff failed from 203.0.113.7\n\n";
+        let mut r = Reader::new(&input[..], 4096, Limits::DEFAULT);
+        let Ok(Some((e, _))) = r.next_entry() else {
+            panic!("no entry")
+        };
+        assert_eq!(e.message(), "login of \u{fffd} failed from 203.0.113.7");
+        assert_eq!(e.lost(), 1);
     }
 
     #[test]
