@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from 'bun:test'
-import { ago, bytes, count, searchFor, since } from './format'
+import { ago, bytes, count, searchFor, sentence, since } from './format'
 
 test('how long ago is said in the largest unit that fits', () => {
   const now = 1_000_000_000_000
@@ -42,4 +42,11 @@ test('numbers read as a person would write them', () => {
   expect(bytes(1536n)).toBe('1.5 KiB')
   expect(bytes(5n << 30n)).toBe('5.0 GiB')
   expect(since('1h', 3_600_000)).toBe(0n)
+})
+
+test('what the hub says of a failure ends once', () => {
+  expect(sentence('a name is 1 to 60 characters')).toBe('A name is 1 to 60 characters.')
+  expect(sentence('connection refused (os error 111)')).toBe('Connection refused.')
+  expect(sentence('Telegram says "slow down"')).toBe('Telegram says "slow down".')
+  expect(sentence('not taken for a@example.com: 550 Who is that?')).toBe('Not taken for a@example.com: 550 Who is that?')
 })

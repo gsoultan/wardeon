@@ -116,7 +116,11 @@ impl Hub {
 
     /// Calls a method of `AccessService` and gives the whole answer.
     fn ask(&self, who: &str, method: &str, body: &str) -> String {
-        let path = format!("/wardeon.v1.AccessService/{method}");
+        self.ask_of("AccessService", who, method, body)
+    }
+
+    fn ask_of(&self, service: &str, who: &str, method: &str, body: &str) -> String {
+        let path = format!("/wardeon.v1.{service}/{method}");
         let mut answer = Vec::new();
         let c = &mut self.connect();
         post(c, who, &path, "json", body.as_bytes(), &mut answer);
@@ -276,17 +280,11 @@ fn memory_and_disk_stay_bounded_while_events_pour_in() {
     assert!(disk < 64 << 20, "{disk} bytes on disk for {sent} events");
 }
 
-#[test]
-fn a_stop_signal_ends_the_hub_without_an_error() {
-    let mut hub = Hub::start("stop");
+/// Tells the hub to stop, as systemd does, and waits for it.
+fn stop(hub: &mut Hub) {
     let pid = hub.child.id().to_string();
-    assert!(
-        Command::new("kill")
-            .args(["-TERM", &pid])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut kill = Command::new("kill");
+    assert!(kill.args(["-TERM", &pid]).status().unwrap().success());
     let deadline = Instant::now() + Duration::from_secs(10);
     let ended = loop {
         if let Some(s) = hub.child.try_wait().unwrap() {
@@ -296,6 +294,45 @@ fn a_stop_signal_ends_the_hub_without_an_error() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(ended.success(), "{ended}");
+}
+
+#[test]
+fn a_stop_signal_ends_the_hub_without_an_error() {
+    stop(&mut Hub::start("stop"));
+}
+
+/// The thread that sends a message waits for the other side for up to a
+/// minute; the hub does not wait for that thread.
+#[test]
+fn a_stop_signal_ends_the_hub_while_a_message_is_not_taken() {
+    let mut hub = Hub::start("stop-sending");
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = silent.local_addr().unwrap();
+    let (tell, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut c, _) = silent.accept().unwrap();
+        assert!(c.read(&mut [0; 64]).unwrap() > 0);
+        // Kept open, and never answered.
+        tell.send(c)
+    });
+    let ask = |method, body: &str| hub.ask_of("NotificationService", &hub.who, method, body);
+    let channel = format!(
+        r#"{{"channel":{{"name":"x","enabled":true,"webhook":{{"url":"http://{to}/"}}}}}}"#
+    );
+    let answer = ask("SetChannel", &channel);
+    let id = answer.split(r#""id":""#).nth(1).unwrap();
+    let id = id.split('"').next().unwrap();
+    let mut asking = hub.connect();
+    let body = format!(r#"{{"id":"{id}"}}"#);
+    let head = format!(
+        "POST /wardeon.v1.NotificationService/TestChannel HTTP/1.1\r\nhost: x\r\n{}\
+         content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        hub.who,
+        body.len()
+    );
+    asking.write_all(head.as_bytes()).unwrap();
+    let _open = asked.recv_timeout(Duration::from_secs(20)).unwrap();
+    stop(&mut hub);
 }
 
 /// What systemd is told, and what it hears in return when a setting cannot

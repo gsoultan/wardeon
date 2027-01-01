@@ -7,9 +7,10 @@ host.
 
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (80 come with it), alerts that show what
-they are based on, and a console for all of it. People sign in, each agent
-has a key of its own, and both can use TLS. The hub and the agents update
+TalusDB, detection with Sigma rules (82 come with it), alerts that show what
+they are based on and go to Telegram, email and webhooks, and a console for
+all of it. People sign in, each agent has a key of its own, and both can use
+TLS. The hub and the agents update
 themselves from signed releases.
 
 ## Parts
@@ -66,6 +67,51 @@ recovery codes sets up a new second factor after
 
 `wardeon-hub --help` lists what else can be done from a shell.
 
+## Notifications
+
+The Notifications page has new alerts sent to a Telegram chat, by email or to
+a webhook, each from the severity you choose. For Telegram, write to
+[@BotFather](https://t.me/BotFather) to make a bot, add it to a group or write
+to it, and the page finds the chat. For email, give your provider's SMTP
+server; many want an app password. A test shows at once whether it works.
+
+A webhook gets each alert as JSON, signed as
+[Standard Webhooks](https://www.standardwebhooks.com) says, whose libraries
+check it in most languages. The key for that is shown once, when the webhook
+is added. The body looks like this:
+
+```json
+{
+  "type": "alert.opened",
+  "timestamp": "2026-12-29T14:03:09Z",
+  "data": {
+    "id": "1885919459049947136",
+    "severity": "high",
+    "severity_number": 4,
+    "title": "SSH password guessing",
+    "description": "…",
+    "rule_id": "…",
+    "tags": ["attack.credential-access", "attack.t1110"],
+    "about": [{ "name": "source.ip", "value": "203.0.113.7" }],
+    "about_many": false,
+    "hosts": ["web-01"],
+    "source": "sshd",
+    "message": "Failed password for root from 203.0.113.7 port 52222 ssh2",
+    "matched": [{ "field": "message", "value": "…", "test": "…" }],
+    "events": 10,
+    "opened": "2026-12-29T14:03:09Z",
+    "first_event": "2026-12-29T14:02:58Z",
+    "last_event": "2026-12-29T14:03:09Z",
+    "url": "https://wardeon.example.com/alerts/1885919459049947136"
+  }
+}
+```
+
+What is in `message`, `about` and `matched` was written by whoever caused the
+event. While a server is away the hub waits, for up to a day.
+[ADR 0013](doc/adr/0013-new-alerts-are-sent-to-people-and-programs.md) says
+how it works.
+
 ## Updates
 
 The hub looks for a new version once a day and raises an alert when one is
@@ -109,6 +155,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
 | `WARDEON_HUB_UPDATES` | `tell` | `tell` looks for a new version once a day and raises an alert, `install` also installs it, on the agents too, and `off` never looks |
 | `WARDEON_HUB_UPDATES_FROM` | the releases on GitHub | Where it looks: a folder on a web server with the files of a release |
+| `WARDEON_HUB_TELEGRAM` | `https://api.telegram.org` | Where Telegram's bot API answers, if you run a server of your own for it |
 
 An agent calls every minute, whether it has something to send or not. One that
 has not for three minutes raises an alert, and so does its return.

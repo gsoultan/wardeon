@@ -95,6 +95,9 @@ pub struct Alerts {
     /// The latest `updated` time given, so that no two are equal and a page
     /// can end between any two alerts.
     last_updated: i64,
+    /// The most severe that opened since [`Alerts::opened`] was called, as a
+    /// number; 0 if none did.
+    opened: i32,
 }
 
 struct Open {
@@ -208,6 +211,7 @@ impl Alerts {
             if !many || !self.open.contains_key(&self.key) {
                 self.last_id = next_id(self.last_id, at.now, 1);
                 let alert = new_alert(at, m, self.last_id, many, scratch);
+                self.opened = self.opened.max(rank(alert.severity));
                 self.insert(Open {
                     alert,
                     rule: m.rule,
@@ -272,6 +276,18 @@ impl Alerts {
         }
     }
 
+    /// The most severe alert that opened since this was last called, as a
+    /// number; 0 if none did. For once they are stored.
+    pub fn opened(&mut self) -> i32 {
+        std::mem::take(&mut self.opened)
+    }
+
+    /// The highest id of an alert that is open or opened since the hub
+    /// started.
+    pub fn last_id(&self) -> u64 {
+        self.last_id
+    }
+
     /// The `limit` most recently active open alerts, and the ids of all
     /// open ones.
     fn newest(&self, q: &List) -> (Vec<pb::Alert>, HashSet<u64>) {
@@ -307,7 +323,8 @@ pub fn next_id(last: u64, now: i64, n: u64) -> u64 {
     last.max((ms << 20).saturating_sub(1)).saturating_add(n)
 }
 
-fn rank(s: pb::Severity) -> i32 {
+/// A severity as a number, which grows with it.
+pub fn rank(s: pb::Severity) -> i32 {
     s as i32
 }
 
@@ -518,6 +535,89 @@ pub fn get(
     Ok(found)
 }
 
+/// The id of an alert that opens at `now`, or one before the first.
+pub fn id_at(now: i64) -> u64 {
+    next_id(0, now, 0)
+}
+
+/// How far back [`since`] looks, and the most alerts it counts.
+const NEWS: i64 = 24 * 3600 * 1_000_000_000;
+const MAX_NEWS: usize = 20_000;
+
+/// Which of the alerts [`since`] finds it gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// The most severe, and of those the latest.
+    Worst(usize),
+    /// The first.
+    First(usize),
+}
+
+/// Alerts that opened after another one.
+#[derive(Default)]
+pub struct News {
+    pub alerts: Vec<pb::Alert>,
+    /// How many there are, those left out included.
+    pub total: usize,
+    /// The highest id among all of them.
+    pub last: u64,
+}
+
+/// The stored alerts that opened after the one called `id`, today or
+/// yesterday, and are at least this severe.
+///
+/// # Errors
+/// If the store cannot be read.
+pub fn since(db: &Talus, id: u64, min: pb::Severity, now: i64, pick: Pick) -> talus::Result<News> {
+    let opened = i64::try_from((id >> 20).saturating_mul(1_000_000)).unwrap_or(i64::MAX);
+    // The clock may have been set back since. No alert is stored with a time
+    // before the one its number was made of, for both only ever grow.
+    let from = opened.min(now).max(now.saturating_sub(NEWS)).max(0);
+    let severe = severity_at_least(u8::try_from(rank(min)).unwrap_or(0));
+    let newer = field(ID).gt(i64::try_from(id).unwrap_or(i64::MAX));
+    let filter = severe.and(newer);
+    let query = Query::range(u64::try_from(from).unwrap_or(0), u64::MAX)
+        .filter(&filter)
+        .newest_first();
+    let mut news = News::default();
+    let mut seen = HashSet::new();
+    db.scan(&query, &mut db.scanner(), |row| {
+        // The first version met is the newest.
+        if let Ok(a) = pb::Alert::decode(row.body)
+            && seen.insert(a.id)
+        {
+            news.last = news.last.max(a.id);
+            keep(&mut news.alerts, a, pick);
+        }
+        seen.len() < MAX_NEWS
+    })?;
+    news.total = seen.len();
+    match pick {
+        Pick::Worst(_) => news
+            .alerts
+            .sort_by_key(|a| std::cmp::Reverse((rank(a.severity), a.id))),
+        Pick::First(_) => news.alerts.sort_by_key(|a| a.id),
+    }
+    Ok(news)
+}
+
+/// Adds `a` to `to` if it is one of those picked, for the one it is picked
+/// over.
+fn keep(to: &mut Vec<pb::Alert>, a: pb::Alert, pick: Pick) {
+    let worth = |a: &pb::Alert| match pick {
+        Pick::Worst(_) => (rank(a.severity), a.id),
+        Pick::First(_) => (0, u64::MAX - a.id),
+    };
+    let (Pick::Worst(most) | Pick::First(most)) = pick;
+    if to.len() < most {
+        to.push(a);
+    } else if let Some(least) = to.iter_mut().min_by_key(|b| worth(b))
+        && worth(least) < worth(&a)
+    {
+        *least = a;
+    }
+}
+
 /// Locks the open alerts. A panic aborts the hub, so the lock is never
 /// left poisoned outside a test.
 pub fn lock(m: &std::sync::Mutex<Alerts>) -> std::sync::MutexGuard<'_, Alerts> {
@@ -652,6 +752,83 @@ mod tests {
         assert_eq!(ids, (991..=1000).collect::<Vec<_>>());
         // 1000 events, stored at 1, 2, 4, ... 512; and the other alert.
         assert_eq!(w.rows(), 11);
+    }
+
+    #[test]
+    fn what_opened_since_another_alert_is_found_once_and_the_worst_first() {
+        let mut w = World::new();
+        let ip = |n: i64| format!("10.0.0.{n}");
+        for n in 0..5 {
+            w.event("failed", &ip(n), NOW + n * MIN);
+        }
+        assert_eq!(lock(&w.open).opened(), rank(pb::Severity::Medium));
+        assert_eq!(lock(&w.open).opened(), 0, "told once");
+        let end = NOW + 10 * MIN;
+        w.event("loud", "x", NOW + 4 * MIN + 1);
+        // More of the same is no new alert, though it is a new version.
+        w.event("failed", &ip(1), NOW + 5 * MIN);
+        assert_eq!(lock(&w.open).opened(), rank(pb::Severity::Critical));
+        let names = |n: &News| -> Vec<String> {
+            let about = |a: &pb::Alert| a.about.first().map(|f| f.value.clone());
+            let all = n.alerts.iter();
+            all.map(|a| about(a).filter(|v| !v.is_empty()).unwrap_or("loud".into()))
+                .collect()
+        };
+        let since = |id, min, now, pick| since(&w.db, id, min, now, pick).unwrap();
+        let any = pb::Severity::Info;
+        let all = since(0, any, end, Pick::First(9));
+        assert_eq!(
+            names(&all),
+            [
+                "10.0.0.0", "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "loud"
+            ]
+        );
+        assert_eq!(all.alerts.get(1).map(|a| a.count), Some(2), "as it is now");
+        let ids: Vec<u64> = all.alerts.iter().map(|a| a.id).collect();
+        assert_eq!((all.total, Some(&all.last)), (6, ids.last()));
+        // The first ones, of those after the second.
+        let second = *ids.get(1).unwrap();
+        let some = since(second, any, end, Pick::First(2));
+        assert_eq!(names(&some), ["10.0.0.2", "10.0.0.3"]);
+        assert_eq!((some.total, some.last), (4, all.last));
+        let worst = since(second, any, end, Pick::Worst(3));
+        assert_eq!(names(&worst), ["loud", "10.0.0.4", "10.0.0.3"]);
+        assert_eq!((worst.total, worst.last), (4, all.last));
+        let severe = since(0, pb::Severity::High, end, Pick::Worst(3));
+        assert_eq!((names(&severe), severe.total), (vec!["loud".into()], 1));
+        let none = since(all.last, any, end, Pick::Worst(3));
+        assert_eq!((none.alerts.len(), none.total, none.last), (0, 0, 0));
+        // What is older than a day is no news.
+        let late = since(0, any, NOW + 24 * 60 * MIN + 2 * MIN, Pick::First(9));
+        assert_eq!(late.total, 5, "0.1 was active at the fifth minute");
+    }
+
+    #[test]
+    fn what_opens_after_the_clock_was_set_back_is_found() {
+        let mut w = World::new();
+        w.event("failed", "a", NOW);
+        let told = lock(&w.open).last_id();
+        // As after a restart, with a clock that is an hour behind.
+        let before = NOW - 60 * MIN;
+        w.open = Mutex::new(Alerts::load(&w.db, &w.rules, before).unwrap());
+        assert_eq!(lock(&w.open).last_id(), told);
+        w.event("failed", "b", before);
+        let all = since(&w.db, told, pb::Severity::Info, before, Pick::First(9)).unwrap();
+        assert_eq!(all.total, 1);
+        assert!(all.last > told && id_at(before) < told);
+        // And after one with no alert to go by.
+        w.open = Mutex::default();
+        w.event("failed", "c", before - 60 * MIN);
+        let from = id_at(before - 60 * MIN);
+        let all = since(&w.db, from, pb::Severity::Info, before, Pick::First(9)).unwrap();
+        assert_eq!(all.total, 3);
+        // Set back by a little, and asked once it is as late again as it was.
+        let mut w = World::new();
+        w.event("failed", "a", NOW);
+        let told = lock(&w.open).last_id();
+        w.event("failed", "b", NOW - 5 * MIN);
+        let all = since(&w.db, told, pb::Severity::Info, NOW + MIN, Pick::First(9)).unwrap();
+        assert_eq!(all.total, 1);
     }
 
     #[test]

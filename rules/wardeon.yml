@@ -660,6 +660,79 @@ wardeon:
         message: 'The agent web-01 was not updated'
         fields: {event.action: agent-update-failed, host.name: web-01}
 ---
+title: Where alerts are sent was changed
+id: 5b0c0d5e-6f43-4a43-9d0f-3b8f2f0f5a61
+status: stable
+level: medium
+description: >-
+  An administrator added, changed or removed a channel that tells people or
+  programs of new alerts. Whoever takes over an account may do so to keep an
+  attack quiet, or to read along. If fewer alerts go to where a channel led
+  before, those who read them there were told so.
+tags: [attack.defense-evasion, attack.t1562.006]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action:
+      - channel-added
+      - channel-changed
+      - channel-removed
+  condition: selection
+falsepositives:
+  - Somebody set up or changed where alerts go.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit changed the channel "On call" for alerts: it is off'
+        fields: {event.action: channel-changed, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit removed the channel "On call" for alerts'
+        fields: {event.action: channel-removed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'Alerts are sent through the channel "On call" again'
+        fields: {event.action: channel-working}
+      - source: not-wardeon
+        message: 'gembit removed the channel "On call" for alerts'
+        fields: {event.action: channel-removed, user.name: gembit}
+---
+title: Alerts cannot be sent
+id: 0e3f1f0a-2b57-4c5d-8a55-7c1f0f6f2d93
+status: stable
+level: high
+description: >-
+  A channel that tells people or programs of new alerts failed several times
+  in a row. The message says why. The hub goes on trying, and what waits is
+  sent once it works again, but nothing older than a day. Until then nobody
+  hears of new alerts through this channel.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: channel-failing
+  condition: selection
+falsepositives:
+  - The other side is down or was changed, such as a bot's token or a mailbox's password.
+wardeon:
+  group-by: [wardeon.channel]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Alerts cannot be sent through the channel "On call": Telegram says "Unauthorized"'
+        fields: {event.action: channel-failing, wardeon.channel: On call}
+    benign:
+      - source: wardeon.hub
+        message: 'Alerts are sent through the channel "On call" again'
+        fields: {event.action: channel-working, wardeon.channel: On call}
+      - source: not-wardeon
+        message: 'Alerts cannot be sent through the channel "On call"'
+        fields: {event.action: channel-failing, wardeon.channel: On call}
+---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100
 status: stable

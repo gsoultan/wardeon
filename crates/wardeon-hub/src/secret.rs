@@ -165,6 +165,19 @@ impl std::fmt::Display for Password {
     }
 }
 
+/// `bytes` in base64, with the padding.
+pub fn base64(bytes: &[u8]) -> String {
+    let mut out = Vec::new();
+    kinetio_http::codec::ws::base64_encode(&mut out, bytes);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The bytes that `text` is the base64 of.
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    kinetio_http::protobuf::json::decode_base64(text.as_bytes(), &mut out).then_some(out)
+}
+
 /// `bytes` in hexadecimal.
 pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
