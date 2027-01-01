@@ -209,6 +209,7 @@ pub async fn run(channel: Channel, sender: String, socket: PathBuf) {
                     None => std::future::pending().await,
                 }
             };
+            let called = Instant::now();
             let mut got: Option<Result<TakeActionsResponse, Status>> = None;
             kinetio::select! {
                 r = channel.unary(TAKE, &request) => { got = Some(r); },
@@ -237,6 +238,11 @@ pub async fn run(channel: Channel, sender: String, socket: PathBuf) {
                 }
                 Some(Err(e)) => {
                     let older = e.code() == Code::Unimplemented;
+                    // A proxy that gives up on a call that waits is no hub
+                    // that is away.
+                    if called.elapsed() >= RETRY_MAX {
+                        wait = RETRY_MIN;
+                    }
                     // Whoever sends the events says that the hub is away.
                     kinetio::time::sleep(if older { LATER } else { wait }).await;
                     wait = (wait * 2).min(RETRY_MAX);

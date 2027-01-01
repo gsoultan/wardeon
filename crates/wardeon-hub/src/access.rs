@@ -98,6 +98,7 @@ pub fn need(service: &str, method: &str) -> Need {
         ) => Need::Begun,
         ("wardeon.v1.IngestService", "Push")
         | ("wardeon.v1.InventoryService", "ReportInventory")
+        | ("wardeon.v1.ResponseService", "TakeActions")
         | ("wardeon.v1.PackageService", "GetOffer" | "ReadPackage") => Need::Key,
         ("wardeon.v1.AccessService", "ChangePassword" | "NewRecoveryCodes")
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
@@ -106,6 +107,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.ConfigurationService", "ListChecks" | "GetCheck" | "ListCheckedHosts")
         | ("wardeon.v1.DeviceService", "ListDevices")
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
+        | ("wardeon.v1.ResponseService", "ListActions" | "ListResponders")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | (
             "wardeon.v1.VulnerabilityService",
@@ -117,6 +119,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners")
         | ("wardeon.v1.InventoryService", "RefreshHost")
+        | ("wardeon.v1.ResponseService", "StartAction" | "EndAction")
         | ("wardeon.v1.VulnerabilityService", "CheckVulnerabilities") => Need::Role(Role::Analyst),
         _ => Need::Role(Role::Admin),
     }
