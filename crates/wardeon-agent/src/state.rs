@@ -12,11 +12,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use wardeon_agent::tail::Position;
+use wardeon_agent::winlog::Place;
+use wardeon_agent::{os, say};
 
 pub struct State {
     path: Option<PathBuf>,
     files: Vec<(PathBuf, Position)>,
     cursor: Option<String>,
+    /// The logs of Windows.
+    logs: Vec<(String, Place)>,
     buf: String,
     warned: bool,
 }
@@ -29,6 +33,7 @@ impl State {
             path: path.map(Path::to_path_buf),
             files: Vec::new(),
             cursor: None,
+            logs: Vec::new(),
             buf: String::new(),
             warned: false,
         };
@@ -55,6 +60,14 @@ impl State {
                         ));
                     }
                 }
+                Some("log") => {
+                    let mut parts = line.splitn(4, ' ').skip(1);
+                    let record = parts.next().and_then(|n| n.parse().ok());
+                    let time = parts.next().and_then(|n| n.parse().ok());
+                    if let (Some(record), Some(time), Some(name)) = (record, time, parts.next()) {
+                        s.logs.push((name.to_owned(), Place { record, time }));
+                    }
+                }
                 Some("journal") => s.cursor = line.strip_prefix("journal ").map(str::to_owned),
                 _ => {}
             }
@@ -75,6 +88,21 @@ impl State {
         self.cursor.as_deref().filter(|c| !c.is_empty())
     }
 
+    /// The saved place in the log `name`, if any.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn log(&self, name: &str) -> Option<Place> {
+        let mut all = self.logs.iter();
+        all.find(|(n, _)| n == name).map(|(_, place)| *place)
+    }
+
+    /// The hub has taken a batch in which the log `name` ended at `place`.
+    pub fn took_log(&mut self, name: &str, place: Place) {
+        match self.logs.iter_mut().find(|(n, _)| n == name) {
+            Some((_, saved)) => *saved = place,
+            None => self.logs.push((name.to_owned(), place)),
+        }
+    }
+
     /// The hub has taken a batch that ended at these positions, for
     /// [`save`](Self::save). Positions a batch did not cover keep their
     /// earlier value.
@@ -93,10 +121,11 @@ impl State {
         }
     }
 
-    /// Writes the positions of what the hub has taken.
-    pub fn save(&mut self) {
+    /// Writes the positions of what the hub has taken. Says whether that is
+    /// done, or to be tried again.
+    pub fn save(&mut self) -> bool {
         let Some(path) = self.path.as_deref() else {
-            return;
+            return true;
         };
         use std::fmt::Write as _;
         self.buf.clear();
@@ -113,19 +142,25 @@ impl State {
         if let Some(c) = self.cursor.as_deref().filter(|c| !c.is_empty()) {
             let _ = writeln!(self.buf, "journal {c}");
         }
+        for (name, Place { record, time }) in &self.logs {
+            let _ = writeln!(self.buf, "log {record} {time} {name}");
+        }
         let tmp = path.with_extension("tmp");
-        let written = std::fs::File::create(&tmp)
-            .and_then(|mut f| f.write_all(self.buf.as_bytes()))
-            .and_then(|()| std::fs::rename(&tmp, path));
-        if let Err(e) = written
-            && !self.warned
-        {
-            eprintln!(
-                "wardeon-agent: cannot save positions to {}: {e}; a restart will begin from WARDEON_AGENT_START",
+        let written = std::fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(self.buf.as_bytes())?;
+            os::replace(f, &tmp, path)
+        });
+        let Err(e) = written else {
+            return true;
+        };
+        if !self.warned {
+            say!(
+                "cannot save positions to {}: {e}; a restart will begin from WARDEON_AGENT_START",
                 path.display()
             );
             self.warned = true;
         }
+        false
     }
 }
 
@@ -146,11 +181,21 @@ mod tests {
         };
         let mut s = State::load(Some(&file));
         s.took(std::slice::from_ref(&log), &[Some(pos)], "s=abc;i=9");
+        let defender = "Microsoft-Windows-Windows Defender/Operational";
+        let place = |record| Place { record, time: 5 };
+        s.took_log(defender, place(6));
+        s.took_log("System", place(1));
+        s.took_log(defender, place(7));
         assert_eq!(State::load(Some(&file)).file(&log), None, "not saved yet");
-        s.save();
+        assert!(s.save());
         let again = State::load(Some(&file));
         assert_eq!(again.file(&log), Some(pos));
         assert_eq!(again.cursor(), Some("s=abc;i=9"));
+        assert_eq!(again.log(defender), Some(place(7)));
+        assert_eq!(again.log("System"), Some(place(1)));
+        assert_eq!(again.log("Security"), None);
+        let mut nowhere = State::load(Some(&dir.join("none").join("positions")));
+        assert!(!nowhere.save(), "there is no such folder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

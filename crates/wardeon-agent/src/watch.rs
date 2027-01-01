@@ -12,6 +12,10 @@
 //! and neither is a folder that does not exist yet. So the agent also calls
 //! [`Watch::look`] every [`LOOK_EVERY`], which reads every file and watches
 //! what is at each path by then.
+//!
+//! On Windows nothing is reported of a file that somebody has open and writes
+//! to, which is what a log is. There the agent asks each open file how long it
+//! is, up to ten times a second ([`Tail::changed`](crate::tail::Tail::changed)).
 
 use std::future::Future;
 use std::io;
@@ -51,7 +55,8 @@ impl Watch {
     pub fn new(paths: &[PathBuf]) -> Watch {
         let (watcher, refused) = match Watcher::new() {
             Ok(w) => (Some(w), None),
-            Err(e) => (None, Some(e.kind())),
+            // Nobody misses it with nothing to watch.
+            Err(e) => (None, (!paths.is_empty()).then_some(e.kind())),
         };
         let mut watch = Watch {
             watcher,
@@ -208,7 +213,23 @@ async fn now<F: Future>(f: F) -> Option<F::Output> {
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Windows says that a file was written to once whoever does that closes
+    /// it, and nobody closes a log.
+    #[test]
+    fn files_are_looked_at_and_nothing_is_if_there_are_none() {
+        let mut w = Watch::new(&["C:\\a.log".into()]);
+        assert_eq!(w.refused(), Some(io::ErrorKind::Unsupported));
+        w.look();
+        assert!(w.refused().is_some() && w.take(0) && !w.take(0));
+        assert_eq!(Watch::new(&[]).refused(), None);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;

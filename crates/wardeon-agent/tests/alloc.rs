@@ -3,7 +3,7 @@
 
 //! Once warm, reading a line from a file or the journal and adding it to a
 //! batch allocates nothing, and neither does finding out how a file changed
-//! and saying so. Counted with a global allocator, which is the only unsafe
+//! and saying so, or that nothing in the registry has. Counted with a global allocator, which is the only unsafe
 //! code in the workspace and exists only in this test.
 
 #![allow(
@@ -21,8 +21,13 @@ use std::path::{Path, PathBuf};
 
 use wardeon_agent::integrity::{Checker, Host, Scope};
 use wardeon_agent::journal::Reader;
+#[cfg(windows)]
+use wardeon_agent::registry::ThisHost;
+use wardeon_agent::registry::{self, USUAL};
 use wardeon_agent::tail::{Start, Tail};
+#[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
+use wardeon_agent::winlog;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 
@@ -93,6 +98,7 @@ fn following_a_file_allocates_nothing_per_line() {
             file.write_all(line).unwrap();
         }
         ON.set(true);
+        assert!(tail.changed());
         batch.clear("web-01");
         tail.poll(|l, cut| {
             wardeon_agent::line::build(&mut event, "web-01", &label, l, cut);
@@ -107,6 +113,8 @@ fn following_a_file_allocates_nothing_per_line() {
     assert_eq!(lines, 105 * 100);
 }
 
+/// Elsewhere it asks each file how long it is, which is in the test above.
+#[cfg(target_os = "linux")]
 #[test]
 fn waiting_for_a_line_allocates_nothing() {
     let dir = std::env::temp_dir().join(format!("wardeon-alloc-watch-{}", std::process::id()));
@@ -163,14 +171,60 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     assert_eq!(entries, 105 * 90);
 }
 
+#[test]
+fn reading_an_event_of_windows_allocates_nothing() {
+    let xml = |id: u32, data: &str| {
+        format!(
+            "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>\
+             <Provider Name='Microsoft-Windows-Security-Auditing'/><EventID>{id}</EventID>\
+             <Level>0</Level><Keywords>0x8020000000000000</Keywords>\
+             <TimeCreated SystemTime='2026-12-29T12:00:01.1234567Z'/>\
+             <EventRecordID>229977</EventRecordID><Channel>Security</Channel>\
+             <Computer>dc01.corp.local</Computer><Security/></System>\
+             <EventData>{data}</EventData></Event>"
+        )
+    };
+    let events = [
+        xml(
+            4688,
+            "<Data Name='SubjectUserName'>eve</Data><Data Name='NewProcessId'>0x1f0c</Data>\
+             <Data Name='NewProcessName'>C:\\Windows\\System32\\cmd.exe</Data>\
+             <Data Name='CommandLine'>cmd /c &quot;whoami &amp; hostname&quot;</Data>",
+        ),
+        xml(
+            4625,
+            "<Data Name='TargetUserName'>eve</Data><Data Name='IpAddress'>203.0.113.7</Data>\
+             <Data Name='SubStatus'>0xc000006a</Data><Data Name='LogonType'>3</Data>",
+        ),
+        // One with no sentence, and one with values that have no name.
+        xml(1, "<Data Name='A'>1</Data><Data Name='B'>2</Data>"),
+        xml(2, "<Data>one</Data><Data>two</Data>"),
+    ];
+    let mut reader = winlog::Reader::new(Limits::DEFAULT);
+    let mut batch = Batch::new();
+    let mut read = 0usize;
+    let n = allocs(|_| {
+        batch.clear("dc01");
+        for xml in &events {
+            let (event, _) = reader.read(xml).unwrap();
+            batch.push(event);
+            read += 1;
+        }
+    });
+    assert_eq!(n, 0, "reading events allocated {n} times");
+    assert_eq!(read, 105 * events.len());
+}
+
 /// Puts what a [`Checker`] says into a batch.
-struct Told(Batch, usize);
+struct Told(Batch, Vec<String>);
 
 impl Host for Told {
     fn watch(&mut self, _: &Path) {}
     fn send(&mut self, event: &Event) {
         self.0.push(event);
-        self.1 += 1;
+        ON.set(false);
+        self.1.push(event.message().to_owned());
+        ON.set(true);
     }
     fn rest(&mut self) {}
 }
@@ -179,18 +233,20 @@ impl Host for Told {
 fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
     let dir = std::env::temp_dir().join(format!("wardeon-alloc-files-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    let files = ["passwd", "group"].map(|f| dir.join(f));
-    for f in &files {
-        std::fs::write(f, "root").unwrap();
-    }
     let scope = Scope {
         paths: vec![dir.clone()],
         skip: vec![PathBuf::from("/etc/mtab")],
-    };
+    }
+    .by_real_names();
+    // By the name it has there: a test's folder may be given by a short one.
+    let files = ["passwd", "group"].map(|f| scope.paths[0].join(f));
+    for f in &files {
+        std::fs::write(f, "root").unwrap();
+    }
     let mut checker = Checker::new("web-01", scope, None).unwrap();
-    let mut told = Told(Batch::new(), 0);
+    let mut told = Told(Batch::new(), Vec::new());
     checker.scan(&mut told);
-    told.1 = 0;
+    told.1.clear();
     let n = allocs(|i| {
         ON.set(false);
         std::fs::write(&files[0], b"x".repeat(i * 1000)).unwrap();
@@ -202,5 +258,71 @@ fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(n, 0, "looking at files allocated {n} times");
-    assert_eq!(told.1, 105);
+    assert!(
+        told.1.iter().all(|m| m.contains("passwd was changed")),
+        "{:?}",
+        told.1
+    );
+    assert_eq!(told.1.len(), 105, "{:?}", told.1);
+}
+
+/// A registry with some services in it that never change.
+#[cfg(not(windows))]
+#[derive(Default)]
+struct ThisHost(String);
+
+#[cfg(not(windows))]
+impl registry::Source for ThisHost {
+    fn keys(&mut self, key: &str, each: &mut registry::EachKey<'_>) -> std::io::Result<()> {
+        use std::fmt::Write as _;
+        if key == "HKU" {
+            each("S-1-5-21-1-2-3-1001");
+        } else if key.ends_with("Services") {
+            for i in 0..500 {
+                self.0.clear();
+                write!(self.0, "service {i}").unwrap();
+                each(&self.0);
+            }
+        }
+        Ok(())
+    }
+
+    fn values(
+        &mut self,
+        _: &str,
+        names: &[String],
+        each: &mut registry::EachValue<'_>,
+    ) -> std::io::Result<()> {
+        for name in names {
+            each(name, 1, b"C\0:\0", 4);
+            each("number", 4, &[1, 2, 3, 4], 4);
+            each("binary", 3, &[0; 100], 100);
+        }
+        Ok(())
+    }
+}
+
+/// Programs write to the registry all the time, and then it is looked at.
+#[test]
+fn looking_at_a_registry_that_is_what_it_was_allocates_nothing() {
+    let scope = registry::Scope {
+        paths: USUAL.iter().map(|p| p.parse().unwrap()).collect(),
+        skip: Vec::new(),
+    };
+    let mut checker = registry::Checker::new("web-01", scope, None).unwrap();
+    let (mut host, mut told) = (ThisHost::default(), 0);
+    // On a real host something may change meanwhile, and not each time.
+    let each = (0..20).map(|_| {
+        ALLOCS.set(0);
+        ON.set(true);
+        for area in registry::Area::ALL {
+            checker.look(area, &mut host, &mut |_| told += 1);
+        }
+        ON.set(false);
+        ALLOCS.get()
+    });
+    let least = each.min().unwrap();
+    println!("{} values, {told} told, {least} allocations", checker.len());
+    assert_eq!(least, 0);
+    assert!(checker.len() > if cfg!(windows) { 20 } else { 1000 });
 }

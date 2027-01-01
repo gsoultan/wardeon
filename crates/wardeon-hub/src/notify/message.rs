@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use kinetio_http::json::{ObjectWriter, ToJson};
 use wardeon_core::ecs;
+use wardeon_core::time::{Civil, Time};
 
 use super::channel::{Channel, Severity};
 use crate::alerts::{News, rank};
@@ -136,44 +137,18 @@ fn quoted(text: &str, most: usize) -> String {
         .replace("www.", "www[.]")
 }
 
-/// The time `nanos` since 1970 as year, month, day, hour, minute, second.
-fn civil(nanos: i64) -> (i64, i64, i64, i64, i64, i64) {
-    let secs = nanos.div_euclid(1_000_000_000);
-    let (days, of_day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Years that begin in March, in eras of 400 (Howard Hinnant's
-    // civil_from_days).
-    let z = days + 719_468;
-    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (
-        year,
-        month,
-        doy - (153 * mp + 2) / 5 + 1,
-        of_day / 3600,
-        of_day / 60 % 60,
-        of_day % 60,
-    )
-}
-
 /// Such as `29 Dec 2026, 14:03 UTC`.
 fn when(nanos: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (y, m, d, h, min, _) = civil(nanos);
-    let month = usize::try_from(m - 1).ok().and_then(|m| MONTHS.get(m));
+    let t = Civil::of(nanos);
+    let month = usize::try_from(t.month - 1)
+        .ok()
+        .and_then(|m| MONTHS.get(m));
     let month = month.copied().unwrap_or_default();
-    format!("{d} {month} {y}, {h:02}:{min:02} UTC")
-}
-
-/// Such as `2026-12-29T14:03:09Z`.
-fn iso(nanos: i64) -> String {
-    let (y, m, d, h, min, s) = civil(nanos);
-    format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")
+    let (day, year, hour, minute) = (t.day, t.year, t.hour, t.minute);
+    format!("{day} {month} {year}, {hour:02}:{minute:02} UTC")
 }
 
 /// When `a` was opened, which its number says.
@@ -405,9 +380,9 @@ impl ToJson for Body<'_> {
             .map(|m| Named([("field", &m.field), ("value", &m.value), ("test", &m.test)]));
         o.field("matched", &why.collect::<Vec<_>>());
         o.field("events", &a.count);
-        o.field("opened", &iso(opened(a)));
-        o.field("first_event", &iso(a.first_unix_nanos));
-        o.field("last_event", &iso(a.last_unix_nanos));
+        o.field("opened", &Time(opened(a)).to_string());
+        o.field("first_event", &Time(a.first_unix_nanos).to_string());
+        o.field("last_event", &Time(a.last_unix_nanos).to_string());
         o.field("url", &link(c, Some(a)));
         o.end();
     }
@@ -431,7 +406,7 @@ fn payload(kind: &str, at: i64, data: &impl ToJson) -> Vec<u8> {
     let mut out = Vec::new();
     let mut o = ObjectWriter::new(&mut out);
     o.field("type", kind);
-    o.field("timestamp", &iso(at));
+    o.field("timestamp", &Time(at).to_string());
     o.field("data", data);
     o.end();
     out
@@ -716,19 +691,9 @@ mod tests {
     }
 
     #[test]
-    fn times_are_right_in_every_kind_of_year() {
-        for (secs, text) in [
-            (0, "1970-01-01T00:00:00Z"),
-            (951_782_399, "2000-02-28T23:59:59Z"),
-            (951_782_400, "2000-02-29T00:00:00Z"),
-            (1_798_552_989, "2026-12-29T14:03:09Z"),
-            (1_830_297_599, "2027-12-31T23:59:59Z"),
-            (4_107_542_400, "2100-03-01T00:00:00Z"),
-            (-1, "1969-12-31T23:59:59Z"),
-        ] {
-            assert_eq!(iso(secs * SEC), text);
-        }
+    fn a_time_is_said_as_people_say_it() {
         assert_eq!(when(1_830_297_599 * SEC), "31 Dec 2027, 23:59 UTC");
+        assert_eq!(when(0), "1 Jan 1970, 00:00 UTC");
     }
 
     #[test]

@@ -731,6 +731,7 @@ dependencies = [
  "kinetio-http",
  "wardeon-core",
  "wardeon-update",
+ "wardeon-windows",
 ]
 
 [[package]]
@@ -771,6 +772,13 @@ name = "wardeon-update"
 version = "0.0.1"
 dependencies = [
  "aws-lc-rs",
+]
+
+[[package]]
+name = "wardeon-windows"
+version = "0.0.1"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -88,7 +88,7 @@ impl<R: BufRead> Reader<R> {
                     continue;
                 }
                 if !self.has_identifier && !self.comm.is_empty() {
-                    self.event.set_source(allowed(&self.comm));
+                    self.event.set_source(source::allowed(&self.comm));
                 }
                 return Ok(Some((&self.event, &self.cursor)));
             }
@@ -224,7 +224,7 @@ fn apply(
         }
         b"SYSLOG_IDENTIFIER" => {
             *has_identifier = true;
-            event.set_source(allowed(text));
+            event.set_source(source::allowed(text));
         }
         b"_COMM" => {
             comm.clear();
@@ -242,16 +242,6 @@ fn apply(
                 event.push_field(ecs_name, text);
             }
         }
-    }
-}
-
-/// The source for a program that calls itself `name`, which it chose: any
-/// but one of Wardeon's own.
-fn allowed(name: &str) -> &str {
-    if source::is_ours(name) {
-        source::FORGED
-    } else {
-        name
     }
 }
 

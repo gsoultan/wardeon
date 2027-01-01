@@ -6,7 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
 use super::*;
@@ -51,9 +53,10 @@ impl World {
         let scope = Scope {
             paths: vec![dir.join("etc"), dir.join("home/*/.ssh")],
             skip: vec![dir.join("etc/skipped")],
-        };
+        }
+        .by_real_names();
         World {
-            dir,
+            dir: os::whole(&dir),
             scope,
             heard: Heard::default(),
         }
@@ -84,13 +87,15 @@ impl World {
     /// What was said since the last time: the action, the path from this
     /// folder on, and what changed.
     fn said(&mut self) -> Vec<String> {
-        let dir = format!("{}/", self.dir.display());
+        // With the same slashes on every system.
+        let dir = format!("{}/", self.dir.display()).replace('\\', "/");
         let events = std::mem::take(&mut self.heard.events);
         let line = |e: &Event| {
             assert_eq!(e.source(), "wardeon.integrity");
             assert_eq!(e.field("host.name"), Some("web-01"));
             let f = |n| e.field(n).unwrap_or_default();
-            let path = f("file.path").trim_start_matches(&dir);
+            let path = f("file.path").replace('\\', "/");
+            let path = path.trim_start_matches(&dir);
             let line = [f("event.action"), path, f("file.changed")].join(" ");
             line.trim_end().to_owned()
         };
@@ -98,11 +103,18 @@ impl World {
     }
 }
 
+/// What is at `path`.
+#[cfg(unix)]
+fn look(path: &Path) -> Found {
+    Eyes::default().look(path).unwrap()
+}
+
 fn later() -> Instant {
     Instant::now() + Duration::from_secs(60)
 }
 
 /// What was said, in an order that does not depend on the file system.
+#[cfg(unix)]
 fn sorted(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_unstable();
     lines
@@ -122,7 +134,8 @@ fn the_first_look_says_that_it_began_and_not_every_file() {
     assert_eq!(e.field("event.action"), Some("baseline"));
     // etc, etc/passwd, etc/cron.d and etc/cron.d/backup.
     assert_eq!(e.field("file.count"), Some("4"));
-    assert!(e.message().contains("home/*/.ssh"), "{}", e.message());
+    let said = e.message().replace('\\', "/");
+    assert!(said.contains("home/*/.ssh"), "{said}");
     assert_eq!((w.heard.events.len(), c.len()), (1, 4));
     for d in ["etc", "etc/cron.d", "home", "home/eve", ""] {
         assert!(w.heard.watched.contains(&w.at(d)), "{d}");
@@ -132,6 +145,7 @@ fn the_first_look_says_that_it_began_and_not_every_file() {
     assert!(w.said().is_empty(), "nothing changed");
 }
 
+#[cfg(unix)]
 #[test]
 fn each_kind_of_change_is_told_once_and_says_what_is_different() {
     let mut w = World::new("kinds");
@@ -190,6 +204,7 @@ fn each_kind_of_change_is_told_once_and_says_what_is_different() {
 
 /// Reading all of a host takes minutes. What is told must not wait for it,
 /// and nothing that changes meanwhile may be taken for how it always was.
+#[cfg(unix)]
 #[test]
 fn what_changes_before_all_is_read_is_told() {
     let mut w = World::new("unread");
@@ -374,6 +389,7 @@ fn keys_put_in_a_new_home_are_found() {
 
 /// What cannot be read may well be there. A folder that is closed for a while
 /// must not make every file in it deleted and then new.
+#[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
     let mut w = World::new("closed");
@@ -410,6 +426,7 @@ fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
 
 /// Anybody can put a pipe in their own `.ssh`. Opening one waits for its
 /// other end, for ever if need be.
+#[cfg(unix)]
 #[test]
 fn a_pipe_does_not_hold_the_checker_and_a_large_file_is_read_in_turns() {
     let mut w = World::new("pipe");
@@ -422,7 +439,7 @@ fn a_pipe_does_not_hold_the_checker_and_a_large_file_is_read_in_turns() {
     assert_eq!(w.heard.events[0].field("file.type"), Some("other"));
     assert_eq!(w.said(), ["created etc/pipe"]);
     // As if it had been a file a moment ago.
-    let mut file = found(&fs::symlink_metadata(w.at("etc/passwd")).unwrap());
+    let mut file = look(&w.at("etc/passwd"));
     file.size = 1;
     // Lets it go on if it does wait, so that this test fails and ends.
     let pipe = w.at("etc/pipe");
@@ -452,6 +469,7 @@ fn a_pipe_does_not_hold_the_checker_and_a_large_file_is_read_in_turns() {
 /// The agent may read what a user may not. A user who puts a link in place
 /// of a file, or of the folder it is in, at just the right moment must not
 /// have it read something else in their name.
+#[cfg(unix)]
 #[test]
 fn a_file_swapped_for_a_link_is_not_read() {
     let mut w = World::new("swap");
@@ -462,7 +480,7 @@ fn a_file_swapped_for_a_link_is_not_read() {
     fs::write(w.at("root/key"), "secret").unwrap();
     let theirs = w.at("home/eve/.ssh/key");
     fs::write(&theirs, "public").unwrap();
-    let seen = found(&fs::symlink_metadata(&theirs).unwrap());
+    let seen = look(&theirs);
     assert!(c.hash(&theirs, &seen, &mut w.heard).is_some());
 
     fs::rename(&theirs, w.at("home/eve/key")).unwrap();
@@ -481,6 +499,7 @@ fn a_file_swapped_for_a_link_is_not_read() {
 /// A package is unpacked file by file next to the old ones and then renamed,
 /// which would be told as 300 changes for a package of 100 programs that are
 /// the same as before.
+#[cfg(unix)]
 #[test]
 fn a_package_being_installed_is_not_told_step_by_step() {
     let mut w = World::new("package");
@@ -523,6 +542,7 @@ fn a_package_being_installed_is_not_told_step_by_step() {
 
 /// A user who fills their own `.ssh` must not leave the agent without room,
 /// or time, for the rest of the host.
+#[cfg(unix)]
 #[test]
 fn a_user_can_only_blind_the_agent_to_their_own_files() {
     let mut w = World::new("user");
@@ -558,7 +578,7 @@ fn a_user_can_only_blind_the_agent_to_their_own_files() {
     }
     // One that grows while it is read ends there too.
     let growing = w.at("home/eve/.ssh/x");
-    let mut seen = found(&fs::symlink_metadata(&growing).unwrap());
+    let mut seen = look(&growing);
     seen.size = 1;
     assert_eq!(c.hash(&growing, &seen, &mut w.heard), None);
 }
@@ -597,19 +617,99 @@ fn more_changes_than_are_kept_apart_are_all_saved() {
     assert_eq!((w.said(), c.len()), (vec![], MAX_TOUCHED + 14));
 }
 
+#[cfg(windows)]
 #[test]
-fn a_time_is_written_as_a_date() {
-    for (secs, date) in [
-        (0, "1970-01-01T00:00:00Z"),
-        (951_782_399, "2000-02-28T23:59:59Z"),
-        (951_782_400, "2000-02-29T00:00:00Z"),
-        (951_868_800, "2000-03-01T00:00:00Z"),
-        (1_798_552_987, "2026-12-29T14:03:07Z"),
-        (4_107_542_400, "2100-03-01T00:00:00Z"),
-        (-1, "1969-12-31T23:59:59Z"),
-    ] {
-        assert_eq!(Time(secs * 1_000_000_000).to_string(), date);
+fn a_change_to_attributes_and_to_rights_is_told() {
+    let mut w = World::new("rights");
+    let mut c = w.saved();
+    let at = w.at("etc/passwd");
+    let mut p = fs::metadata(&at).unwrap().permissions();
+    p.set_readonly(true);
+    fs::set_permissions(&at, p.clone()).unwrap();
+    c.check(&at, &mut w.heard);
+    let e = w.heard.events[0].clone();
+    // Under Wine this is a change of rights as well.
+    let told = "attributes-modified etc/passwd attributes";
+    assert!(matches!(&*w.said(), [one] if one.starts_with(told)));
+    assert_eq!(e.field("file.attributes"), Some("readonly"));
+    assert_eq!(e.field("file.previous.attributes"), Some("none"));
+    let what = "passwd was changed: its attributes, from none to readonly";
+    assert!(e.message().contains(what), "{}", e.message());
+    #[allow(clippy::permissions_set_readonly_false)]
+    p.set_readonly(false);
+    fs::set_permissions(&at, p).unwrap();
+    c.check(&at, &mut w.heard);
+    assert!(matches!(&*w.said(), [one] if one.starts_with(told)));
+
+    let few = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)";
+    wardeon_windows::file::set_rights(&at, few).unwrap();
+    c.check(&at, &mut w.heard);
+    let e = w.heard.events[0].clone();
+    assert_eq!(w.said(), ["attributes-modified etc/passwd rights"]);
+    let rights = e.field("file.rights").unwrap();
+    assert!(
+        rights.contains(";;;SY)") && !rights.contains(";;;WD)"),
+        "{rights}"
+    );
+    assert!(e.message().ends_with(rights), "{}", e.message());
+    assert!(!e.field("file.owner").unwrap().is_empty());
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty());
+}
+
+/// `C:\PROGRA~1` in the settings is `C:\Program Files`, or nothing in there
+/// would be looked at and nobody told.
+#[cfg(windows)]
+#[test]
+fn a_short_name_in_the_settings_is_the_folder_it_stands_for() {
+    use std::os::windows::process::CommandExt;
+    let w = World::new("short");
+    let folder = w.at("etc/a folder with a long name");
+    fs::create_dir(&folder).unwrap();
+    let ask = format!("/d /c for %I in (\"{}\") do @echo %~sI", folder.display());
+    let said = std::process::Command::new("cmd").raw_arg(ask).output();
+    let said = String::from_utf8(said.unwrap().stdout).unwrap();
+    let short = PathBuf::from(said.trim());
+    // A disk can be told not to give such names.
+    if !said.contains('~') {
+        return;
     }
-    // Whatever a file says, no panic.
-    let _ = (Time(i64::MIN).to_string(), Time(i64::MAX).to_string());
+    let scope = Scope {
+        paths: vec![short.clone(), short.join("none~1")],
+        skip: vec![short.join("*")],
+    };
+    let scope = scope.by_real_names();
+    assert_eq!(scope.paths, [folder.clone(), folder.join("none~1")]);
+    assert_eq!(scope.skip, [folder.join("*")]);
+}
+
+/// A file has one name on Windows whatever capitals somebody writes it with,
+/// and it is the one that the file system gave it.
+#[cfg(windows)]
+#[test]
+fn a_file_is_told_of_by_the_name_it_has() {
+    let mut w = World::new("name");
+    let mut c = w.saved();
+    fs::write(w.at("etc/New"), "").unwrap();
+    c.check(&w.at("etc/NEW"), &mut w.heard);
+    assert_eq!(w.said(), ["created etc/New"]);
+    fs::rename(w.at("etc/New"), w.at("etc/x")).unwrap();
+    fs::rename(w.at("etc/x"), w.at("etc/nEW")).unwrap();
+    c.check(&w.at("etc/New"), &mut w.heard);
+    assert_eq!(w.said(), ["deleted etc/New", "created etc/nEW"]);
+    assert_eq!(c.scope.place(&w.at("ETC/cron.d")), Place::Inside);
+    // Programs that ask for these in the usual way do not find them.
+    for name in ["dot.", "space "] {
+        let at = wardeon_windows::file::as_it_is(&w.at("etc"));
+        fs::write(at.join(name), "").unwrap();
+    }
+    c.scan(&mut w.heard);
+    let mut said: Vec<_> = (w.heard.events.drain(..))
+        .filter_map(|e| Some(e.field("file.path")?.rsplit('\\').next()?.to_owned()))
+        .collect();
+    said.sort();
+    assert_eq!(said, ["dot.", "space "]);
+    c.scan(&mut w.heard);
+    assert!(w.said().is_empty(), "they are still there");
+    fs::remove_dir_all(wardeon_windows::file::as_it_is(&w.at("etc"))).unwrap();
 }

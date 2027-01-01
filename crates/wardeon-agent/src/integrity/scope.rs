@@ -6,6 +6,9 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+use super::own::same;
+use crate::os;
+
 /// Where a path is, as seen from what is to be checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -28,6 +31,17 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// The same, each path by the names its parts have: a folder is listed
+    /// with those, and never with the short ones (`PROGRA~1`) of Windows.
+    #[must_use]
+    pub fn by_real_names(self) -> Scope {
+        let real = |paths: Vec<PathBuf>| paths.iter().map(|p| os::whole(p)).collect();
+        Scope {
+            paths: real(self.paths),
+            skip: real(self.skip),
+        }
+    }
+
     /// Where `path` is.
     #[must_use]
     pub fn place(&self, path: &Path) -> Place {
@@ -50,7 +64,7 @@ impl Scope {
     #[must_use]
     pub fn next(&self, dir: &Path) -> Option<Vec<&OsStr>> {
         let depth = dir.components().count();
-        let mut names = Vec::new();
+        let mut names: Vec<&OsStr> = Vec::new();
         for p in &self.paths {
             if fits(p, dir) != Place::OnTheWay {
                 continue;
@@ -58,7 +72,9 @@ impl Scope {
             match p.components().nth(depth) {
                 None => return None,
                 Some(c) if is_any(c) => return None,
-                Some(c) if !names.contains(&c.as_os_str()) => names.push(c.as_os_str()),
+                Some(c) if !names.iter().any(|n| same(Component::Normal(n), c)) => {
+                    names.push(c.as_os_str());
+                }
                 Some(_) => {}
             }
         }
@@ -118,7 +134,7 @@ fn fits(pattern: &Path, path: &Path) -> Place {
     for want in pattern.components() {
         match path.next() {
             None => return Place::OnTheWay,
-            Some(is) if is == want || is_any(want) => {}
+            Some(is) if same(is, want) || is_any(want) => {}
             Some(_) => return Place::Outside,
         }
     }

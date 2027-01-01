@@ -16,6 +16,9 @@ kinetio-http.workspace = true
 wardeon-core = { path = "../wardeon-core" }
 wardeon-update = { path = "../wardeon-update" }
 
+[target.'cfg(windows)'.dependencies]
+wardeon-windows = { path = "../wardeon-windows" }
+
 [dev-dependencies]
 wardeon-update = { path = "../wardeon-update", features = ["testing"] }
 

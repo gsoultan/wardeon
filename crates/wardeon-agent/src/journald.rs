@@ -10,9 +10,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use wardeon_agent::journal::Reader;
+use wardeon_agent::say;
 
+use crate::Shared;
 use crate::config::Config;
-use crate::{MAX_BATCH_BYTES, Shared, lock};
 
 /// Starts a thread that reads the journal from after `cursor` (or from now,
 /// with none) into the pending batch, until the agent stops. `journalctl`
@@ -31,7 +32,7 @@ pub fn spawn(shared: Arc<Shared>, config: &Config, cursor: Option<&str>) -> io::
                 if let Err(e) = follow(&shared, &name, max, &mut cursor)
                     && !warned
                 {
-                    eprintln!("wardeon-agent: reading the journal failed ({e}); trying again");
+                    say!("reading the journal failed ({e}); trying again");
                     warned = true;
                 }
                 std::thread::sleep(Duration::from_secs(2));
@@ -65,26 +66,14 @@ fn follow(shared: &Shared, host: &str, max: usize, cursor: &mut String) -> io::R
     );
     let result = (|| {
         while let Some((event, at)) = reader.next_entry()? {
-            let mut p = lock(&shared.pending);
-            // Wait for room rather than drop: journalctl blocks on its pipe
-            // meanwhile and the journal itself holds the entries.
-            while p.batch.encoded_len() >= MAX_BATCH_BYTES && !shared.stop.load(Ordering::Acquire) {
-                p = shared
-                    .room
-                    .wait(p)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            if shared.stop.load(Ordering::Acquire) {
+            // While this waits for room, journalctl does for its pipe.
+            let pushed = shared.push(host, event, |p| {
+                p.cursor.clear();
+                p.cursor.push_str(at);
+            });
+            if !pushed {
                 return Ok(());
             }
-            if p.batch.is_empty() {
-                p.batch.clear(host);
-            }
-            p.batch.push(event);
-            p.cursor.clear();
-            p.cursor.push_str(at);
-            drop(p);
-            let _ = shared.wake.try_send(());
             cursor.clear();
             cursor.push_str(at);
         }
