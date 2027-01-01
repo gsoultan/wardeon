@@ -7,7 +7,11 @@
 #![cfg(any(target_os = "linux", windows))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+#[cfg(target_os = "linux")]
+use std::collections::BTreeMap;
 use std::env::consts::OS;
+#[cfg(target_os = "linux")]
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -190,30 +194,57 @@ impl Agent {
             let before = self.cost();
             sleep(Duration::from_secs(3));
             let after = self.cost();
-            let (wakes, ticks) = (after.0 - before.0, after.1 - before.1);
-            println!("{wakes} wakes, {ticks} ticks");
-            wakes <= 8 && ticks <= 1
+            let (wakes, ticks) = (woken(&before.0, &after.0), after.1 - before.1);
+            println!("{wakes:?} wakes, {ticks} ticks");
+            wakes.is_some_and(|w| w <= 8) && ticks <= 1
         });
         assert!(sleeps, "it wakes or works with nothing to do");
     }
 
     #[cfg(target_os = "linux")]
-    /// How often it has woken, and the CPU it has used, in 10 ms ticks.
-    fn cost(&self) -> (u64, u64) {
+    /// How often each of its threads has woken, and the CPU it has used, in
+    /// 10 ms ticks.
+    fn cost(&self) -> (BTreeMap<OsString, u64>, u64) {
         let read = |f: &str| std::fs::read_to_string(format!("/proc/{}/{f}", self.child.id()));
-        let mut wakes = 0;
+        let mut wakes = BTreeMap::new();
         for t in std::fs::read_dir(format!("/proc/{}/task", self.child.id())).unwrap() {
-            let status = std::fs::read_to_string(t.unwrap().path().join("status")).unwrap();
+            let t = t.unwrap();
+            // It may end between being listed and being looked at.
+            let Ok(status) = std::fs::read_to_string(t.path().join("status")) else {
+                continue;
+            };
             let line = status
                 .lines()
                 .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"));
-            wakes += line.unwrap().trim().parse::<u64>().unwrap();
+            wakes.insert(t.file_name(), line.unwrap().trim().parse().unwrap());
         }
         let stat = read("stat").unwrap();
         let after_name = stat.rsplit(") ").next().unwrap();
         let ticks = after_name.split(' ').skip(11).take(2);
         (wakes, ticks.map(|t| t.parse::<u64>().unwrap()).sum())
     }
+}
+
+/// How often threads have woken from one look at them to the next. `None` if one
+/// has ended since: how often that did is gone with it, and it was not resting.
+#[cfg(target_os = "linux")]
+fn woken(before: &BTreeMap<OsString, u64>, after: &BTreeMap<OsString, u64>) -> Option<u64> {
+    let stayed = before.keys().all(|t| after.contains_key(t));
+    let since = |(t, n): (&OsString, &u64)| n - before.get(t).unwrap_or(&0);
+    stayed.then(|| after.iter().map(since).sum())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_thread_that_ends_does_not_look_like_rest() {
+    let of = |all: &[(&str, u64)]| all.iter().map(|(t, n)| ((*t).into(), *n)).collect();
+    let before = of(&[("1", 10), ("2", 500)]);
+    assert_eq!(woken(&before, &of(&[("1", 12)])), None);
+    assert_eq!(woken(&before, &of(&[("1", 12), ("2", 500)])), Some(2));
+    assert_eq!(
+        woken(&before, &of(&[("1", 10), ("2", 501), ("3", 4)])),
+        Some(5)
+    );
 }
 
 impl Drop for Agent {
