@@ -10,7 +10,7 @@ import { Code as Status } from '@connectrpc/connect'
 import { useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Playbook, TryPlaybookResponse } from '../gen/wardeon/v1/playbook_pb'
-import { ago, sentence, time } from '../lib/format'
+import { ago, count, sentence, time } from '../lib/format'
 import { call, playbooks } from '../lib/hub'
 import { does, DOES, followed, lengths, MAX_NAME, outcome, playbookOf, problems, trialOf, valuesOf, type Values } from '../lib/playbooks'
 import { hostsFor, KIND_NAMES, KINDS, MAX_TARGET, respondersQuery, type Kind } from '../lib/responses'
@@ -69,12 +69,11 @@ function Edit({ before, close }: { before: Playbook | undefined; close: () => vo
   })
   const hosts = useQuery(respondersQuery)
   const check = (name: keyof Values) => ({ onSubmit: () => problems(form.state.values)[name] })
-  // Rules that cannot be followed for what is chosen now stay out of it.
-  const settle = () => {
-    if (triggers.data) form.setFieldValue('rules', (held) => followed(held, triggers.data.triggers))
-  }
+  // Rules that cannot be followed for what is chosen now are left out.
+  const rules = followed(values.rules, triggers.data?.triggers ?? [])
+  const gone = triggers.isSuccess ? values.rules.length - rules.length : 0
   const send = async (then: () => unknown) => {
-    settle()
+    if (gone > 0) form.setFieldValue('rules', rules)
     await form.validateAllFields('submit')
     if (Object.keys(problems(form.state.values)).length === 0) void then()
   }
@@ -100,24 +99,26 @@ function Edit({ before, close }: { before: Playbook | undefined; close: () => vo
           )}
         </form.Field>
         {hosts.isSuccess && hostsFor(KINDS[kind].kind, hosts.data.responders).length === 0 && <Alert color="yellow" title="No host lets the hub do this">The page Responses says how to allow it. Until a host does, the playbook does nothing.</Alert>}
+        {hosts.isError && <Alert color="red" title="The hosts could not be loaded">{hosts.error.message}</Alert>}
         <form.Field name="rules" validators={check('rules')}>
           {(field) => (
             <MultiSelect
               label="At an alert of"
               description={kind === 'isolate' ? 'Any of these rules.' : kind === 'block' ? 'Any of these rules. Those whose alerts are about one address can be chosen.' : 'Any of these rules. Those whose alerts are about one account can be chosen.'}
               data={triggers.data?.triggers.map((t) => ({ value: t.ruleId, label: t.title })) ?? []}
-              {...(field.state.value.length === 0 && { placeholder: triggers.isPending ? 'Loading rules…' : 'Choose rules' })}
+              {...(rules.length === 0 && { placeholder: triggers.isPending ? 'Loading rules…' : 'Choose rules' })}
               disabled={!triggers.isSuccess}
               searchable
               limit={MAX_SHOWN}
               nothingFoundMessage="No such rule can be followed"
-              value={followed(field.state.value, triggers.data?.triggers ?? [])}
+              value={rules}
               onChange={field.handleChange}
               error={field.state.meta.errors[0]}
             />
           )}
         </form.Field>
         {triggers.isError && <Alert color="red" title="The rules could not be loaded">{triggers.error.message}</Alert>}
+        {gone > 0 && <Alert color="yellow" title={`${count(gone, 'rule')} left out`}>The hub has no such rule any more, or its alerts are not about what is chosen above.</Alert>}
         {kind !== 'isolate' && (
           <form.Field name="isEverywhere">
             {(field) => (
@@ -145,6 +146,7 @@ function Edit({ before, close }: { before: Playbook | undefined; close: () => vo
           {(field) => <Checkbox label="Ask an administrator each time" description="It waits on the page Responses, for up to a day, until one agrees." checked={field.state.value} onChange={(e) => field.handleChange(e.currentTarget.checked)} />}
         </form.Field>
         {!values.asks && <Alert color="yellow" title="It acts without asking anybody">{RISK[kind]}</Alert>}
+        {(trial.isSuccess || trial.isError) && trial.variables !== values && <Text size="sm" c="dimmed">It was changed since it was tried.</Text>}
         {trial.isSuccess && trial.variables === values && <Tried trial={trial.data} values={values} />}
         {trial.isError && trial.variables === values && <Alert color="red" title="It could not be tried" role="alert">{trial.error.message}</Alert>}
         {save.isError && <Alert color="red" title="The playbook is not saved" role="alert">{save.error.message}</Alert>}
@@ -208,7 +210,7 @@ function Remove({ playbook: p, close }: { playbook: Playbook; close: () => void 
       {remove.isError && <Alert color="red" title="The playbook is not removed" role="alert">{remove.error.message}</Alert>}
       <Group justify="flex-end">
         <Button variant="default" onClick={close}>Cancel</Button>
-        <Button color="red" loading={remove.isPending} onClick={() => remove.mutate(undefined)}>Remove the playbook</Button>
+        <Button color="red" loading={remove.isPending} onClick={() => remove.mutate(undefined)}>Remove {p.name}</Button>
       </Group>
     </Stack>
   )

@@ -49,7 +49,7 @@ export default function Playbooks() {
         </Alert>
       ) : (
         <>
-          <Text size="sm" c="dimmed">{count(rows.length, 'playbook')}. What they ask for is on the page Responses. What somebody undid is not asked for again within a day, and where somebody who is signed in comes from is never blocked.</Text>
+          <Text size="sm" c="dimmed">{count(rows.length, 'playbook')}. What they ask for is on the page Responses. What somebody undid is not asked for again within a day, and where somebody who is signed in comes from is never blocked. Ran is counted from when the hub started.</Text>
           <PlaybookTable rows={rows} act={mayChange ? setTask : undefined} turn={turn.mutate} />
         </>
       )}

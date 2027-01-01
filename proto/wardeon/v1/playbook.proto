@@ -48,7 +48,7 @@ message Playbook {
   bool asks = 8;
   // For how many alerts an hour at most.
   uint32 most_per_hour = 9;
-  // Addresses, networks and accounts that it leaves alone.
+  // Addresses and networks, accounts, or hosts that it leaves alone.
   repeated string keep = 10;
 }
 
@@ -100,8 +100,8 @@ message TryPlaybookRequest {
 message TryPlaybookResponse {
   // The alerts of its rules within that time.
   uint32 alerts = 1;
-  // At how many of them it would have asked for something, and how many of
-  // those would have been over its limit for an hour.
+  // At how many of them it would have asked for something, and how many
+  // others it would have left alone for being over its limit for an hour.
   uint32 runs = 2;
   uint32 over = 3;
   // The latest of what it would have asked for, at most 10.

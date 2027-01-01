@@ -83,7 +83,7 @@ export type Playbook = Message<"wardeon.v1.Playbook"> & {
   mostPerHour: number;
 
   /**
-   * Addresses, networks and accounts that it leaves alone.
+   * Addresses and networks, accounts, or hosts that it leaves alone.
    *
    * @generated from field: repeated string keep = 10;
    */
@@ -289,8 +289,8 @@ export type TryPlaybookResponse = Message<"wardeon.v1.TryPlaybookResponse"> & {
   alerts: number;
 
   /**
-   * At how many of them it would have asked for something, and how many of
-   * those would have been over its limit for an hour.
+   * At how many of them it would have asked for something, and how many
+   * others it would have left alone for being over its limit for an hour.
    *
    * @generated from field: uint32 runs = 2;
    */
