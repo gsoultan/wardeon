@@ -101,6 +101,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
         | ("wardeon.v1.DetectionService", "ListAlerts" | "GetAlert" | "ListRules")
         | ("wardeon.v1.ExceptionService", "ListExceptions")
+        | ("wardeon.v1.DeviceService", "ListDevices")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners") => Need::Role(Role::Analyst),
@@ -616,6 +617,11 @@ impl Access {
             .collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
+    }
+
+    /// Whether there is an agent called `name`.
+    pub fn is_agent(&self, name: &str) -> bool {
+        self.live().book.agents.iter().any(|a| a.name == name)
     }
 
     /// The accounts that may work on alerts, by name.

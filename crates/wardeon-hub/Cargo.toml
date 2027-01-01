@@ -13,6 +13,8 @@ repository.workspace = true
 aws-lc-rs.workspace = true
 kinetio.workspace = true
 kinetio-http.workspace = true
+# Syslog inside TLS: the connection without the HTTP.
+kinetio-http-tls = "0.2.5"
 looma.workspace = true
 mailo-mime.workspace = true
 mailo-smtp.workspace = true

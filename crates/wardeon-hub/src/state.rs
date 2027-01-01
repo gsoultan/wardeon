@@ -5,7 +5,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use talus::Talus;
 use wardeon_detect::builtin;
@@ -15,6 +15,7 @@ use wardeon_detect::sigma::MAX_FILE_BYTES;
 use crate::alerts::work::Worked;
 use crate::alerts::{self, Alerts};
 use crate::config::Settings;
+use crate::devices::Devices;
 use crate::events;
 use crate::exceptions::Exceptions;
 
@@ -52,6 +53,7 @@ pub struct Shared {
     /// What people did about alerts. Locked before `open`, if both are.
     pub worked: RwLock<Worked>,
     pub exceptions: Exceptions,
+    pub devices: Arc<Devices>,
     pub counts: Counts,
     /// Why events cannot be stored now, if they cannot.
     problem: Mutex<Option<String>>,
@@ -65,6 +67,7 @@ impl Shared {
     pub fn open(settings: Settings, now: i64) -> io::Result<Shared> {
         let rules = rules(&settings)?;
         let exceptions = Exceptions::open(&settings.data, &rules)?;
+        let devices = Arc::new(Devices::open(&settings.data)?);
         let events = events::open(
             &settings.data.join("events"),
             settings.disk_bytes,
@@ -84,6 +87,7 @@ impl Shared {
             open: Mutex::new(open),
             worked: RwLock::new(worked),
             exceptions,
+            devices,
             counts,
             problem: Mutex::new(None),
         })

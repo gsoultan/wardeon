@@ -13,12 +13,13 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use kinetio_http::Shutdown;
 use kinetio_http::protobuf::Message as _;
+use talus::Talus;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 use wardeon_hub::{Settings, command, serve};
@@ -41,6 +42,40 @@ until 0
 reason nobody
 contains source.ip 9.9.9
 ";
+
+/// What sends its log as syslog, from this computer.
+const DEVICES: &str = "\
+wardeon-devices 1
+device 1
+name fw-1
+by gembit
+made 1
+silent 60
+from 127.0.0.1
+";
+
+/// How often lines are written in each of so many runs.
+const WRITES: u64 = 20;
+const RUNS: u64 = 5;
+
+/// The fewest allocations in several runs of `send`. Nobody answers a line, so
+/// each run ends when nothing has allocated for a while; and the store writes
+/// a file now and then, which is no line's.
+fn fewest(mut send: impl FnMut()) -> u64 {
+    let run = |_| {
+        let before = ALLOCS.load(SeqCst);
+        send();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let now = ALLOCS.load(SeqCst);
+            std::thread::sleep(Duration::from_millis(100));
+            if ALLOCS.load(SeqCst) == now || Instant::now() > deadline {
+                return now - before;
+            }
+        }
+    };
+    (0..RUNS).map(run).min().unwrap_or(u64::MAX)
+}
 
 struct Counting;
 
@@ -99,19 +134,42 @@ fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
     req
 }
 
+/// A free address to listen at.
+fn free() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+    l.unwrap().to_string()
+}
+
+/// `n` lines of a firewall, each `pad` longer than it need be.
+fn lines(n: u32, pad: usize) -> Vec<u8> {
+    let mut all = Vec::new();
+    for i in 0..n {
+        let ip = ["203.0.113.7", "198.51.100.9"]
+            .get(usize::from(i % 2 == 1))
+            .unwrap();
+        let _ = writeln!(
+            all,
+            "<190>date=2027-01-01 time=10:11:12 devname=\"fw\" logid=\"0000000013\" \
+             type=\"traffic\" srcip={ip} srcport={} dstip=10.0.0.1 action=\"deny\"{}",
+            1000 + i,
+            " ".repeat(pad)
+        );
+    }
+    all
+}
+
 #[test]
 fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     let dir = std::env::temp_dir().join(format!("wardeon-hub-alloc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("exceptions"), EXCEPTIONS).unwrap();
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .unwrap()
-        .to_string();
+    std::fs::write(dir.join("devices"), DEVICES).unwrap();
+    let (addr, syslog) = (free(), free());
     let settings = Settings::read(|n| match n {
         "WARDEON_HUB_LISTEN" => Some(addr.clone()),
         "WARDEON_HUB_DATA" => Some(dir.display().to_string()),
+        "WARDEON_HUB_SYSLOG" => Some(syslog.clone()),
         _ => None,
     })
     .unwrap();
@@ -167,7 +225,49 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     assert!(few < 10, "a push allocated {few} times");
     println!("{few} allocations a push, whatever is in it");
 
+    // The same for the lines of devices. They come in one read, so they are
+    // stored in one write, if the machine has time for it.
+    let mut device = TcpStream::connect(&syslog).unwrap();
+    device.set_nodelay(true).unwrap();
+    let mut writes = |bytes: &[u8]| {
+        fewest(|| {
+            for _ in 0..WRITES {
+                device.write_all(bytes).unwrap();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        })
+    };
+    let (few, many) = (lines(2, 3000), lines(40, 0));
+    assert!(few.len().abs_diff(many.len()) < 1000 && many.len() < 8000);
+    writes(&many);
+    let (few, many) = (writes(&few), writes(&many));
+    println!("{few} allocations for {WRITES} times 2 lines, {many} for as many times 40");
+    assert!(
+        many <= few + WRITES * 4,
+        "{WRITES} times 2 lines allocated {few} times, 40 lines {many} times"
+    );
+    assert!(few < WRITES * 20, "{WRITES} writes allocated {few} times");
+    // And as datagrams, of which each may be stored by itself.
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    udp.connect(&syslog).unwrap();
+    let line = lines(1, 0);
+    let all = fewest(|| {
+        for _ in 0..1000 {
+            udp.send(&line).unwrap();
+        }
+    });
+    println!("{all} allocations for 1000 datagrams");
+    assert!(all < 500, "{all}");
+
     stop.shutdown();
     assert!(hub.join().unwrap());
+    // All of it was stored: 680 pushes, and what came over TCP of the lines.
+    let pushed = 600 * 500 + 40 * 8 + 40 * 500;
+    let stats = Talus::open(dir.join("events"));
+    let stats = stats.unwrap().stats();
+    let of_device = stats.memory_rows + stats.file_rows - pushed;
+    let sent = WRITES * RUNS * (40 + 2 + 40);
+    assert!(of_device > sent, "{of_device} of {sent}");
+    println!("{of_device} lines of devices");
     let _ = std::fs::remove_dir_all(&dir);
 }

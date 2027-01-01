@@ -3,7 +3,7 @@
 
 //! A line of each kind that each maker's devices send, and what is in it.
 
-use wardeon_core::{Event, Limits, Severity, source};
+use wardeon_core::{Event, Limits, Severity, ecs, source};
 
 use super::decode;
 
@@ -27,6 +27,27 @@ fn check(message: &str, from: &str, want: &str) {
     got.sort();
     want.sort();
     assert_eq!(got, want, "{message}");
+}
+
+/// A line may name any host. Where the sender has said which it is, that
+/// stands, and what the line says is kept beside it.
+#[test]
+fn a_line_does_not_rename_the_host_its_sender_named() {
+    for line in [
+        "<13>Dec 29 12:00:01 nas smbd: x",
+        "<13>1 2026-12-29T12:00:01Z nas smbd - - - x",
+        "<13>CEF:0|Acme|Wall|1|1|x|5|dvchost=nas",
+        r#"<13>date=2026-12-29 time=12:00:01 devname="nas" devid="FG1" logid="0100032002" type="event" subtype="system""#,
+    ] {
+        let mut e = Event::new(0, source::SYSLOG, Limits::DEFAULT);
+        e.set_message(line);
+        e.push_field(ecs::HOST_NAME, "fw-1");
+        decode(&mut e);
+        let names = [ecs::HOST_NAME, ecs::OBSERVER_NAME].map(|n| e.field(n));
+        assert_eq!(names, [Some("fw-1"), Some("nas")], "{line}");
+        let hosts = e.fields().filter(|(n, _)| *n == ecs::HOST_NAME);
+        assert_eq!(hosts.count(), 1, "{line}");
+    }
 }
 
 #[test]

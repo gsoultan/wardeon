@@ -5,6 +5,7 @@
 //! sense stops the hub at start rather than being quietly replaced.
 
 use std::io;
+use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -44,6 +45,10 @@ const CONNECTIONS_EACH: RangeInclusive<u64> = 10..=100_000;
 const DEFAULT_UPDATES_FROM: &str = "https://github.com/gsoultan/wardeon/releases/latest/download";
 
 const DEFAULT_TELEGRAM: &str = "https://api.telegram.org";
+
+/// Where devices send their log.
+pub const SYSLOG: &str = "WARDEON_HUB_SYSLOG";
+pub const SYSLOG_TLS: &str = "WARDEON_HUB_SYSLOG_TLS";
 
 /// What the hub speaks TLS with, both in PEM.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +93,13 @@ pub struct Settings {
     pub update_dir: Option<PathBuf>,
     /// `WARDEON_UPDATE_REPORT`: where that service says what came of it.
     pub update_report: PathBuf,
+    /// `WARDEON_HUB_SYSLOG`: where it takes the lines of devices that speak
+    /// syslog, over UDP and TCP. Nowhere unless it is set.
+    pub syslog: Option<String>,
+    /// `WARDEON_HUB_SYSLOG_TLS`: where it takes them over TLS, and with
+    /// what: the hub's own certificate, or the one in
+    /// `WARDEON_HUB_SYSLOG_TLS_CERT` and `WARDEON_HUB_SYSLOG_TLS_KEY`.
+    pub syslog_tls: Option<(String, TlsFiles)>,
     /// `WARDEON_HUB_TELEGRAM`: where Telegram's bot API answers, for those
     /// who run a server of their own for it.
     pub telegram: String,
@@ -127,19 +139,36 @@ impl Settings {
             CONNECTIONS_EACH,
         )?;
         let file = |name: &str| var(name).filter(|v| !v.trim().is_empty());
-        let tls = match (file("WARDEON_HUB_TLS_CERT"), file("WARDEON_HUB_TLS_KEY")) {
-            (None, None) => None,
-            (Some(cert), Some(key)) => Some(TlsFiles {
+        let wrong = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
+        let pair = |cert: &str, key: &str| match (file(cert), file(key)) {
+            (None, None) => Ok(None),
+            (Some(cert), Some(key)) => Ok(Some(TlsFiles {
                 cert: cert.into(),
                 key: key.into(),
-            }),
+            })),
             // Serving without TLS instead would send every password in the
             // clear to somebody who asked for the opposite.
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "WARDEON_HUB_TLS_CERT and WARDEON_HUB_TLS_KEY go together: set both or neither",
-                ));
+            _ => Err(wrong(format!(
+                "{cert} and {key} go together: set both or neither"
+            ))),
+        };
+        let tls = pair("WARDEON_HUB_TLS_CERT", "WARDEON_HUB_TLS_KEY")?;
+        // With Gateon in front the hub itself speaks no TLS, and the devices
+        // still can.
+        let of_syslog = pair("WARDEON_HUB_SYSLOG_TLS_CERT", "WARDEON_HUB_SYSLOG_TLS_KEY")?;
+        let syslog_tls = match (listener(file(SYSLOG_TLS), SYSLOG_TLS)?, &of_syslog, &tls) {
+            (None, None, _) => None,
+            (Some(at), Some(t), _) | (Some(at), None, Some(t)) => Some((at, t.clone())),
+            (Some(_), None, None) => {
+                return Err(wrong(format!(
+                    "{SYSLOG_TLS} needs a certificate: set WARDEON_HUB_SYSLOG_TLS_CERT and \
+                     WARDEON_HUB_SYSLOG_TLS_KEY"
+                )));
+            }
+            (None, Some(_), _) => {
+                return Err(wrong(format!(
+                    "WARDEON_HUB_SYSLOG_TLS_CERT is of no use without {SYSLOG_TLS}"
+                )));
             }
         };
         let updates = match file("WARDEON_HUB_UPDATES").as_deref().map(str::trim) {
@@ -175,9 +204,23 @@ impl Settings {
             update_dir: file(command::FOLDER).map(PathBuf::from),
             update_report: file("WARDEON_UPDATE_REPORT")
                 .map_or_else(|| command::report_of(update::HUB), PathBuf::from),
+            syslog: listener(file(SYSLOG), SYSLOG)?,
+            syslog_tls,
             telegram: address("WARDEON_HUB_TELEGRAM", DEFAULT_TELEGRAM)?,
         })
     }
+}
+
+/// `at` as an address of this host and a port, which the setting `name` is.
+fn listener(at: Option<String>, name: &str) -> io::Result<Option<String>> {
+    let Some(at) = at.map(|a| a.trim().to_owned()) else {
+        return Ok(None);
+    };
+    if at.parse::<SocketAddr>().is_ok_and(|a| a.port() != 0) {
+        return Ok(Some(at));
+    }
+    let why = format!("{name} must be an address and a port, such as 0.0.0.0:514, got {at:?}");
+    Err(io::Error::new(io::ErrorKind::InvalidInput, why))
 }
 
 #[cfg(test)]
@@ -222,8 +265,62 @@ mod tests {
             assert!(e.is_some_and(|e| e.contains("both or neither")), "{one}");
             assert_eq!(with(one, "").map(|s| s.tls).ok(), Some(None));
         }
-        let both = Settings::read(|n| n.contains("TLS").then(|| "/etc/x.pem".to_owned()));
+        let both = Settings::read(|n| {
+            n.starts_with("WARDEON_HUB_TLS")
+                .then(|| "/etc/x.pem".to_owned())
+        });
         assert!(both.is_ok_and(|s| s.tls.is_some()));
+    }
+
+    #[test]
+    fn devices_are_listened_to_where_somebody_said_so() {
+        let of = |all: &'static [(&str, &str)]| {
+            let s = Settings::read(|n| {
+                let found = all.iter().find(|(name, _)| *name == n);
+                found.map(|(_, v)| (*v).to_owned())
+            });
+            let tls = |s: Settings| s.syslog_tls.map(|(at, t)| (at, t.cert, t.key));
+            s.map(|s| (s.syslog.clone(), tls(s)))
+                .map_err(|e| e.to_string())
+        };
+        let cert = |at: &str, name: &str| {
+            let file = |end: &str| PathBuf::from(format!("/{name}.{end}"));
+            Some((at.to_owned(), file("crt"), file("key")))
+        };
+        assert_eq!(of(&[(SYSLOG, " ")]), Ok((None, None)));
+        let udp = Some("[::]:514".to_owned());
+        assert_eq!(of(&[(SYSLOG, " [::]:514 ")]), Ok((udp, None)));
+        const OWN: [(&str, &str); 2] = [
+            ("WARDEON_HUB_TLS_CERT", "/hub.crt"),
+            ("WARDEON_HUB_TLS_KEY", "/hub.key"),
+        ];
+        const ITS: [(&str, &str); 2] = [
+            ("WARDEON_HUB_SYSLOG_TLS_CERT", "/log.crt"),
+            ("WARDEON_HUB_SYSLOG_TLS_KEY", "/log.key"),
+        ];
+        const AT: (&str, &str) = (SYSLOG_TLS, "0.0.0.0:6514");
+        let (at, [a, b], [c, d]) = (AT.1, OWN, ITS);
+        for (given, want) in [
+            (&[AT, a, b][..], "hub"),
+            (&[AT, c, d], "log"),
+            (&[AT, a, b, c, d], "log"),
+        ] {
+            let given: &'static [_] = given.to_vec().leak();
+            assert_eq!(of(given), Ok((None, cert(at, want))));
+        }
+        for (given, word) in [
+            (&[AT][..], "needs a certificate"),
+            (&[AT, a, b, c], "both or neither"),
+            (&[a, b, c, d], "of no use without"),
+            (&[(SYSLOG, "514")], "such as 0.0.0.0:514"),
+            (&[(SYSLOG, "0.0.0.0:0")], "such as 0.0.0.0:514"),
+            (&[(SYSLOG, "localhost:514")], "such as 0.0.0.0:514"),
+            (&[(SYSLOG_TLS, "yes"), a, b], SYSLOG_TLS),
+        ] {
+            let given: &'static [_] = given.to_vec().leak();
+            let e = of(given).err().unwrap_or_default();
+            assert!(e.contains(word), "{given:?}: {e}");
+        }
     }
 
     #[test]

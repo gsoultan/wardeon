@@ -177,6 +177,25 @@ fn place(all: &str, part: &str) -> Range<usize> {
     start..start.saturating_add(part.len())
 }
 
+/// What writes events with this source, such as "Fortinet FortiGate", if it
+/// is a device that is known by its lines; otherwise nothing.
+pub fn device(source: &str) -> &'static str {
+    match source {
+        ASA => "Cisco ASA or Firepower",
+        IOS => "Cisco router or switch",
+        FORTIGATE => "Fortinet FortiGate",
+        PALO_ALTO => "Palo Alto Networks",
+        SOPHOS => "Sophos Firewall",
+        SONICWALL => "SonicWall",
+        JUNOS => "Juniper",
+        MIKROTIK => "MikroTik",
+        UNIFI => "Ubiquiti UniFi",
+        "filterlog" => "pfSense or OPNsense",
+        CEF => "Common Event Format",
+        _ => "",
+    }
+}
+
 /// Finds and adds the fields in `event`'s message. Allocates nothing once
 /// the event's buffers have grown.
 pub fn decode(event: &mut Event) {
@@ -237,6 +256,12 @@ pub fn decode(event: &mut Event) {
     let given = event.field_count();
     let new = |event: &Event, name| event.fields().take(given).all(|(n, _)| n != name);
     for &(name, a, b) in found.at.iter().take(found.len) {
+        // Where the sender has said which host it is, what the line calls
+        // it is only that.
+        let name = match name {
+            ecs::HOST_NAME if !new(event, name) => ecs::OBSERVER_NAME,
+            _ => name,
+        };
         if new(event, name) {
             event.push_message_part(name, a as usize..b as usize);
         }

@@ -7,11 +7,12 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
-or a value in the registry that matters changes, storage and search in
-TalusDB, detection with Sigma rules (147 come with it), alerts that show what
-they are based on and go to Telegram, email and webhooks, and a console for
-all of it. People sign in, each agent has a key of its own, and both can use
-TLS. The hub and the agents update themselves from signed releases.
+or a value in the registry that matters changes, syslog from firewalls, routers
+and switches, storage and search in TalusDB, detection with Sigma rules (172
+come with it), alerts that show what they are based on and go to Telegram,
+email and webhooks, and a console for all of it. People sign in, each agent has
+a key of its own, and both can use TLS. The hub and the agents update
+themselves from signed releases.
 
 ## Parts
 
@@ -107,6 +108,34 @@ Wardeon. In a domain, set the same in a group policy, which wins over these.
 If an antivirus stops the agent, exclude `C:\Program Files\Wardeon`. An agent
 that was stopped raises an alert at the hub after three minutes. Uninstalling
 keeps `C:\ProgramData\Wardeon`, with the key in it.
+
+### Firewalls, routers and switches
+
+What cannot run an agent sends its log to the hub as syslog. Turn that on in
+`/etc/wardeon/hub.env` and restart the hub:
+
+    WARDEON_HUB_SYSLOG=0.0.0.0:514
+
+Then add each device on the Devices page with the address it sends from, and
+point its syslog at the hub, over TCP if it can. What comes from any other
+address is thrown away; the page shows who that was, and you can add it there.
+Nothing in syslog proves who sent it, so let only the network your devices are
+in reach the port. Over TLS nobody on the way can read or change a line:
+
+    WARDEON_HUB_SYSLOG_TLS=0.0.0.0:6514
+
+Wardeon reads the lines of Cisco ASA, Firepower, IOS and NX-OS, Fortinet
+FortiGate, Palo Alto, Sophos, SonicWall, Juniper, MikroTik, UniFi, pfSense and
+OPNsense, and CEF and LEEF, which many others can write. It stores and finds
+those of any other device too, without naming what is in them.
+
+A device can raise an alert when it sends nothing for as long as you say. For
+a server that passes on the syslog of others, say so when you add it: its
+events are then of the hosts its lines name.
+
+Over UDP a line is lost when the hub cannot read it in time. Wardeon counts
+those and raises an alert. If that happens in everyday use, send over TCP, or
+give the system more room with `net.core.rmem_default` in `/etc/sysctl.d`.
 
 ## Notifications
 
@@ -213,6 +242,10 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |
 | `WARDEON_HUB_TLS_CERT` | none | Its certificate, then those up to a root, in PEM. With a key too, it speaks TLS and nothing else |
 | `WARDEON_HUB_TLS_KEY` | none | The certificate's private key, in PEM |
+| `WARDEON_HUB_SYSLOG` | none | Where devices send their log, over UDP and TCP, such as `0.0.0.0:514` |
+| `WARDEON_HUB_SYSLOG_TLS` | none | Where they send it over TLS, such as `0.0.0.0:6514` |
+| `WARDEON_HUB_SYSLOG_TLS_CERT` | the hub's | The certificate for that, if the hub itself has none or another |
+| `WARDEON_HUB_SYSLOG_TLS_KEY` | the hub's | Its private key |
 | `WARDEON_HUB_UPDATES` | `tell` | `tell` looks for a new version once a day and raises an alert, `install` also installs it, on the agents too, and `off` never looks |
 | `WARDEON_HUB_UPDATES_FROM` | the releases on GitHub | Where it looks: a folder on a web server with the files of a release |
 | `WARDEON_HUB_TELEGRAM` | `https://api.telegram.org` | Where Telegram's bot API answers, if you run a server of your own for it |

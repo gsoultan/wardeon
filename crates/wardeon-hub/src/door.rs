@@ -178,6 +178,13 @@ impl Door {
     }
 }
 
+/// How many files are left for other connections than those `settings` allow.
+pub fn left(settings: &Settings) -> usize {
+    files().map_or(usize::MAX, |f| {
+        f.saturating_sub(settings.connections + FILES)
+    })
+}
+
 /// How many of `wanted` connections there is room for with `files`.
 fn room(wanted: usize, files: Option<usize>) -> usize {
     files.map_or(wanted, |f| wanted.min(f.saturating_sub(FILES).max(FILES)))

@@ -59,8 +59,12 @@ pub const SOURCE_BYTES: &str = "source.bytes";
 pub const DESTINATION_BYTES: &str = "destination.bytes";
 /// The interface of a firewall something came in by.
 pub const INGRESS: &str = "observer.ingress.interface.name";
+/// The address of whoever sent a log line over the network.
+pub const LOG_SOURCE_ADDRESS: &str = "log.source.address";
 /// The one it went out by.
 pub const EGRESS: &str = "observer.egress.interface.name";
+/// What the device calls itself, where the host has another name.
+pub const OBSERVER_NAME: &str = "observer.name";
 /// Who made the device.
 pub const OBSERVER_VENDOR: &str = "observer.vendor";
 /// What they call it.

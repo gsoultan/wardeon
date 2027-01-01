@@ -66,10 +66,13 @@ const MAX_AHEAD: i64 = 5 * 60 * 1_000_000_000;
 /// open the thread sleeps until something comes.
 const LOOK: Duration = Duration::from_secs(30);
 
+/// A batch that was given to the thread and what came of it.
+pub type Back = (Batch, Result<PushResponse, Refused>);
+
 /// A batch and where to answer.
 struct Job {
     batch: Batch,
-    reply: oneshot::Sender<Result<PushResponse, Refused>>,
+    reply: oneshot::Sender<Back>,
 }
 
 enum Msg {
@@ -79,7 +82,7 @@ enum Msg {
 
 /// Why a batch was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Refused {
+pub enum Refused {
     /// It will never be taken.
     Bad(&'static str),
     /// It could be taken later.
@@ -163,28 +166,40 @@ impl Taker {
 impl Ingest {
     /// One that takes nothing.
     #[cfg(test)]
-    #[allow(clippy::unwrap_used)]
     pub fn closed(access: &Arc<Access>, dir: &std::path::Path) -> Ingest {
+        Ingest::held(access, dir).0
+    }
+
+    /// One of which the test does what the thread would.
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    pub fn held(access: &Arc<Access>, dir: &std::path::Path) -> (Ingest, Held) {
         let dir = dir.display().to_string();
         let settings =
             crate::Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.clone())).unwrap();
-        Ingest {
-            queue: mpsc::channel(1).0,
+        let (queue, held) = mpsc::channel(QUEUE);
+        let ingest = Ingest {
+            queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
             shared: Arc::new(Shared::open(settings, now()).unwrap()),
             access: Arc::clone(access),
-        }
+        };
+        (ingest, Held(held))
+    }
+
+    /// Gives `batch` to the thread, and says where it comes back once it is
+    /// stored or refused. `None` if the hub is stopping.
+    pub async fn give(&self, batch: Batch) -> Option<oneshot::Receiver<Back>> {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.queue.send(Msg::Take(Job { batch, reply })).await;
+        sent.ok().map(|()| answer)
     }
 
     async fn push(&self, batch: Batch) -> Result<PushResponse, Status> {
-        let (reply, answer) = oneshot::channel();
-        let gone = |_| Status::unavailable("the hub is stopping; send again later");
-        self.queue
-            .send(Msg::Take(Job { batch, reply }))
-            .await
-            .map_err(|_| gone(()))?;
-        match answer.await.map_err(|_| gone(()))? {
+        let gone = || Status::unavailable("the hub is stopping; send again later");
+        let answer = self.give(batch).await.ok_or_else(gone)?;
+        match answer.await.map_err(|_| gone())?.1 {
             Ok(res) => Ok(res),
             Err(Refused::Bad(what)) => Err(Status::invalid_argument(what)),
             Err(Refused::Later) => Err(Status::unavailable(self.shared.problem().map_or_else(
@@ -223,6 +238,23 @@ impl Ingest {
         let (update, told) = self.updates.called(batch.sender(), client);
         self.tell(&told).await;
         update
+    }
+}
+
+/// What was given to an [`Ingest`] of a test.
+#[cfg(test)]
+pub struct Held(mpsc::Receiver<Msg>);
+
+#[cfg(test)]
+impl Held {
+    /// The next batch and where its answer goes, if one comes within five
+    /// seconds.
+    pub async fn next(&mut self) -> Option<(Batch, oneshot::Sender<Back>)> {
+        let soon = Duration::from_secs(5);
+        match kinetio::time::timeout(soon, self.0.recv()).await {
+            Ok(Some(Msg::Take(j))) => Some((j.batch, j.reply)),
+            _ => None,
+        }
     }
 }
 
@@ -400,7 +432,7 @@ impl Work {
             }
             // A sender that has gone sends again; it has no other way to
             // know.
-            let _ = job.reply.send(read.result);
+            let _ = job.reply.send((job.batch, read.result));
         }
         // What an unusually large batch needed is given back.
         self.rows.truncate(KEEP_ROWS);
@@ -690,7 +722,7 @@ mod tests {
         Work::new(Arc::new(shared), notices, Shutdown::new())
     }
 
-    fn job(events: u32) -> (Job, oneshot::Receiver<Result<PushResponse, Refused>>) {
+    fn job(events: u32) -> (Job, oneshot::Receiver<Back>) {
         let mut batch = Batch::new();
         batch.clear("web-1");
         for _ in 0..events {
@@ -712,7 +744,7 @@ mod tests {
         w.jobs.push(j);
         w.take(now());
         assert_eq!(
-            kinetio::block_on(answer).unwrap().map(|r| r.accepted),
+            kinetio::block_on(answer).unwrap().1.map(|r| r.accepted),
             Ok(3)
         );
         assert_eq!(w.shared.problem(), None);
@@ -779,17 +811,17 @@ mod tests {
             w.take(now());
             // What is wrong with a batch is wrong with it whatever the
             // store.
-            let refused = kinetio::block_on(refused).unwrap();
+            let refused = kinetio::block_on(refused).unwrap().1;
             assert!(matches!(refused, Err(Refused::Bad(_))), "{refused:?}");
             match kinetio::block_on(answer).unwrap() {
-                Ok(r) => {
+                (_, Ok(r)) => {
                     taken += u64::from(r.accepted);
                     None
                 }
-                Err(e) => Some(e),
+                (back, Err(e)) => Some((back.len(), e)),
             }
         });
-        assert_eq!(later, Some(Refused::Later));
+        assert_eq!(later, Some((51, Refused::Later)), "as it was given");
         assert_eq!(w.shared.counts.delayed.load(Relaxed), 1);
         assert_eq!(w.shared.counts.events.load(Relaxed), taken);
         assert!(w.shutdown.is_shutdown());
@@ -810,7 +842,7 @@ mod tests {
         w.take(now());
         let got: Vec<_> = answers
             .into_iter()
-            .map(|a| kinetio::block_on(a).unwrap().map(|r| r.accepted))
+            .map(|a| kinetio::block_on(a).unwrap().1.map(|r| r.accepted))
             .collect();
         assert_eq!(got, want);
         let s = w.shared.events.stats();
