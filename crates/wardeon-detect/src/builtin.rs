@@ -56,7 +56,7 @@ mod tests {
             .map(|i| (&i.title, &i.state, i.attack_tests, i.benign_tests))
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
-        assert!(set.infos().len() >= 189);
+        assert!(set.infos().len() >= 190);
         let loud: Vec<_> = set
             .infos()
             .iter()

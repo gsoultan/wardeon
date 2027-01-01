@@ -13,7 +13,7 @@ use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use kinetio::net::TcpListener;
-use kinetio_http::grpc::{Call, GrpcService, Routes, Status};
+use kinetio_http::grpc::{Call, Code, GrpcService, Routes, Status};
 use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ServerConfig;
 use kinetio_http::{Config, CoreServer, Shutdown};
@@ -76,6 +76,8 @@ pub struct Offer {
     pub problem: Option<String>,
     /// Who sent something last: its key, and the program with its version.
     pub heard: String,
+    /// The number of each part of the inventory that came, and what is in it.
+    pub inventory: Vec<(u32, Vec<u8>)>,
 }
 
 /// The same, for the hub and the test.
@@ -116,6 +118,34 @@ impl GrpcService for Packages {
     }
 }
 
+#[derive(Message, Default)]
+struct ReportInventoryRequest {
+    #[proto(2)]
+    part: u32,
+    #[proto(3)]
+    inventory: Vec<u8>,
+}
+
+#[derive(Message, Default)]
+struct ReportInventoryResponse {}
+
+/// Where they go, or none for a hub that is older than they are.
+struct Inventories(Option<Offers>);
+
+impl GrpcService for Inventories {
+    const NAME: &'static str = "wardeon.v1.InventoryService";
+
+    async fn call(&self, _: &str, call: Call<'_>) -> Result<(), Status> {
+        call.unary(async |req: ReportInventoryRequest| {
+            let none = || Status::new(Code::Unimplemented, "no such service");
+            let mut offer = self.0.as_ref().ok_or_else(none)?.lock().unwrap();
+            offer.inventory.push((req.part, req.inventory));
+            Ok(ReportInventoryResponse {})
+        })
+        .await
+    }
+}
+
 /// What a test gets of what an agent sends.
 #[derive(Clone)]
 struct Ingest {
@@ -124,6 +154,8 @@ struct Ingest {
     /// Each as it is.
     whole: Option<Sender<Event>>,
     offers: Offers,
+    /// Whether it takes the inventory, which an older hub does not.
+    inventory: bool,
 }
 
 impl GrpcService for Ingest {
@@ -174,16 +206,19 @@ impl Hub {
             to: to.clone(),
             whole: None,
             offers: Offers::default(),
+            inventory: false,
         };
         Hub::taking(addr, ingest, tls)
     }
 
-    /// One that has a version for agents to update to.
+    /// One that has a version for agents to update to, and keeps what is on
+    /// their hosts.
     pub fn offering(addr: &str, to: &Sender<(Instant, String)>, offers: &Offers) -> Hub {
         let ingest = Ingest {
             to: to.clone(),
             whole: None,
             offers: Arc::clone(offers),
+            inventory: true,
         };
         Hub::taking(addr, ingest, None)
     }
@@ -192,8 +227,13 @@ impl Hub {
     pub fn watching(addr: &str, to: &Sender<Event>) -> Hub {
         let whole = Some(to.clone());
         let (to, _) = channel();
-        let offers = Offers::default();
-        Hub::taking(addr, Ingest { to, whole, offers }, None)
+        let ingest = Ingest {
+            to,
+            whole,
+            offers: Offers::default(),
+            inventory: false,
+        };
+        Hub::taking(addr, ingest, None)
     }
 
     fn taking(addr: &str, ingest: Ingest, tls: Option<ServerConfig>) -> Hub {
@@ -203,7 +243,11 @@ impl Hub {
             let serve = async {
                 let on = TcpListener::bind(at.as_str())?;
                 let packages = Packages(Arc::clone(&ingest.offers));
-                let routes = Routes::new().add_service(ingest).add_service(packages);
+                let keeps = ingest.inventory.then(|| Arc::clone(&ingest.offers));
+                let routes = Routes::new()
+                    .add_service(ingest)
+                    .add_service(packages)
+                    .add_service(Inventories(keeps));
                 let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
                 let server = match tls {
                     Some(tls) => server.listen_tls(on, Arc::new(tls)),

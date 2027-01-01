@@ -6,9 +6,9 @@
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use super::SYSTEM;
 use super::body::Body;
 use super::read::{Reader, number, split, words};
+use super::{SYSTEM, said};
 
 const MAX_DISKS: usize = 64;
 
@@ -93,24 +93,6 @@ pub fn write(root: &Path, reader: &mut Reader, to: &mut Body) {
             });
         }
     });
-}
-
-/// `text`, unless it is what makers leave there who have nothing to say.
-fn said(text: &[u8]) -> &[u8] {
-    const NOTHING: &[&[u8]] = &[
-        b"to be filled by o.e.m.",
-        b"system manufacturer",
-        b"system product name",
-        b"system serial number",
-        b"default string",
-        b"not specified",
-        b"none",
-        b"0",
-    ];
-    if NOTHING.iter().any(|n| n.eq_ignore_ascii_case(text)) {
-        return b"";
-    }
-    text
 }
 
 fn disks(dir: &Path, reader: &mut Reader) -> Vec<(String, Vec<u8>, u64)> {

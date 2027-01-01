@@ -88,9 +88,9 @@ function Machine({ children }: { children: string }) {
   return <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>{children === '' ? '—' : children}</Text>
 }
 
-/** What a thing is called. On the page of a host it leads to all others like it. */
+/** What a thing is called, which may be a sentence on Windows. On the page of a host it leads to all others like it. */
 function Name({ list, name, text = name, everywhere }: { list: List; name: string; text?: string; everywhere: boolean }) {
-  const all = { fw: 500, style: { wordBreak: 'break-all' } } as const
+  const all = { fw: 500, style: { wordBreak: 'break-word' } } as const
   return everywhere ? <Text {...all}>{text}</Text> : <TextLink to="/inventory" search={{ show: list, q: name }} {...all}>{text}</TextLink>
 }
 
@@ -102,7 +102,7 @@ function columns(list: List, everywhere: boolean): Column[] {
   switch (list) {
     case 'packages':
       return [
-        { head: 'Package', w: '35%', cell: ({ package: p }) => p && <><Name list={list} name={p.name} everywhere={everywhere} />{p.vendor !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.vendor}</Text>}</> },
+        { head: 'Package', w: '35%', cell: ({ package: p }) => p && <><Name list={list} name={p.name} everywhere={everywhere} />{p.vendor !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.vendor}</Text>}{p.user !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Only for {p.user}</Text>}</> },
         { head: 'Version', w: '25%', cell: ({ package: p }) => p && <Machine>{p.version}</Machine> },
         { head: 'Made for', cell: ({ package: p }) => p && <Text size="sm">{[p.architecture, p.format].filter((t) => t !== '').join(', ')}</Text> },
         { head: 'Installed', cell: ({ package: p }) => p && <When nanos={p.installedUnixNanos} /> },
@@ -130,7 +130,7 @@ function columns(list: List, everywhere: boolean): Column[] {
             <>
               <Name list={list} name={a.name} everywhere={everywhere} />
               {a.fullName !== '' && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{a.fullName}</Text>}
-              {a.administrator && <Badge variant="light" miw="max-content" color="orange">administrator</Badge>}
+              {a.administrator && <div><Badge variant="light" miw="max-content" color="orange">administrator</Badge></div>}
             </>
           ),
         },

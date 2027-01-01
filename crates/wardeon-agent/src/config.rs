@@ -57,7 +57,6 @@ pub struct Config {
     /// Where what they were like is saved; `None` to save nothing.
     pub baseline: Option<PathBuf>,
     /// Whether the hub is told what is on this host.
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub inventory: bool,
     /// Where the service looks that installs new versions. Set by the unit
     /// in the package, which comes with that service.

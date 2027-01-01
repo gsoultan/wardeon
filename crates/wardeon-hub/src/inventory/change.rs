@@ -5,6 +5,7 @@
 //! host: what was installed, who listens now, and who can sign in.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use wardeon_core::wire::Batch;
@@ -78,7 +79,7 @@ pub fn events(host: &str, old: Option<Inventory>, new: &Inventory, now: i64) -> 
         let sure = (old.left_out == 0, new.left_out == 0);
         packages(&mut tell, &between(&mut old.packages, &new.packages, sure));
         ports(&mut tell, &between(&mut old.ports, &new.ports, sure));
-        accounts(&mut tell, &between(&mut old.accounts, &new.accounts, sure));
+        accounts(&mut tell, between(&mut old.accounts, &new.accounts, sure));
     }
     tell.end()
 }
@@ -126,23 +127,36 @@ fn between<'a, T: Item + PartialEq>(
     all
 }
 
+/// What tells a package from others that may be there at the same time.
+fn key(p: &Package) -> (&str, &str, &str) {
+    (&p.name, &p.architecture, &p.user)
+}
+
+fn first<'a>(all: &[&'a Package]) -> Option<(&'a str, &'a str, &'a str)> {
+    all.first().map(|p| key(p))
+}
+
 fn packages(tell: &mut Tell, all: &Between<'_, Package>) {
-    let of = |p: &Package| -> [(&'static str, String); 4] {
+    let of = |p: &Package| -> [(&'static str, String); 5] {
         [
             ("package.name", p.name.clone()),
             ("package.version", p.version.clone()),
             ("package.architecture", p.architecture.clone()),
             ("package.type", p.format.clone()),
+            (ecs::USER_NAME, p.user.clone()),
         ]
     };
+    let whose = |p: &Package| match p.user.as_str() {
+        "" => String::new(),
+        user => format!(" for {user}"),
+    };
     // Both are in order, so those of one name are beside each other.
-    let same = |a: &Package, b: &Package| (&a.name, &a.architecture) == (&b.name, &b.architecture);
+    let same = |a: &Package, b: &Package| key(a) == key(b);
     let mut gone = all.gone.chunk_by(|a, b| same(a, b)).peekable();
     let mut came = all.came.chunk_by(|a, b| same(a, b)).peekable();
     loop {
         let (g, c) = (gone.peek().copied(), came.peek().copied());
-        let key = |p: &[&Package]| p.first().map(|p| (p.name.clone(), p.architecture.clone()));
-        let (gk, ck) = (g.and_then(key), c.and_then(key));
+        let (gk, ck) = (g.and_then(first), c.and_then(first));
         if gk.is_none() && ck.is_none() {
             break;
         }
@@ -151,12 +165,15 @@ fn packages(tell: &mut Tell, all: &Between<'_, Package>) {
             && let (Some([old]), Some([new])) = (g, c)
         {
             let text = format!(
-                "{} was updated from {} to {}",
-                new.name, old.version, new.version
+                "{} was updated from {} to {}{}",
+                new.name,
+                old.version,
+                new.version,
+                whose(new)
             );
-            let [name, version, architecture, kind] = of(new);
+            let [name, version, architecture, kind, user] = of(new);
             let before = ("package.previous_version", old.version.clone());
-            let fields = [name, version, before, architecture, kind];
+            let fields = [name, version, before, architecture, kind, user];
             let fields = fields.each_ref().map(|(n, v)| (*n, v.as_str()));
             tell.tell("package", "package-updated", &text, &fields);
             gone.next();
@@ -170,7 +187,7 @@ fn packages(tell: &mut Tell, all: &Between<'_, Package>) {
             (came.next(), "package-installed", "installed")
         };
         for p in group.into_iter().flatten() {
-            let text = format!("{} {} was {was}", p.name, p.version);
+            let text = format!("{} {} was {was}{}", p.name, p.version, whose(p));
             let fields = of(p);
             let fields = fields.each_ref().map(|(n, v)| (*n, v.as_str()));
             tell.tell("package", action, &text, &fields);
@@ -234,7 +251,28 @@ fn without(all: &[String], others: &[String]) -> String {
     all.join(",")
 }
 
-fn accounts(tell: &mut Tell, all: &Between<'_, LocalAccount>) {
+/// Whether `a` is of Windows, where an account has no shell, and a number that
+/// no other one ever had.
+fn is_windows(a: &LocalAccount) -> bool {
+    a.id.starts_with("S-")
+}
+
+/// Takes those that only have another name now from what came and is gone.
+fn renamed<'a>(all: &mut Between<'a, LocalAccount>) -> Vec<(&'a LocalAccount, &'a LocalAccount)> {
+    let named = |all: &[&'a LocalAccount]| -> HashMap<&'a str, &'a LocalAccount> {
+        let windows = all.iter().filter(|a| is_windows(a));
+        windows.map(|a| (a.id.as_str(), *a)).collect()
+    };
+    let (gone, came) = (named(&all.gone), named(&all.came));
+    all.gone.retain(|a| !came.contains_key(a.id.as_str()));
+    all.came.retain(|a| !gone.contains_key(a.id.as_str()));
+    let pair = |(id, old): (&&str, &&'a LocalAccount)| Some((*old, *came.get(id)?));
+    gone.iter().filter_map(pair).collect()
+}
+
+fn accounts(tell: &mut Tell, mut all: Between<'_, LocalAccount>) {
+    let renamed = renamed(&mut all);
+    all.both.extend(renamed);
     let yes = |y: bool| if y { "yes" } else { "no" };
     let mut say = |action: &str, text: &str, a: &LocalAccount, more: &[(&str, &str)]| {
         let groups = a.groups.join(",");
@@ -264,7 +302,9 @@ fn accounts(tell: &mut Tell, all: &Between<'_, LocalAccount>) {
         if !a.groups.is_empty() {
             let _ = write!(text, ", in {}", a.groups.join(", "));
         }
-        let _ = write!(text, ", and the shell {}", shell(a));
+        if !is_windows(a) {
+            let _ = write!(text, ", and the shell {}", shell(a));
+        }
         say("account-added", &text, a, &[]);
     }
     for (old, new) in &all.both {
@@ -277,6 +317,11 @@ fn accounts(tell: &mut Tell, all: &Between<'_, LocalAccount>) {
             changed.push(what);
             let _ = write!(text, "{}{how}", if text.is_empty() { " " } else { "; " });
         };
+        // One that nobody could name is called by its number.
+        let named = |a: &LocalAccount| a.name != a.id;
+        if old.name != new.name && named(old) && named(new) {
+            change("name", format_args!("was called {}", old.name));
+        }
         if old.id != new.id {
             change("id", format_args!("has ID {} and had {}", new.id, old.id));
         }
@@ -292,7 +337,9 @@ fn accounts(tell: &mut Tell, all: &Between<'_, LocalAccount>) {
                 format_args!("has the shell {} and had {}", shell(new), shell(old)),
             );
         }
-        if old.home != new.home {
+        if old.home != new.home && old.home.is_empty() {
+            change("home", format_args!("has its home in {} now", new.home));
+        } else if old.home != new.home {
             change(
                 "home",
                 format_args!("has its home in {} and had it in {}", new.home, old.home),
@@ -319,9 +366,21 @@ fn accounts(tell: &mut Tell, all: &Between<'_, LocalAccount>) {
                 format_args!("is called {:?} and was {:?}", new.full_name, old.full_name),
             );
         }
-        // It follows from the others, unless this version counts otherwise.
+        if old.can_sign_in != new.can_sign_in && is_windows(new) {
+            let now = if new.can_sign_in {
+                "can sign in now"
+            } else {
+                "can no longer sign in"
+            };
+            change("can_sign_in", format_args!("{now}"));
+        }
+        // The rest follows from the others, unless this version counts
+        // otherwise.
         if changed.is_empty() {
             continue;
+        }
+        if old.administrator != new.administrator {
+            changed.push("administrator");
         }
         changed.dedup();
         let changed = changed.join(",");

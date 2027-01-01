@@ -9,8 +9,8 @@ description: >-
   A program that runs as the web server's account now waits for connections
   from other hosts. Web servers open their own ports as root, so this is
   often a shell that somebody left after breaking into a web application.
-  Find the program with `ss -ltnp`, and look at what the web server was
-  asked just before.
+  Find the program with `ss -ltnp`, or on Windows with `netstat -abno`, and
+  look at what the web server was asked just before.
 tags: [attack.execution, attack.command-and-control, attack.t1059, attack.t1505.003]
 falsepositives:
   - An application server that runs as this account and is reached without a proxy
@@ -21,12 +21,15 @@ detection:
   selection:
     event.action: port-opened
     network.transport: tcp
-    user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+  web:
+    - user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+    # Each application of IIS has an account of its own.
+    - user.name|startswith: 'IIS APPPOOL'
   loopback:
     server.ip|cidr: [127.0.0.0/8, '::1/128']
   usual:
     server.port: [80, 443]
-  condition: selection and not loopback and not usual
+  condition: selection and web and not loopback and not usual
 wardeon:
   group-by: [host.name, server.port]
   tests:
@@ -35,9 +38,13 @@ wardeon:
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '4444', user.name: www-data}
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: '::', server.port: '8081', user.name: apache, process.name: perl}
+      - source: wardeon.inventory
+        fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '8443', user.name: 'IIS APPPOOL\DefaultAppPool', process.name: powershell.exe}
     benign:
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 127.0.0.1, server.port: '8000', user.name: www-data, process.name: gunicorn}
+      - source: wardeon.inventory
+        fields: {event.action: port-opened, network.transport: tcp, server.ip: 127.0.0.1, server.port: '21034', user.name: 'IIS APPPOOL\Shop', process.name: dotnet.exe}
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '443', user.name: www-data}
       - source: wardeon.inventory
@@ -49,7 +56,8 @@ status: stable
 level: medium
 description: >-
   A program now listens on a port that the tools of attackers use unless
-  they are told otherwise. Find out which one with `ss -ltnp`.
+  they are told otherwise. Find out which one with `ss -ltnp`, or on Windows
+  with `netstat -abno`.
 tags: [attack.command-and-control, attack.t1571]
 falsepositives:
   - A service that happens to have this port
@@ -64,7 +72,8 @@ detection:
   loopback:
     server.ip|cidr: [127.0.0.0/8, '::1/128']
   web:
-    user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+    - user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+    - user.name|startswith: 'IIS APPPOOL'
   condition: selection and not loopback and not web
 wardeon:
   group-by: [host.name, server.port]
@@ -77,6 +86,8 @@ wardeon:
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 127.0.0.1, server.port: '4444', user.name: ann}
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '44441', user.name: ann}
+      - source: wardeon.inventory
+        fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '4444', user.name: 'IIS APPPOOL\Shop'}
 ---
 title: A new port can be reached from other hosts
 id: 3825b441-e3e1-440c-9482-04e3ccbc4bb3
@@ -104,7 +115,8 @@ detection:
   tools:
     server.port: [1337, 4444, 5554, 6666, 12345, 31337, 54321]
   web:
-    user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+    - user.name: [www-data, apache, nginx, httpd, http, wwwrun, www, lighttpd]
+    - user.name|startswith: 'IIS APPPOOL'
   condition: selection and not loopback and not any and not tools and not web
 wardeon:
   group-by: [host.name, server.port]
@@ -114,6 +126,8 @@ wardeon:
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '5432', user.name: postgres}
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 10.0.0.5, server.port: '8080', user.name: ann}
+      - source: wardeon.inventory
+        fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '5985', user.name: SYSTEM, process.name: System}
     benign:
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: tcp, server.ip: '::1', server.port: '5432', user.name: postgres}
@@ -121,6 +135,8 @@ wardeon:
         fields: {event.action: port-opened, network.transport: tcp, server.ip: 0.0.0.0, server.port: '41234', user.name: root}
       - source: wardeon.inventory
         fields: {event.action: port-opened, network.transport: udp, server.ip: 0.0.0.0, server.port: '514', user.name: root}
+      - source: wardeon.inventory
+        fields: {event.action: port-opened, network.transport: tcp, server.ip: '::', server.port: '49664', user.name: SYSTEM, process.name: lsass.exe}
 ---
 title: A tool of attackers was installed
 id: 9b46e891-ef59-4699-a44f-fd97b1940394
@@ -175,17 +191,87 @@ detection:
       - tor
       - wfuzz
       - zmap
-  condition: action and tool
+  # Here the version is often a part of the name.
+  windows:
+    package.type: [exe, msi]
+    package.name|startswith:
+      - Advanced IP Scanner
+      - Advanced Port Scanner
+      - Angry IP Scanner
+      - Burp Suite
+      - Cain & Abel
+      - L0phtCrack
+      - Metasploit
+      - Nmap
+      - SoftPerfect Network Scanner
+  condition: action and (tool or windows)
 wardeon:
   tests:
     attack:
       - source: wardeon.inventory
         fields: {event.action: package-installed, package.name: nmap, package.version: 7.94, package.type: deb}
+      - source: wardeon.inventory
+        fields: {event.action: package-installed, package.name: Advanced IP Scanner 2.5.1, package.version: 2.5.4594.1, package.type: msi, user.name: eve}
     benign:
       - source: wardeon.inventory
         fields: {event.action: package-updated, package.name: nmap, package.version: 7.95, package.type: deb}
       - source: wardeon.inventory
         fields: {event.action: package-installed, package.name: johnzon, package.version: '1', package.type: rpm}
+      - source: wardeon.inventory
+        fields: {event.action: package-installed, package.name: nmap-common, package.version: '7.94', package.type: deb}
+---
+title: A program to control this host from afar was installed
+id: 2cc121b8-0ec2-4c8b-9972-9ebf6ed9d95e
+status: stable
+level: medium
+description: >-
+  Whoever has the number or the account of this program sees the screen of
+  this host and works on it. Support uses these, and so do those who talk
+  people into installing one, or who want a way back in that looks like
+  support. Ask who installed it, and for whom.
+tags: [attack.command-and-control, attack.persistence, attack.t1219]
+falsepositives:
+  - The program your own support uses. Add an exception for it
+logsource:
+  product: wardeon
+  service: inventory
+detection:
+  selection:
+    event.action: package-installed
+    package.name|startswith:
+      - Action1 Agent
+      - AnyDesk
+      - AteraAgent
+      - DWAgent
+      - FleetDeck
+      - GoTo Resolve
+      - LogMeIn
+      - Mesh Agent
+      - MeshAgent
+      - NetSupport
+      - Remote Utilities
+      - RustDesk
+      - ScreenConnect
+      - SimpleHelp
+      - Splashtop
+      - Supremo
+      - TeamViewer
+      - TightVNC
+      - UltraVNC
+      - Zoho Assist
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.inventory
+        fields: {event.action: package-installed, package.name: ScreenConnect Client (4f6a1b), package.version: 24.1.7.8892, package.type: msi}
+      - source: wardeon.inventory
+        fields: {event.action: package-installed, package.name: anydesk, package.version: 6.3.2, package.type: deb}
+    benign:
+      - source: wardeon.inventory
+        fields: {event.action: package-updated, package.name: TeamViewer, package.version: '15.50', package.type: exe}
+      - source: wardeon.inventory
+        fields: {event.action: package-installed, package.name: Microsoft Teams, package.version: '24.1', package.type: appx}
 ---
 title: Something that defends this host was removed
 id: a19ae6af-267a-4931-90d1-c75add5bfe69
@@ -229,17 +315,53 @@ detection:
       - sysmonforlinux
       - ufw
       - wazuh-agent
-  condition: action and defence
+  windows:
+    package.type: [exe, msi]
+    package.name|startswith:
+      - Avast
+      - AVG
+      - Avira
+      - Bitdefender
+      - Carbon Black
+      - Cisco Secure Endpoint
+      - Cortex XDR
+      - CrowdStrike
+      - Cybereason
+      - Cylance
+      - ESET
+      - FortiClient
+      - FortiEDR
+      - Huntress
+      - Kaspersky
+      - Malwarebytes
+      - McAfee
+      - Norton
+      - osquery
+      - Sentinel Agent
+      - Sophos
+      - Symantec Endpoint
+      - Trellix
+      - Trend Micro
+      - UniversalForwarder
+      - VMware Carbon Black
+      - Wazuh Agent
+      - Webroot
+      - WithSecure
+  condition: action and (defence or windows)
 wardeon:
   tests:
     attack:
       - source: wardeon.inventory
         fields: {event.action: package-removed, package.name: auditd, package.version: 1:3.1.2, package.type: deb}
+      - source: wardeon.inventory
+        fields: {event.action: package-removed, package.name: ESET Endpoint Security, package.version: 11.0.2032.0, package.type: msi}
     benign:
       - source: wardeon.inventory
         fields: {event.action: package-updated, package.name: auditd, package.version: 1:3.1.3, package.type: deb}
       - source: wardeon.inventory
         fields: {event.action: package-removed, package.name: nginx, package.version: 1.24.0, package.type: deb}
+      - source: wardeon.inventory
+        fields: {event.action: package-removed, package.name: avgtools, package.version: '1', package.type: rpm}
 ---
 title: Another account than root has root's user ID
 id: cbb05c18-2dd5-43ee-b406-c151082aa96d

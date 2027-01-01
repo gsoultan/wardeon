@@ -92,6 +92,23 @@ pub fn narrow(buf: &[u16]) -> OsString {
     OsString::from_wide(text)
 }
 
+/// The text at `at`, which has a 0 at its end.
+///
+/// # Safety
+/// It is null, or there is such a text.
+pub unsafe fn narrow_at(at: *const u16) -> String {
+    if at.is_null() {
+        return String::new();
+    }
+    let mut len = 0;
+    // SAFETY: none of these is behind the 0 at the end.
+    while unsafe { *at.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: so many letters are there.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(at, len) })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

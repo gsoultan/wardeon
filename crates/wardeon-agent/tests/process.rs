@@ -167,7 +167,8 @@ impl Agent {
     /// asks a log file that it keeps open how long it is.
     #[cfg(windows)]
     fn rests(&self) {
-        let busy = || wardeon_windows::console::busy(self.child.id()).unwrap();
+        let it = wardeon_windows::process::Process::open(self.child.id()).unwrap();
+        let busy = || it.times().unwrap().1;
         // The other tests keep it busy: there is more to hear of than on Linux.
         let rests = (0..12).any(|_| {
             let before = busy();

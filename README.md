@@ -7,11 +7,11 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
-or a value in the registry that matters changes, an inventory of each Linux host
+or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), syslog from firewalls, routers
 and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (189 come with it), alerts that show what they are based on and go to
+rules (190 come with it), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -226,7 +226,7 @@ name on the Agents page, and one that was given away can be taken back alone.
 
 ## Inventory
 
-The Inventory page lists the hosts with an agent on Linux, and finds on which of
+The Inventory page lists the hosts with an agent, and finds on which of
 them a package, an open port, a process or an account is. The page of a host shows
 what machine it is and how it is connected too. An agent looks once a minute at
 packages, ports and accounts, and once an hour at the rest, and tells only what
@@ -235,13 +235,19 @@ changed. "Look again" on the page of a host makes it look at all of it at once.
 What is new, gone or changed of packages, ports and accounts is an event with the
 source `wardeon.inventory`, and rules run on it: another account with the user ID
 of root, one that signs in without a password, a port the web server's account
-opened, a tool of attackers that was installed, and a defence that was removed are
-alerts.
+opened, a tool of attackers or one to control the host from afar that was
+installed, and a defence that was removed are alerts.
 
 Passwords in the commands of processes are left out as far as the agent can tell
 them. Whoever may look at the console sees all the rest.
 
-Which program has a port is not shown for most: the kernel tells that only to
+On Windows, packages are what the list of installed programs shows, also of one
+person, apps of the Store and the updates of Windows. Accounts are those of the
+host itself and whoever else administers it, such as a group of its domain.
+Whether an account has a password is not known if Windows says that it may have
+none.
+
+On Linux, which program has a port is not shown for most: the kernel tells that only to
 who may look into every process, and the agent may not. To let it, run
 `sudo systemctl edit wardeon-agent` and add the lines below. Whoever breaks into
 the agent can then read all that is in memory, too.
@@ -387,7 +393,7 @@ through it count for all its clients together.
 | `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |
-| `WARDEON_AGENT_INVENTORY` | `on` | Whether to tell what is on the host. On Linux only |
+| `WARDEON_AGENT_INVENTORY` | `on` | Whether to tell what is on the host |
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
 | `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
@@ -403,7 +409,7 @@ checked:
 | `WARDEON_AGENT_REGISTRY` | `on` | Whether to tell of values in the registry that are created, changed or deleted, where files are checked |
 | `WARDEON_AGENT_REGISTRY_PATHS` | `usual`: what starts by itself, services, how people sign in, and the switches of Defender, the firewall and Remote Desktop | Which: a key, `KEY:value\|value` for some of its values, or `KEY\**` for all below it |
 | `WARDEON_AGENT_REGISTRY_SKIP` | none | Which of those not |
-| `WARDEON_AGENT_STATE` | `C:\ProgramData\Wardeon\positions` | As above |
+| `WARDEON_AGENT_STATE` | `C:\ProgramData\Wardeon\positions` | As above. The programs of people who are not signed in are kept next to it, in `programs` |
 
 ## License
 

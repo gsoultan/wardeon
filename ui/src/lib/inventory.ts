@@ -26,7 +26,7 @@ interface Words {
 }
 
 export const LISTS: Record<List, Words> = {
-  packages: { part: InventoryPart.PACKAGES, label: 'Packages', one: 'package', many: 'packages', every: 'minute', placeholder: 'Part of a name, a version or a vendor' },
+  packages: { part: InventoryPart.PACKAGES, label: 'Packages', one: 'package', many: 'packages', every: 'minute', placeholder: 'Part of a name, a version or a vendor, or an account' },
   ports: { part: InventoryPart.PORTS, label: 'Open ports', one: 'open port', many: 'open ports', every: 'minute', placeholder: 'A port, an account or a program' },
   processes: { part: InventoryPart.PROCESSES, label: 'Processes', one: 'process', many: 'processes', every: 'hour', placeholder: 'Part of a name or a command, or an account' },
   accounts: { part: InventoryPart.ACCOUNTS, label: 'Accounts', one: 'account', many: 'accounts', every: 'minute', placeholder: 'Part of a name, a group or a shell' },

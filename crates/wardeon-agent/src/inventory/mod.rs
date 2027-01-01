@@ -11,27 +11,24 @@
 //! the hub has already, so a host on which nothing changes sends nothing but
 //! its processes, once an hour.
 
-mod accounts;
 mod body;
-mod network;
-mod packages;
-mod ports;
-mod processes;
-mod read;
-mod system;
+mod command;
+#[cfg(unix)]
+mod linux;
+mod sockets;
 mod teller;
-#[cfg(test)]
-mod tests;
+#[cfg(windows)]
+mod windows;
 
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io;
-use std::path::{Path, PathBuf};
 
-use accounts::Names;
 use body::Body;
-use ports::Ports;
-use read::{Reader, Stamp};
+#[cfg(unix)]
+pub use linux::Host;
 pub use teller::run;
+#[cfg(windows)]
+pub use windows::Host;
 
 use crate::say;
 
@@ -92,38 +89,30 @@ pub struct Found {
     sum: u64,
 }
 
-/// The files in which accounts are kept.
-const ACCOUNT_FILES: [&str; 3] = ["etc/passwd", "etc/group", "etc/shadow"];
+/// What is looked at every time.
+const OFTEN: [Part; 3] = [Part::Accounts, Part::Packages, Part::Ports];
+/// What only is when everything is.
+const SELDOM: [Part; 3] = [Part::System, Part::Network, Part::Processes];
 
 /// Looks at this host, and knows what the hub has of it.
 #[derive(Debug)]
 pub struct Look {
-    root: PathBuf,
-    reader: Reader,
+    host: Host,
     body: Body,
-    names: Names,
-    ports: Ports,
     /// What stands for what the hub has of each part.
     has: [Option<u64>; PARTS],
-    accounts: Option<[Stamp; 3]>,
-    packages: Option<[Stamp; 6]>,
     /// What could not be read the last time.
     failing: [bool; PARTS],
 }
 
 impl Look {
-    /// At the host whose files are below `root`.
+    /// At `host`.
     #[must_use]
-    pub fn new(root: &Path) -> Look {
+    pub fn new(host: Host) -> Look {
         Look {
-            root: root.to_owned(),
-            reader: Reader::default(),
+            host,
             body: Body::default(),
-            names: Names::default(),
-            ports: Ports::default(),
             has: [None; PARTS],
-            accounts: None,
-            packages: None,
             failing: [false; PARTS],
         }
     }
@@ -131,53 +120,23 @@ impl Look {
     /// Looks at what may have changed, or with `all` at everything, and gives
     /// `each` part of which the hub has something else.
     pub fn look(&mut self, all: bool, mut each: impl FnMut(Found)) {
-        // Who owns a port or a process is told by name.
-        let stamps = ACCOUNT_FILES.map(|f| Stamp::of(&self.root.join(f)));
-        let accounts = all || self.accounts != Some(stamps) || !self.knows(Part::Accounts);
-        if accounts {
-            self.names.read(&self.root, &mut self.reader);
-            self.body.clear();
-            let read = accounts::write(&self.root, &mut self.reader, &mut self.body);
-            if self.works(Part::Accounts, &read) {
-                self.accounts = Some(stamps);
-                self.found(Part::Accounts, &mut each);
-            }
+        let seldom: &[Part] = if all { &SELDOM } else { &[] };
+        for part in OFTEN.iter().chain(seldom) {
+            self.one(*part, all, &mut each);
         }
-        let stamps = packages::stamp(&self.root);
-        if all || self.packages != Some(stamps) || !self.knows(Part::Packages) {
-            self.body.clear();
-            let read = packages::write(&self.root, &mut self.reader, &mut self.body);
-            if self.works(Part::Packages, &read) {
-                self.packages = Some(stamps);
-                self.found(Part::Packages, &mut each);
-            }
+        if all {
+            // Of a large host these are large, and not needed for an hour.
+            self.body = Body::default();
         }
+    }
+
+    fn one(&mut self, part: Part, all: bool, each: &mut impl FnMut(Found)) {
+        let again = all || !self.knows(part);
         self.body.clear();
-        let fresh = all || accounts || !self.knows(Part::Ports);
-        let Look {
-            root,
-            names,
-            reader,
-            body,
-            ..
-        } = self;
-        if self.ports.write(root, names, fresh, reader, body) {
-            self.found(Part::Ports, &mut each);
+        let read = self.host.write(part, again, &mut self.body);
+        if self.works(part, read.as_ref().err()) && read.is_ok_and(|wrote| wrote) {
+            self.found(part, each);
         }
-        if !all {
-            return;
-        }
-        self.body.clear();
-        system::write(&self.root, &mut self.reader, &mut self.body);
-        self.found(Part::System, &mut each);
-        self.body.clear();
-        network::write(&self.root, &mut self.reader, &mut self.body);
-        self.found(Part::Network, &mut each);
-        self.body.clear();
-        processes::write(&self.root, &self.names, &mut self.reader, &mut self.body);
-        self.found(Part::Processes, &mut each);
-        // Of a large host these are large, and not needed for an hour.
-        self.body = Body::default();
     }
 
     /// The hub has taken `found`.
@@ -192,17 +151,17 @@ impl Look {
         self.has = [None; PARTS];
     }
 
-    /// Whether `part` could be `read`. Says so once if not.
-    fn works(&mut self, part: Part, read: &io::Result<()>) -> bool {
+    /// Whether `part` could be read. Says so once if not, and why.
+    fn works(&mut self, part: Part, wrong: Option<&io::Error>) -> bool {
         let failing = self.failing.get_mut(part.at());
-        let before = failing.map(|f| std::mem::replace(f, read.is_err()));
-        if let (Err(e), Some(false)) = (read, before) {
+        let before = failing.map(|f| std::mem::replace(f, wrong.is_some()));
+        if let (Some(e), Some(false)) = (wrong, before) {
             say!(
                 "cannot read the {} of this host: {e}; trying again",
                 part.word()
             );
         }
-        read.is_ok()
+        wrong.is_none()
     }
 
     fn knows(&self, part: Part) -> bool {
@@ -225,4 +184,22 @@ impl Look {
             each(Found { part, bytes, sum });
         }
     }
+}
+
+/// `text`, unless it is what makers leave there who have nothing to say.
+fn said(text: &[u8]) -> &[u8] {
+    const NOTHING: &[&[u8]] = &[
+        b"to be filled by o.e.m.",
+        b"system manufacturer",
+        b"system product name",
+        b"system serial number",
+        b"default string",
+        b"not specified",
+        b"none",
+        b"0",
+    ];
+    if NOTHING.iter().any(|n| n.eq_ignore_ascii_case(text)) {
+        return b"";
+    }
+    text
 }

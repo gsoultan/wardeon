@@ -37,6 +37,8 @@ jobs:
       - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent --no-fail-fast
       - name: What a look at the registry of a real host finds and costs
         run: cargo test -p wardeon-agent --bins this_host -- --nocapture
+      - name: What the inventory of a real host is and costs
+        run: cargo test -p wardeon-agent --lib this_host -- --nocapture
       # It changes the host, so it is the last.
       - name: What attackers do is found on a real host
         run: cargo test -p wardeon-agent --test attack -- --ignored --nocapture

@@ -15,10 +15,14 @@
 #![allow(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+pub mod account;
 pub mod console;
 pub mod control;
 pub mod eventlog;
 pub mod file;
+pub mod machine;
+pub mod network;
+pub mod process;
 pub mod registry;
 pub mod service;
 pub mod watch;
@@ -36,6 +40,15 @@ fn check(ok: BOOL) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// From 1601, where Windows begins to count, to 1970, in steps of 100 ns.
+const TO_1970: i64 = 116_444_736_000_000_000;
+
+/// `at`, as Windows counts it, in nanoseconds since 1970.
+#[must_use]
+pub fn nanos(at: i64) -> i64 {
+    at.saturating_sub(TO_1970).saturating_mul(100)
 }
 
 /// A handle that is closed when it is dropped.

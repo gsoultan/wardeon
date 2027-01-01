@@ -6,14 +6,13 @@
 //! nobody but the hub.
 
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kinetio::sync::mpsc::Receiver;
 use kinetio_http::grpc::{Channel, Code, Status};
 use kinetio_http::protobuf::Message;
 
-use super::{Found, Look};
+use super::{Found, Host, Look};
 use crate::say;
 
 /// From one look at what may have changed to the next.
@@ -50,15 +49,15 @@ enum Sent {
     Never,
 }
 
-/// Tells the hub at the other end of `channel` what is on the host whose files
-/// are below `root`, which is called `sender` there, for as long as it runs.
-/// The hub asks for all of it through `asked`.
-pub async fn run(channel: Channel, sender: String, root: PathBuf, mut asked: Receiver<()>) {
+/// Tells the hub at the other end of `channel` what is on `host`, which is
+/// called `sender` there, for as long as it runs. The hub asks for all of it
+/// through `asked`.
+pub async fn run(channel: Channel, sender: String, host: Host, mut asked: Receiver<()>) {
     let to = Hub {
         channel: channel.with_timeout(ARRIVES).send_gzip(true),
         sender,
     };
-    let mut look = Look::new(&root);
+    let mut look = Look::new(host);
     let mut all = true;
     let mut all_at = Instant::now();
     // What could not be sent. Until it can be there is no reason to look.

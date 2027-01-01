@@ -11,36 +11,19 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::time::Duration;
 
 use super::PORTS;
 use super::accounts::Names;
 use super::body::Body;
 use super::read::{Reader, hex, number, split, words};
+use super::sockets::{Socket, Sockets, TCP, UDP};
 
 const MAX_PORTS: usize = 2_000;
 /// The most sockets over UDP looked at. A server for names may have thousands
 /// for a moment each.
 const MAX_LOOKED: usize = 10_000;
-/// How long a socket over UDP must be there to be one that somebody listens
-/// on. Nothing in it says so, and whoever asks something has one for as long
-/// as the answer takes.
-const STAYS: Duration = Duration::from_secs(2);
-
 /// The right to see what other programs have open.
 const SEE_PROGRAMS: u32 = 19;
-
-const TCP: &str = "tcp";
-const UDP: &str = "udp";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Socket {
-    transport: &'static str,
-    port: u16,
-    address: IpAddr,
-    user: u64,
-    inode: u64,
-}
 
 /// The address and port in `0100007F:0035`. Each four bytes of the address are
 /// a number as this processor keeps it.
@@ -91,8 +74,8 @@ fn sockets(net: &Path, reader: &mut Reader, all: &mut Vec<Socket>) -> io::Result
                     transport,
                     port,
                     address,
-                    user: id(user),
-                    inode: id(inode),
+                    owner: id(user),
+                    id: id(inode),
                 });
             } else if transport == TCP {
                 return ControlFlow::Break(());
@@ -109,38 +92,23 @@ fn sockets(net: &Path, reader: &mut Reader, all: &mut Vec<Socket>) -> io::Result
             _ => {}
         }
     }
-    all.sort_unstable();
     Ok(())
 }
 
-/// Who listens as far as two looks can tell. Over TCP that is who did in
-/// either: a service that starts again is gone for a moment, and nobody wants
-/// to hear of that. Over UDP it is who did in both, see [`STAYS`].
-fn of_both(before: &[Socket], now: &[Socket], all: &mut Vec<Socket>) {
-    let was = |s: &&Socket| before.binary_search(s).is_ok();
-    let is = |s: &&Socket| now.binary_search(s).is_ok();
-    all.clear();
-    all.extend(now.iter().filter(|s| s.transport == TCP || was(s)));
-    all.extend(before.iter().filter(|s| s.transport == TCP && !is(s)));
-    all.sort_unstable();
-}
-
-/// What is known of who listens between two looks.
+/// Who listens, and what is needed to say so.
 #[derive(Debug, Default)]
 pub struct Ports {
-    now: Vec<Socket>,
-    before: Vec<Socket>,
-    here: Vec<Socket>,
-    /// What was written last, which is then written again only if it changed.
-    told: Vec<Socket>,
-    looked: bool,
-    /// Whether this program may see which one has a socket.
-    sees: bool,
+    sockets: Sockets,
+    /// Whether this program may see which one has a socket, once it was asked.
+    sees: Option<bool>,
 }
 
 impl Ports {
     /// Looks again and writes who listens, if that changed or with `all`. Says
     /// whether it did.
+    ///
+    /// # Errors
+    /// If it cannot be read.
     pub fn write(
         &mut self,
         root: &Path,
@@ -148,45 +116,33 @@ impl Ports {
         all: bool,
         reader: &mut Reader,
         to: &mut Body,
-    ) -> bool {
+    ) -> io::Result<bool> {
         let net = root.join("proc/net");
-        if !self.looked {
-            self.looked = true;
-            self.sees = sees_programs(root, reader);
-            let _ = sockets(&net, reader, &mut self.now);
-            std::thread::sleep(STAYS);
-        }
-        // Into the place of the one before the last.
-        if sockets(&net, reader, &mut self.before).is_err() {
-            self.before.clone_from(&self.now);
-            return false;
-        }
-        std::mem::swap(&mut self.now, &mut self.before);
-        of_both(&self.before, &self.now, &mut self.here);
-        if !all && self.here == self.told {
-            return false;
-        }
-        std::mem::swap(&mut self.here, &mut self.told);
+        let sees = *self.sees.get_or_insert_with(|| sees_programs(root, reader));
+        let told = self.sockets.look(all, |all| sockets(&net, reader, all))?;
+        let Some(told) = told else {
+            return Ok(false);
+        };
         let mut programs = Vec::new();
-        if self.sees {
-            programs = owners(&root.join("proc"), &self.told, reader);
+        if sees {
+            programs = owners(&root.join("proc"), told, reader);
         }
         // Several that share a port, as a program with one for each processor
         // has them, are one to whoever connects.
-        let key = |s: &Socket| (s.transport, s.port, s.address, s.user);
-        for same in self.told.chunk_by(|a, b| key(a) == key(b)) {
+        let key = |s: &Socket| (s.transport, s.port, s.address, s.owner);
+        for same in told.chunk_by(|a, b| key(a) == key(b)) {
             let Some(s) = same.first() else { continue };
-            let has = |i: u64| same.iter().any(|s| s.inode == i);
+            let has = |i: u64| same.iter().any(|s| s.id == i);
             let of = programs.iter().find(|(i, _)| has(*i));
             to.item(PORTS, MAX_PORTS, |p| {
                 p.text(1, s.transport.as_bytes());
                 p.text(2, s.address.to_string().as_bytes());
                 p.number(3, s.port.into());
-                p.text(4, &names.of(s.user));
+                p.text(4, &names.of(s.owner));
                 p.text(5, of.map_or(&[][..], |(_, name)| name));
             });
         }
-        true
+        Ok(true)
     }
 }
 
@@ -207,11 +163,7 @@ fn sees_programs(root: &Path, reader: &mut Reader) -> bool {
 /// The names of the programs that have `sockets` open, by the number of the
 /// socket.
 fn owners(proc: &Path, sockets: &[Socket], reader: &mut Reader) -> Vec<(u64, Vec<u8>)> {
-    let mut wanted: Vec<u64> = sockets
-        .iter()
-        .map(|s| s.inode)
-        .filter(|i| *i != 0)
-        .collect();
+    let mut wanted: Vec<u64> = sockets.iter().map(|s| s.id).filter(|i| *i != 0).collect();
     wanted.sort_unstable();
     wanted.dedup();
     let mut found = Vec::new();

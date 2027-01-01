@@ -76,7 +76,7 @@ function Hosts({ filter }: { filter: string }) {
     return filter !== '' ? (
       <Alert color="gray" title="No hosts match">Try part of a name, or clear the filter.</Alert>
     ) : (
-      <Alert color="gray" title="No hosts yet">An agent on Linux tells what is on its host within two minutes of its start, unless WARDEON_AGENT_INVENTORY is off there. One of an older version, or on Windows, does not.</Alert>
+      <Alert color="gray" title="No hosts yet">An agent tells what is on its host within two minutes of its start, unless WARDEON_AGENT_INVENTORY is off there. One of an older version does not.</Alert>
     )
   }
   return (

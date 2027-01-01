@@ -5,6 +5,8 @@
 
 #![allow(clippy::indexing_slicing)]
 
+use wardeon_agent::inventory::Host;
+
 use super::*;
 use crate::proto::wardeon::v1::{
     Inventory, InventoryPart, LocalAccount, Package, PasswordState, Port, System,
@@ -260,7 +262,8 @@ fn the_agent_tells_the_hub_what_this_host_is() {
             let channel = Channel::lazy(&url, None);
             let key = format!("Bearer {}", key("web-01"));
             let channel = channel.with_metadata("authorization", &key).unwrap();
-            let run = wardeon_agent::inventory::run(channel, "web-01".into(), "/".into(), asked);
+            let host = Host::new("/".as_ref());
+            let run = wardeon_agent::inventory::run(channel, "web-01".into(), host, asked);
             run.await;
         });
     });
