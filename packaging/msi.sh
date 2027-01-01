@@ -4,7 +4,7 @@
 
 # Makes the installer of the agent for Windows from the program $1 and the
 # licences of what is in it $2, and puts both, program and installer, under the
-# names a release has them by, in target/msi. Needs wixl and msitools.
+# names a release has them by, in target/msi. Needs wixl, msitools and Python.
 #
 # For a build that is not a release: WARDEON_VERSION gives it another version.
 # It has to be the one that the program was built with.
@@ -53,6 +53,7 @@ msibuild "$name.msi" -q "INSERT INTO \`AppSearch\` (\`Property\`, \`Signature_\`
 msibuild "$name.msi" -q "INSERT INTO \`LaunchCondition\` (\`Condition\`, \`Description\`) VALUES ('Installed OR NOT LATER', 'A later version of the Wardeon agent is installed already.')"
 # Those that an update put aside.
 msibuild "$name.msi" -q "INSERT INTO \`RemoveFile\` (\`FileKey\`, \`Component_\`, \`FileName\`, \`DirProperty\`, \`InstallMode\`) VALUES ('Before', 'Agent', '*.old', 'INSTALLDIR', 2)"
+packaging/msi_order.py "$name.msi"
 
 # An UPDATE that finds nothing to change is no error.
 has() { table "$1" | grep -qF "$2" || { echo "$name.msi: no $2 in $1" >&2; exit 1; }; }
