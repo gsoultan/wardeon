@@ -12,6 +12,7 @@
 
 mod about;
 mod cve;
+mod index;
 mod kernel;
 mod list;
 mod matching;
@@ -21,6 +22,7 @@ mod version;
 
 pub use about::{About, Level};
 pub use cve::Cve;
+pub use index::{ABOUT, INDEX, Index, MAX_INDEX_BYTES, MAX_LIST_BYTES};
 pub use list::{Fix, List, MAX_FIXES, Rows};
 pub use matching::{Affected, Fixed, Group, Installed, MAX_MATCHES, Match, find, is_listed};
 pub use system::{Kind, Names, System};

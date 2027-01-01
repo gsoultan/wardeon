@@ -6,12 +6,12 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
-use wardeon_update::{File, Keys, Release, Signed, Version, hex, unhex};
+use wardeon_update::signing::Key;
+use wardeon_update::{File, Keys, Release, Signed, Version};
 
 const HELP: &str = "\
 wardeon-release new-key FILE              make a key, put it in FILE and print its public half
@@ -46,36 +46,15 @@ fn wrong(why: impl Into<String>) -> io::Error {
 }
 
 fn new_key(file: &Path) -> io::Result<()> {
-    let mut seed = [0; 32];
-    aws_lc_rs::rand::fill(&mut seed).map_err(|_| wrong("the system gives no random numbers"))?;
-    let pair =
-        Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| wrong("no key comes of it"))?;
-    let mut open = std::fs::OpenOptions::new();
-    // Never over another one: it may be the only copy of the key that every
-    // hub believes.
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", file.display()));
-    let mut f = open.open(file).map_err(named)?;
-    writeln!(f, "{}", hex(&seed)).map_err(named)?;
-    f.sync_all().map_err(named)?;
+    let key = Key::new(file)?;
     eprintln!(
         "The key is in {}. Its content is the secret {KEY} of the repository; keep the file \
          somewhere safe and out of the repository.\n\
          This is its public half, a line for crates/wardeon-update/release-keys.txt:",
         file.display()
     );
-    println!("{}", hex(pair.public_key().as_ref()));
+    println!("{}", key.public());
     Ok(())
-}
-
-fn key() -> io::Result<Ed25519KeyPair> {
-    let text = std::env::var(KEY).unwrap_or_default();
-    // Not repeated if it is wrong: it may be most of a key.
-    let seed = unhex::<32>(text.trim());
-    seed.and_then(|s| Ed25519KeyPair::from_seed_unchecked(&s).ok())
-        .ok_or_else(|| wrong(format!("{KEY} is not what `wardeon-release new-key` wrote")))
 }
 
 fn sign(dir: &Path, version: &str, needs: Option<&str>) -> io::Result<()> {
@@ -101,15 +80,15 @@ fn sign(dir: &Path, version: &str, needs: Option<&str>) -> io::Result<()> {
         return Err(wrong(format!("there is no package in {}", dir.display())));
     }
     release.files.sort_by(|a, b| a.name.cmp(&b.name));
-    let (text, pair) = (release.to_string(), key()?);
+    let (text, key) = (release.to_string(), Key::from_env(KEY)?);
     // A release that no hub believes would only be noticed much later.
     let keys = Keys::built_in();
-    if !keys.has(pair.public_key().as_ref()) {
+    if !keys.has(&key.public()) {
         return Err(wrong(format!(
             "{KEY} is not the key of a line in crates/wardeon-update/release-keys.txt"
         )));
     }
-    let signature = format!("{}\n", hex(pair.sign(text.as_bytes()).as_ref()));
+    let signature = key.sign(text.as_bytes());
     let signed = Signed::new(text.into_bytes(), signature.into_bytes(), &keys).map_err(wrong)?;
     signed.write(dir)?;
     check(dir)

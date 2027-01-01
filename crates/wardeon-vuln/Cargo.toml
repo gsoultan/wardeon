@@ -10,6 +10,12 @@ repository.workspace = true
 [dependencies]
 # The DEFLATE of kinetio-http, which the hub has in it already.
 kinetio-http-compress = "0.2.5"
+# What an index says of a file.
+wardeon-update = { path = "../wardeon-update" }
+
+[dev-dependencies]
+# Folders for tests.
+wardeon-update = { path = "../wardeon-update", features = ["testing"] }
 
 [lints]
 workspace = true

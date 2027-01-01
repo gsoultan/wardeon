@@ -783,6 +783,17 @@ name = "wardeon-vuln"
 version = "0.0.1"
 dependencies = [
  "kinetio-http-compress",
+ "wardeon-update",
+]
+
+[[package]]
+name = "wardeon-vuln-list"
+version = "0.0.1"
+dependencies = [
+ "kinetio-http-compress",
+ "wardeon-detect",
+ "wardeon-update",
+ "wardeon-vuln",
 ]
 
 [[package]]

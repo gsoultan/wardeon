@@ -123,19 +123,7 @@ impl Release {
     /// # Errors
     /// If none did, or this program cannot read it.
     pub fn verify(text: &[u8], signature: &[u8], keys: &Keys) -> Result<Release, String> {
-        if keys.0.is_empty() {
-            return Err("this program knows no key that signs releases".into());
-        }
-        let signature = std::str::from_utf8(signature)
-            .ok()
-            .and_then(|s| unhex::<64>(s.trim_end()));
-        let signed = signature.is_some_and(|s| {
-            let by = |k: &[u8; 32]| UnparsedPublicKey::new(&ED25519, k).verify(text, &s).is_ok();
-            keys.0.iter().any(by)
-        });
-        if !signed {
-            return Err("it is not signed with a key of Wardeon's".into());
-        }
+        keys.verify(text, signature)?;
         Release::parse(text)
     }
 
@@ -249,10 +237,38 @@ impl Keys {
         self.0.is_empty()
     }
 
-    /// Whether `key` is one of them.
+    /// Those of who publishes what is known of vulnerabilities, and nothing
+    /// that runs: what signs that is used every day, by a machine.
     #[must_use]
-    pub fn has(&self, key: &[u8]) -> bool {
-        self.0.iter().any(|k| k == key)
+    pub fn of_lists() -> Keys {
+        Keys::parse(include_str!(concat!(env!("OUT_DIR"), "/list-keys.txt")))
+    }
+
+    /// Whether `key`, in hex, is one of them.
+    #[must_use]
+    pub fn has(&self, key: &str) -> bool {
+        unhex(key).is_some_and(|key| self.0.contains(&key))
+    }
+
+    /// Checks that one of them made `signature`, which is in hex, of `text`.
+    ///
+    /// # Errors
+    /// If none did.
+    pub fn verify(&self, text: &[u8], signature: &[u8]) -> Result<(), String> {
+        if self.0.is_empty() {
+            return Err("this program knows no key that signs it".into());
+        }
+        let signature = std::str::from_utf8(signature)
+            .ok()
+            .and_then(|s| unhex::<64>(s.trim_end()));
+        let signed = signature.is_some_and(|s| {
+            let by = |k: &[u8; 32]| UnparsedPublicKey::new(&ED25519, k).verify(text, &s).is_ok();
+            self.0.iter().any(by)
+        });
+        if !signed {
+            return Err("it is not signed with a key of Wardeon's".into());
+        }
+        Ok(())
     }
 }
 
