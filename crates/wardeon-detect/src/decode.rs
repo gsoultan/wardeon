@@ -14,6 +14,7 @@
 //! attacker does not control, and an address is taken only if it is one.
 //! Fields the sender already named are left as they are.
 
+use std::io::Write as _;
 use std::net::IpAddr;
 use std::ops::Range;
 
@@ -28,14 +29,16 @@ mod pairs;
 mod router;
 #[cfg(test)]
 mod samples;
+mod sensor;
 mod words;
 
 pub use cef::{CEF, UNIFI};
 pub use cisco::{ASA, IOS};
-pub use json::{JSON, SURICATA, Spare};
+pub use json::{JSON, Spare};
 pub use lists::PALO_ALTO;
 pub use pairs::{FORTIGATE, SONICWALL, SOPHOS};
 pub use router::{JUNOS, MIKROTIK};
+pub use sensor::{SNORT, SURICATA};
 
 use line::Line;
 
@@ -177,6 +180,15 @@ impl Found {
     }
 }
 
+/// `ip` in the one way to write it.
+fn written(ip: IpAddr, text: &mut [u8; 48]) -> Option<&str> {
+    // The longest is `ffff:` eight times, which is 39.
+    let mut left = text.as_mut_slice();
+    write!(left, "{}", ip.to_canonical()).ok()?;
+    let len = 48 - left.len();
+    std::str::from_utf8(text.get(..len)?).ok()
+}
+
 /// Where `part`, a slice of `all`, is in it.
 fn place(all: &str, part: &str) -> Range<usize> {
     let start = (part.as_ptr() as usize).wrapping_sub(all.as_ptr() as usize);
@@ -197,6 +209,8 @@ pub fn device(source: &str) -> &'static str {
         MIKROTIK => "MikroTik",
         UNIFI => "Ubiquiti UniFi",
         "filterlog" => "pfSense or OPNsense",
+        SURICATA => "Suricata",
+        SNORT => "Snort",
         CEF => "Common Event Format",
         _ => "",
     }
@@ -321,9 +335,22 @@ fn line(event: &mut Event) -> Option<usize> {
             ecs::HOST_NAME if !new(event, name) => ecs::OBSERVER_NAME,
             _ => name,
         };
-        if new(event, name) {
-            event.push_message_part(name, a as usize..b as usize);
+        if !new(event, name) {
+            continue;
         }
+        let part = a as usize..b as usize;
+        let mut text = [0u8; 48];
+        // The kernel and Suricata write all the zeros of one of IPv6, and a
+        // rule that follows an address sees it as others write it.
+        let other = event
+            .message()
+            .get(part.clone())
+            .filter(|s| matches!(name, ecs::SOURCE_IP | ecs::DESTINATION_IP) && s.contains(':'))
+            .and_then(|s| Some(written(s.parse().ok()?, &mut text)?).filter(|w| *w != s));
+        match other {
+            Some(ip) => event.push_field(name, ip),
+            None => event.push_message_part(name, part),
+        };
     }
     for &(name, word) in found.words.iter().take_while(|(n, _)| !n.is_empty()) {
         if !found.has(name) && new(event, name) {
@@ -373,7 +400,8 @@ fn of_device(all: &str, line: &Line<'_>, found: &mut Found) {
     } else if web(all, body, found) {
         found.source = Source::Word(WEB_ACCESS);
     } else {
-        let _ = cisco::read(all, line, found)
+        let _ = sensor::read(all, line, found)
+            || cisco::read(all, line, found)
             || router::junos(all, line, found)
             || router::mikrotik(all, line.text, found)
             || lists::palo_alto(all, line.text, found)

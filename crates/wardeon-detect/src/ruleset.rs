@@ -655,7 +655,19 @@ mod tests {
                 "product: cisco, category: firewall",
                 "{dst_ip: 10.0.0.2}",
             ),
-            rule("any", "category: network_device", "{event.code: '*'}"),
+            rule("any", "category: network_device", "{source: '*'}"),
+            rule("sensor", "category: network_sensor", "{source: '*'}"),
+            rule("suricata", "product: suricata", "{dst_port: 23}"),
+            rule(
+                "snort",
+                "product: snort, category: firewall",
+                "{dst_port: 23}",
+            ),
+            rule(
+                "through",
+                "category: firewall",
+                "{dst_port: 23, event.type: allowed}",
+            ),
         ];
         let set = load(&rules.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(set.running(), rules.len(), "{:?}", set.infos());
@@ -680,7 +692,16 @@ mod tests {
             ),
             (
                 "%ASA-6-106100: access-list a permitted tcp in/10.0.0.1(9) -> out/10.0.0.2(23) hit-cnt 1",
-                &["any", "telnet", "wall"],
+                &["any", "telnet", "through", "wall"],
+            ),
+            // What a sensor let through, a firewall may have stopped.
+            (
+                "01/01/2027-10:59:59.009999  [**] [1:9:1] a [**] [Priority: 3] {TCP} 10.0.0.1:9 -> 10.0.0.2:23",
+                &["sensor", "suricata"],
+            ),
+            (
+                "01/01-10:59:59.009999  [**] [1:9:1] a [**] [Priority: 3] {TCP} 10.0.0.1:9 -> 10.0.0.2:23",
+                &["sensor", "snort"],
             ),
             (
                 r#"date=1 devid="F" logid="1" type="event" user="ann" action="Add" cfgpath="system.admin""#,

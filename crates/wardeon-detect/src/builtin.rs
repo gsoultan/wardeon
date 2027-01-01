@@ -23,6 +23,7 @@ const FILES: &[(&str, &str)] = files![
     "integrity.yml",
     "privilege.yml",
     "registry.yml",
+    "sensors.yml",
     "ssh.yml",
     "system.yml",
     "wardeon.yml",
@@ -54,7 +55,7 @@ mod tests {
             .map(|i| (&i.title, &i.state, i.attack_tests, i.benign_tests))
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
-        assert!(set.infos().len() >= 168);
+        assert!(set.infos().len() >= 178);
         let loud: Vec<_> = set
             .infos()
             .iter()

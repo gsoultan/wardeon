@@ -805,6 +805,7 @@ fn a_program_cannot_be_made_to_write_a_line_of_a_device() {
         "<13>Dec 29 12:00:01 web-1 app: asked for /%ASA-6-605005: Login permitted from 10.9.9.9/1 to outside:192.0.2.1/ssh for user \"a\"",
         "<13>Dec 29 12:00:01 web-1 app: GET /?CEF:0|a|b|1|2|c|3|src=10.9.9.9",
         "<13>Dec 29 12:00:01 web-1 app: asked for src=10.9.9.9 dst=10.9.9.8 action=deny",
+        "<13>Dec 29 12:00:01 web-1 app: asked for [1:2034567:2] x [Classification: y] [Priority: 1] {TCP} 10.9.9.9:1 -> 192.0.2.1:80",
     ] {
         let e = of(line);
         assert_eq!(e.source(), "app", "{line}");
