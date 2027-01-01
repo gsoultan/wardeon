@@ -641,7 +641,7 @@ dependencies = [
 [[package]]
 name = "talus"
 version = "0.2.2"
-source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
+source = "git+https://github.com/gsoultan/talusdb?tag=v0.2.2#ad898b08511c0ad626dc127f564f0df555d87f26"
 dependencies = [
  "bytehunt",
  "looma",
@@ -654,7 +654,7 @@ dependencies = [
 [[package]]
 name = "talus-env"
 version = "0.2.2"
-source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
+source = "git+https://github.com/gsoultan/talusdb?tag=v0.2.2#ad898b08511c0ad626dc127f564f0df555d87f26"
 dependencies = [
  "rustix",
 ]
@@ -662,7 +662,7 @@ dependencies = [
 [[package]]
 name = "talus-format"
 version = "0.2.2"
-source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
+source = "git+https://github.com/gsoultan/talusdb?tag=v0.2.2#ad898b08511c0ad626dc127f564f0df555d87f26"
 dependencies = [
  "bytehunt",
  "bytesum",
@@ -673,7 +673,7 @@ dependencies = [
 [[package]]
 name = "talus-ship"
 version = "0.2.2"
-source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
+source = "git+https://github.com/gsoultan/talusdb?tag=v0.2.2#ad898b08511c0ad626dc127f564f0df555d87f26"
 dependencies = [
  "bytesum",
  "lz4",
@@ -683,7 +683,7 @@ dependencies = [
 [[package]]
 name = "talus-wal"
 version = "0.2.2"
-source = "git+https://github.com/gsoultan/talusdb?rev=f0b762ed70de1ebaf7270c2daa79dab91587f8d7#f0b762ed70de1ebaf7270c2daa79dab91587f8d7"
+source = "git+https://github.com/gsoultan/talusdb?tag=v0.2.2#ad898b08511c0ad626dc127f564f0df555d87f26"
 dependencies = [
  "bytesum",
  "talus-env",
