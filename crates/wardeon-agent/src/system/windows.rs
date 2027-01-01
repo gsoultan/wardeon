@@ -381,6 +381,9 @@ pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io
     eventlog::spawn(Arc::clone(shared), config, state)
 }
 
+/// Nothing: the settings allow nothing here yet.
+pub fn respond(_: &Channel, _: &Config) {}
+
 /// Begins to tell the hub what is on this host, if it is to. What is given
 /// asks for all of it at once.
 pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
