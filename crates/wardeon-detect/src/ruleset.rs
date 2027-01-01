@@ -249,6 +249,12 @@ impl Ruleset {
         self.infos.get(self.running.get(rule as usize)?.info)
     }
 
+    /// The running rule with this id.
+    pub fn find(&self, id: &str) -> Option<u32> {
+        let is = |r: &Running| self.infos.get(r.info).is_some_and(|i| i.id == id);
+        u32::try_from(self.running.iter().position(is)?).ok()
+    }
+
     /// Whether rule `rule` raises alerts.
     pub fn raises(&self, rule: u32) -> bool {
         self.running.get(rule as usize).is_some_and(|r| r.raises)

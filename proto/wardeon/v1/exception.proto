@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+// What raises no alert although a rule matches it, such as a scanner of
+// one's own.
+service ExceptionService {
+  // All of them, the latest first. There are at most 500.
+  rpc ListExceptions(ListExceptionsRequest) returns (ListExceptionsResponse);
+  rpc AddException(AddExceptionRequest) returns (AddExceptionResponse);
+  rpc RemoveException(RemoveExceptionRequest) returns (RemoveExceptionResponse);
+}
+
+// How a value is compared. Capitals of a to z do not matter.
+enum Comparison {
+  COMPARISON_UNSPECIFIED = 0;
+  COMPARISON_IS = 1;
+  COMPARISON_STARTS_WITH = 2;
+  COMPARISON_ENDS_WITH = 3;
+  COMPARISON_CONTAINS = 4;
+  // The field is an address in a network such as 10.0.0.0/8.
+  COMPARISON_IN_NETWORK = 5;
+}
+
+message Condition {
+  // A field of the event, such as source.ip.
+  string field = 1;
+  Comparison comparison = 2;
+  string value = 3;
+}
+
+message Exception {
+  uint64 id = 1;
+  // The rule it is from. Empty for every rule: then rules that count events
+  // do not count what it covers. What Wardeon reports of itself is never
+  // covered by such a one.
+  string rule_id = 2;
+  // 1 to 5, all of which have to hold for the event that matched. For a rule
+  // that follows others, only what its alerts are about can be asked for:
+  // the rest differs from one event it counts to the next.
+  repeated Condition conditions = 3;
+  // Why there is one: 1 to 500 characters.
+  string reason = 4;
+  // From when on it holds no longer; 0 if it stays.
+  int64 until_unix_nanos = 5;
+
+  // The rest is told by the hub and not read.
+  // The rule's title; empty if there is no such rule any more.
+  string rule_title = 6;
+  string by = 7;
+  int64 created_unix_nanos = 8;
+  // How many events that a rule matched it held back since the hub started,
+  // and when the last one was; 0 for none.
+  uint64 held = 9;
+  int64 last_held_unix_nanos = 10;
+  // Why it covers nothing although it has not ended, such as that its rule
+  // is gone. Empty if it can.
+  string problem = 11;
+}
+
+message ListExceptionsRequest {}
+
+message ListExceptionsResponse {
+  repeated Exception exceptions = 1;
+  // How many this version of the hub cannot read, and does not use.
+  uint32 unreadable = 2;
+}
+
+message AddExceptionRequest {
+  Exception exception = 1;
+}
+
+message AddExceptionResponse {
+  uint64 id = 1;
+}
+
+message RemoveExceptionRequest {
+  uint64 id = 1;
+}
+
+message RemoveExceptionResponse {}

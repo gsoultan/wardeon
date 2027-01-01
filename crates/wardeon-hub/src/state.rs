@@ -16,6 +16,7 @@ use crate::alerts::work::Worked;
 use crate::alerts::{self, Alerts};
 use crate::config::Settings;
 use crate::events;
+use crate::exceptions::Exceptions;
 
 /// The most files read from the operator's folder of rules.
 const MAX_RULE_FILES: usize = 10_000;
@@ -50,6 +51,7 @@ pub struct Shared {
     pub open: Mutex<Alerts>,
     /// What people did about alerts. Locked before `open`, if both are.
     pub worked: RwLock<Worked>,
+    pub exceptions: Exceptions,
     pub counts: Counts,
     /// Why events cannot be stored now, if they cannot.
     problem: Mutex<Option<String>>,
@@ -62,6 +64,7 @@ impl Shared {
     /// If a folder in `settings` cannot be used.
     pub fn open(settings: Settings, now: i64) -> io::Result<Shared> {
         let rules = rules(&settings)?;
+        let exceptions = Exceptions::open(&settings.data, &rules)?;
         let events = events::open(
             &settings.data.join("events"),
             settings.disk_bytes,
@@ -80,6 +83,7 @@ impl Shared {
             alerts,
             open: Mutex::new(open),
             worked: RwLock::new(worked),
+            exceptions,
             counts,
             problem: Mutex::new(None),
         })

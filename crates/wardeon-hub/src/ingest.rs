@@ -550,12 +550,13 @@ impl Work {
                 let ready = raw
                     .ok()
                     .and_then(|r| prepare(r, &mut self.event, sender, read.now).ok());
+                let shown = ready.is_some() && !shared.exceptions.cover_all(&self.event, read.now);
                 let at = EventRef {
                     time: self.event.time_unix_nanos(),
                     id: read.first_id + u64::from(n),
                 };
                 while let Some(hit) = hits.next_if(|h| h.job == job && h.event == n) {
-                    if ready.is_none() {
+                    if !shown {
                         continue;
                     }
                     let raise = Raise {
@@ -569,6 +570,7 @@ impl Work {
                         .rules
                         .follow(hit.rule, &self.event, at, &mut self.memory, |m| {
                             if shared.rules.raises(m.rule)
+                                && !shared.exceptions.cover(m.rule, raise.event, read.now)
                                 && let Err(e) = open.raise(&raise, &m, scratch, versions)
                             {
                                 failed = Some(e);

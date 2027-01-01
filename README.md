@@ -163,6 +163,14 @@ all of them. What happens again after an alert was closed is another alert.
 [ADR 0015](doc/adr/0015-what-people-do-about-an-alert-is-kept-with-it.md) says
 how it works.
 
+If an alert needs nobody, such as that of a scanner of your own, an
+administrator opens it and chooses Do not raise again: for which rule, for
+which address, network, account or host, until when, and why. Such events are
+still stored and found. The Exceptions page lists them with how much each held
+back, and every change to them is itself an alert.
+[ADR 0016](doc/adr/0016-an-exception-holds-back-the-alert-and-not-the-event.md)
+says what an exception can and cannot cover.
+
 ## Updates
 
 The hub looks for a new version once a day and raises an alert when one is

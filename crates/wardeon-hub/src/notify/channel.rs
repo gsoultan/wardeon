@@ -14,6 +14,7 @@ use std::io;
 use std::path::Path;
 
 use crate::accounts::replace;
+use crate::book::{self, Block};
 use crate::proto::wardeon::v1 as pb;
 use crate::proto::wardeon::v1::channel::To as Given;
 use crate::secret::{base64, random, unbase64};
@@ -24,7 +25,6 @@ pub use pb::Severity;
 const FILE: &str = "channels";
 /// The first line, so an older hub refuses a file it would misread.
 const HEAD: &str = "wardeon-channels 1";
-const MAX_FILE_BYTES: u64 = 1 << 20;
 
 /// The most channels.
 pub const MAX_CHANNELS: usize = 20;
@@ -267,9 +267,9 @@ impl Channel {
         };
     }
 
-    /// The channel with these lines, which follow that with its number.
-    fn read(id: u64, lines: &[(&str, &str)]) -> Option<Channel> {
-        let get = |key: &str| lines.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    /// The channel these lines are about.
+    fn read(block: &Block<'_>) -> Option<Channel> {
+        let get = |key: &str| block.get(key);
         let own = |key: &str| get(key).map(str::to_owned);
         let to = if let Some(token) = own("telegram") {
             To::Telegram {
@@ -284,7 +284,8 @@ impl Channel {
                 user: own("user")?,
                 password: own("password")?,
                 from: own("from")?,
-                to: lines
+                to: block
+                    .lines
                     .iter()
                     .filter(|(k, _)| *k == "to")
                     .map(|(_, v)| (*v).to_owned())
@@ -297,7 +298,7 @@ impl Channel {
             }
         };
         let c = Channel {
-            id,
+            id: block.id?,
             name: own("name")?,
             enabled: get("enabled")? == "yes",
             min: value(&SEVERITIES, get("severity")?)?,
@@ -463,40 +464,15 @@ impl Book {
     /// # Errors
     /// If it is there and cannot be read or is something else.
     pub fn open(dir: &Path) -> io::Result<Book> {
-        use std::io::Read as _;
-        let path = dir.join(FILE);
-        let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-        let mut text = String::new();
-        match std::fs::File::open(&path) {
-            Ok(f) => f
-                .take(MAX_FILE_BYTES)
-                .read_to_string(&mut text)
-                .map_err(named)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Book::default()),
-            Err(e) => return Err(named(e)),
-        };
-        Book::parse(&text).ok_or_else(|| {
-            let why = format!("does not begin with {HEAD:?}");
-            named(io::Error::new(io::ErrorKind::InvalidData, why))
-        })
+        book::open(dir, FILE, HEAD, Book::parse)
     }
 
     fn parse(text: &str) -> Option<Book> {
         let mut book = Book::default();
-        let mut lines = text.lines().peekable();
-        lines.next().filter(|l| *l == HEAD)?;
-        while let Some(first) = lines.next() {
-            let mut raw = format!("{first}\n");
-            let mut of = Vec::new();
-            while let Some(l) = lines.next_if(|l| !l.starts_with("channel ")) {
-                raw.push_str(l);
-                raw.push('\n');
-                of.push(l.split_once(' ').unwrap_or((l, "")));
-            }
-            let id = first.strip_prefix("channel ").and_then(|n| n.parse().ok());
-            match id.and_then(|id| Channel::read(id, &of)) {
+        for block in book::blocks(text, HEAD, "channel")? {
+            match Channel::read(&block) {
                 Some(c) => book.channels.push(c),
-                None => book.unread.push(raw),
+                None => book.unread.push(block.raw),
             }
         }
         Some(book)
