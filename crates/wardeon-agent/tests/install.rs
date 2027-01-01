@@ -146,22 +146,26 @@ impl Host {
         if !eventlog::is_wine() {
             // In the Security log, which not everybody can read.
             run("net", &["user", &name, "Nobody-knows-7", "/add"]);
-            all.push(format!("Account Name:\t\t{name}"));
+            all.push(format!("The account {name} was created"));
         }
         self.hears_all(all);
     }
 
     /// Waits until each of `all` is in something that the hub heard.
     fn hears_all(&self, mut all: Vec<String>) {
-        let began = Instant::now();
+        let (began, mut others) = (Instant::now(), Vec::new());
         while !all.is_empty() {
             let left = LONG.saturating_sub(began.elapsed());
-            let heard = self.from.recv_timeout(left);
-            let (_, said) = heard.unwrap_or_else(|_| panic!("not heard of: {all:?}"));
+            let Ok((_, said)) = self.from.recv_timeout(left) else {
+                let log = std::fs::read_to_string(home().join("agent.log"));
+                panic!("not heard of: {all:?}, but of {others:#?}: {log:?}");
+            };
             let count = all.len();
             all.retain(|one| !said.contains(one.as_str()));
             if all.len() < count {
                 println!("after {:?}: {said}", began.elapsed());
+            } else {
+                others.push(said);
             }
         }
     }
