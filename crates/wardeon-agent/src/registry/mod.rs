@@ -34,8 +34,11 @@ pub use value::Value;
 #[cfg(windows)]
 pub use windows::ThisHost;
 
-/// Takes the name of a value, its kind, what is in it, and how long that is.
-pub type Each<'a> = dyn FnMut(&str, u32, &[u8], usize) + 'a;
+/// Takes the name of a key, and says whether to go on.
+pub type EachKey<'a> = dyn FnMut(&str) -> bool + 'a;
+/// The same of a value: its name, its kind, what is in it, and how long that
+/// is.
+pub type EachValue<'a> = dyn FnMut(&str, u32, &[u8], usize) -> bool + 'a;
 
 /// What reads the registry.
 pub trait Source {
@@ -44,26 +47,30 @@ pub trait Source {
     /// # Errors
     /// [`NotFound`](io::ErrorKind::NotFound) if there is no such key, and
     /// another one if it cannot be read.
-    fn keys(&mut self, key: &str, each: &mut dyn FnMut(&str)) -> io::Result<()>;
+    fn keys(&mut self, key: &str, each: &mut EachKey<'_>) -> io::Result<()>;
 
     /// Gives `each` every value in `key`, or only those with one of `names`
     /// unless that is empty.
     ///
     /// # Errors
     /// As [`keys`](Self::keys).
-    fn values(&mut self, key: &str, names: &[String], each: &mut Each<'_>) -> io::Result<()>;
+    fn values(&mut self, key: &str, names: &[String], each: &mut EachValue<'_>) -> io::Result<()>;
 }
 
-/// How far below a key others are looked for, and how many keys there may be
-/// in all: Windows has some 1500 of those that are checked usually.
+/// How far below a key others are looked for.
 const MAX_DEPTH: usize = 8;
+/// Most keys found by their names in one area: Windows has some 2000 of those
+/// that are checked usually. And most values in one of them, and bytes of
+/// names and texts kept of them all.
 const MAX_KEYS: usize = 16 * 1024;
-/// Most values in a key, and the same of one that somebody owns who may be
-/// hostile.
 const MAX_VALUES: usize = 4096;
-const MAX_VALUES_OF_A_PERSON: usize = 256;
-/// Most bytes of names and texts kept of one area.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// The same of what one person has in the keys of one pattern. They may be
+/// hostile, and are neither to keep the agent busy nor to take the room of the
+/// others.
+const MAX_KEYS_OF_A_PERSON: usize = 64;
+const MAX_VALUES_OF_A_PERSON: usize = 256;
+const MAX_BYTES_OF_A_PERSON: usize = 64 * 1024;
 /// Most people whose keys are checked.
 const MAX_PEOPLE: usize = 1024;
 /// As much room for the names of keys is kept until the next look.
@@ -112,6 +119,9 @@ struct Found {
     changes: Vec<Change>,
     keys: usize,
     bytes: usize,
+    /// How many of them there may be where it is.
+    most_keys: usize,
+    most_bytes: usize,
     /// Keys that cannot be read, which does not mean that they are gone.
     unread: Vec<String>,
     /// Keys with more in them than there is room for. What of them was not
@@ -230,6 +240,7 @@ impl Checker {
         };
         for pattern in self.scope.paths.iter().filter(|p| p.is_in(area)) {
             look.found.path.clear();
+            (look.found.most_keys, look.found.most_bytes) = (MAX_KEYS, MAX_BYTES);
             look.step(pattern, 0);
         }
         // Somebody who signed out meanwhile took their keys along.
@@ -256,21 +267,22 @@ impl Checker {
         let over = &mut self.found.over;
         let _ = source.keys("HKU", &mut |who| {
             if !is_a_person(who) {
-                return;
+                return true;
             }
             if let Some(p) = people.iter_mut().find(|p| same(&p.id, who)) {
                 let at = if after { &mut p.stayed } else { &mut p.came };
                 *at = scan;
             } else if people.len() >= MAX_PEOPLE {
                 *over = true;
-            } else if !after {
+            } else {
                 people.push(Person {
                     id: who.to_owned(),
-                    came: scan,
+                    came: if after { 0 } else { scan },
                     stayed: 0,
                     is_known: false,
                 });
             }
+            true
         });
     }
 
@@ -529,6 +541,10 @@ impl Look<'_> {
             let Found { path, names, .. } = &mut *self.found;
             path.push('\\');
             path.push_str(names.get(i));
+            if self.area == Area::Users && len == "HKU".len() {
+                self.found.most_keys = MAX_KEYS.min(self.found.keys + MAX_KEYS_OF_A_PERSON);
+                self.found.most_bytes = MAX_BYTES.min(self.found.bytes + MAX_BYTES_OF_A_PERSON);
+            }
             self.step(pattern, depth);
             self.found.path.truncate(len);
         }
@@ -539,7 +555,11 @@ impl Look<'_> {
     /// area.
     fn list(&mut self) {
         let Found {
-            path, names, keys, ..
+            path,
+            names,
+            keys,
+            most_keys,
+            ..
         } = &mut *self.found;
         if path == "HKU" {
             if self.area == Area::Users {
@@ -552,11 +572,12 @@ impl Look<'_> {
         }
         let mut too_many = false;
         let read = self.source.keys(path, &mut |name| {
-            if *keys + names.ends.len() < MAX_KEYS && names.text.len() < MAX_BYTES {
+            too_many = keys >= most_keys || names.text.len() >= MAX_BYTES;
+            if !too_many {
+                *keys += 1;
                 names.push(name);
-            } else {
-                too_many = true;
             }
+            !too_many
         });
         self.found.end(&read, too_many);
     }
@@ -566,13 +587,12 @@ impl Look<'_> {
     fn read(&mut self, names: &[String]) {
         let Found {
             changes,
-            keys,
             bytes,
+            most_bytes,
             path,
             value,
             ..
         } = &mut *self.found;
-        *keys += 1;
         let most = match self.area {
             Area::Users => MAX_VALUES_OF_A_PERSON,
             _ => MAX_VALUES,
@@ -581,20 +601,20 @@ impl Look<'_> {
         let entries = self.known.values.of_mut(path);
         let each = &mut |name: &str, kind, data: &[u8], size| {
             if scope.hides(path, name) {
-                return;
+                return true;
             }
             value.read(kind, data, size);
             n += 1;
             *bytes += name.len() + value.text.len() + if n == 1 { path.len() } else { 0 };
-            if n > most || *bytes > MAX_BYTES {
-                too_many = true;
-                return;
+            too_many = n > most || *bytes > *most_bytes;
+            if too_many {
+                return false;
             }
             let at = store::find(entries, name).ok();
             if let Some(e) = at.and_then(|i| entries.get_mut(i)) {
                 e.seen = scan;
                 if e.value == *value {
-                    return;
+                    return true;
                 }
             }
             changes.push(Change {
@@ -604,6 +624,7 @@ impl Look<'_> {
                 is: Some(value.clone()),
                 is_quiet: false,
             });
+            true
         };
         let read = self.source.values(path, names, each);
         self.found.end(&read, too_many);

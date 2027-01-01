@@ -127,11 +127,11 @@ impl Key {
         Ok(Key(key))
     }
 
-    /// Gives `each` the name of every key in this one.
+    /// Gives `each` the name of every key in this one, until it says no.
     ///
     /// # Errors
     /// If they cannot be read. Some may have been given before that.
-    pub fn keys(&self, room: &mut Room, mut each: impl FnMut(&str)) -> io::Result<()> {
+    pub fn keys(&self, room: &mut Room, mut each: impl FnMut(&str) -> bool) -> io::Result<()> {
         for i in 0.. {
             let mut len = MAX_KEY_NAME as u32;
             debug_assert!(room.name.len() >= MAX_KEY_NAME);
@@ -154,17 +154,23 @@ impl Key {
                 read => read?,
             }
             room.name_to_text(len);
-            each(&room.text);
+            if !each(&room.text) {
+                break;
+            }
         }
         Ok(())
     }
 
-    /// Gives `each` the name of every value in this key, and what is in it.
-    /// The one that has no name has an empty one.
+    /// Gives `each` the name of every value in this key, and what is in it,
+    /// until it says no. The one that has no name has an empty one.
     ///
     /// # Errors
     /// If they cannot be read. Some may have been given before that.
-    pub fn values(&self, room: &mut Room, mut each: impl FnMut(&str, Data<'_>)) -> io::Result<()> {
+    pub fn values(
+        &self,
+        room: &mut Room,
+        mut each: impl FnMut(&str, Data<'_>) -> bool,
+    ) -> io::Result<()> {
         for i in 0.. {
             let (mut kind, mut len) = (0, 0);
             let read = room.read(|name, data, size| {
@@ -190,7 +196,9 @@ impl Key {
                 read => read?,
             };
             room.name_to_text(len);
-            each(&room.text, room.data(kind, size));
+            if !each(&room.text, room.data(kind, size)) {
+                break;
+            }
         }
         room.data.truncate(KEEP_DATA);
         room.data.shrink_to(KEEP_DATA);
@@ -544,13 +552,20 @@ mod tests {
         let mut room = Room::default();
         let mut keys = Vec::new();
         let key = mine.open("").unwrap();
-        key.keys(&mut room, |k| keys.push(k.to_owned())).unwrap();
-        assert_eq!(keys, ["one", "two"]);
+        for stops in [false, true] {
+            let each = |k: &str| {
+                keys.push(k.to_owned());
+                !stops
+            };
+            key.keys(&mut room, each).unwrap();
+        }
+        assert_eq!(keys, ["one", "two", "one"]);
         let mut values = Vec::new();
         let one = mine.open(r"\one").unwrap();
         let text: Vec<u8> = "é🦀\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
         one.values(&mut room, |n, d| {
-            values.push((n.to_owned(), d.kind, d.bytes.to_vec()))
+            values.push((n.to_owned(), d.kind, d.bytes.to_vec()));
+            true
         })
         .unwrap();
         assert_eq!(values, [("a".to_owned(), 1, text)]);

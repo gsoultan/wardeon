@@ -10,6 +10,7 @@ use super::*;
 const RUN: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const SERVICES: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
 const EVE: &str = "S-1-5-21-1-2-3-1001";
+const THEIR_RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// A registry in memory: the values of each key, by its path.
 #[derive(Default)]
@@ -17,8 +18,10 @@ struct Fake {
     keys: BTreeMap<String, BTreeMap<String, (u32, Vec<u8>)>>,
     /// Keys that cannot be read, and why.
     refused: BTreeMap<String, io::ErrorKind>,
-    /// Somebody who signs out while it is read.
-    leaves: Option<String>,
+    /// What happens when a key with that in its name is read: this is taken
+    /// away, or put back.
+    leaves: Option<(String, String)>,
+    comes: Option<(String, Box<Fake>)>,
 }
 
 impl Fake {
@@ -53,25 +56,29 @@ impl Fake {
 }
 
 impl Source for Fake {
-    fn keys(&mut self, key: &str, each: &mut dyn FnMut(&str)) -> io::Result<()> {
+    fn keys(&mut self, key: &str, each: &mut EachKey<'_>) -> io::Result<()> {
         self.open(key)?;
-        let below = self.keys.keys().filter_map(|k| {
+        let mut below = self.keys.keys().filter_map(|k| {
             let (above, name) = k.rsplit_once('\\')?;
             same(above, key).then_some(name)
         });
-        below.for_each(each);
+        below.all(each);
         Ok(())
     }
 
-    fn values(&mut self, key: &str, names: &[String], each: &mut Each<'_>) -> io::Result<()> {
-        if let Some(who) = self.leaves.take_if(|who| key.contains(&**who)) {
-            self.remove(&format!(r"HKU\{who}"));
+    fn values(&mut self, key: &str, names: &[String], each: &mut EachValue<'_>) -> io::Result<()> {
+        if let Some((_, what)) = self.leaves.take_if(|(at, _)| key.contains(&**at)) {
+            self.remove(&what);
+        }
+        if let Some((_, more)) = self.comes.take_if(|(at, _)| key.contains(&**at)) {
+            self.keys.extend(more.keys);
         }
         self.open(key)?;
         for (_, values) in self.keys.iter().filter(|(k, _)| same(k, key)) {
             for (name, (kind, bytes)) in values {
-                if names.is_empty() || names.iter().any(|n| same(n, name)) {
-                    each(name, *kind, bytes, bytes.len());
+                let is_asked_for = names.is_empty() || names.iter().any(|n| same(n, name));
+                if is_asked_for && !each(name, *kind, bytes, bytes.len()) {
+                    return Ok(());
                 }
             }
         }
@@ -115,11 +122,11 @@ fn host() -> Fake {
         r"C:\Windows\System32\spoolsv.exe",
     );
     r.number(&format!(r"{SERVICES}\Spooler"), "Type", 0x110);
-    r.set(
-        &format!(r"HKU\{EVE}\Software\Microsoft\Windows\CurrentVersion\Run"),
-        "OneDrive",
-        "x",
-    );
+    r.set(&format!(r"HKU\{EVE}\{THEIR_RUN}"), "OneDrive", "x");
+    // Which are nobody's, or looked at by another name.
+    for other in ["S-1-5-80-1", &format!("{EVE}_Classes")] {
+        r.set(&format!(r"HKU\{other}\{THEIR_RUN}"), "other", "x");
+    }
     r
 }
 
@@ -132,12 +139,15 @@ fn a_value_that_is_new_or_changed_or_gone_is_told_of_once() {
         USUAL.len()
     );
     assert_eq!(look(&mut c, &mut r), [("baseline".into(), began)]);
+    c.save().unwrap();
     assert_eq!(look(&mut c, &mut r), []);
+    assert!(!c.unsaved());
 
     r.set(RUN, "evil", r"C:\Users\Public\evil.exe");
     let told = look(&mut c, &mut r);
     let new = format!(r"{RUN}\evil was created: C:\Users\Public\evil.exe");
     assert_eq!(told, [("created".to_owned(), new)]);
+    assert!(c.unsaved());
     r.set(RUN, "evil", "");
     let changed = format!(r"{RUN}\evil was changed, from C:\Users\Public\evil.exe to nothing");
     assert_eq!(look(&mut c, &mut r), [("modified".into(), changed)]);
@@ -201,6 +211,11 @@ fn what_changed_while_nobody_looked_is_found_later() {
     assert!(!c.unsaved());
     look(&mut c, &mut r);
     assert!(!c.unsaved());
+    // Somebody who has nothing that is checked is known from now on too.
+    r.set(r"HKU\S-1-12-1-7", "x", "1");
+    assert_eq!(look(&mut c, &mut r), []);
+    assert!(c.unsaved());
+    c.save().unwrap();
 
     r.set(RUN, "evil", "evil.exe");
     let mut again = Checker::new("web-01", usual(), state.clone()).unwrap();
@@ -248,30 +263,52 @@ fn whoever_signs_out_takes_their_keys_along_and_has_changed_nothing() {
     let mut r = host();
     let mut c = Checker::new("web-01", usual(), None).unwrap();
     look(&mut c, &mut r);
+    assert_eq!(c.known.people.len(), 1);
     let hers = format!(r"HKU\{EVE}");
-    let run = format!(r"{hers}\Software\Microsoft\Windows\CurrentVersion\Run");
+    let run = format!(r"{hers}\{THEIR_RUN}");
     // While she is looked at, and then she is not there.
-    r.leaves = Some(EVE.into());
+    r.leaves = Some((EVE.to_owned(), hers.clone()));
     for _ in 0..2 {
         assert_eq!(look(&mut c, &mut r), []);
+        assert!(!c.has_people());
     }
     assert!(r.leaves.is_none() && !r.keys.contains_key(&hers));
-    // Back again, and somebody put something there meanwhile.
-    r.set(&run, "OneDrive", "x");
-    r.set(&run, "evil", "y");
-    assert_eq!(
-        said(&look(&mut c, &mut r)),
-        [format!(r"{run}\evil was created: y")]
-    );
+    // Back again, and somebody put something there meanwhile. At first she
+    // leaves again before all of it was looked at.
+    let late = format!(r"{EVE}\Environment");
+    for at in [&late[..], "nowhere"] {
+        r.set(&run, "OneDrive", "x");
+        r.set(&run, "evil", "y");
+        r.leaves = Some((at.to_owned(), hers.clone()));
+        let want = format!(r"{run}\evil was created: y");
+        let want = if at == "nowhere" { &[want][..] } else { &[] };
+        assert_eq!(said(&look(&mut c, &mut r)), want, "{at}");
+    }
+    assert!(c.has_people());
     // Somebody who was never here begins with what Windows gives everybody.
-    let bob = r"HKU\S-1-5-21-1-2-3-1002\Software\Microsoft\Windows\CurrentVersion\Run";
-    r.set(bob, "OneDriveSetup", "z");
-    assert_eq!(look(&mut c, &mut r), []);
+    let his = r"HKU\S-1-5-21-1-2-3-1002";
+    let bob = &*format!(r"{his}\{THEIR_RUN}");
+    for at in [&late[..], "nowhere"] {
+        r.set(bob, "OneDriveSetup", "z");
+        r.leaves = Some((at.to_owned(), his.to_owned()));
+        assert_eq!(look(&mut c, &mut r), [], "{at}");
+    }
     r.set(bob, "evil", "z");
     assert_eq!(
         said(&look(&mut c, &mut r)),
         [format!(r"{bob}\evil was created: z")]
     );
+    // He leaves, and is there again before all the others were looked at.
+    let mut his_keys = Fake::default();
+    his_keys.set(bob, "evil", "z");
+    his_keys.set(bob, "OneDriveSetup", "z");
+    r.remove(his);
+    assert_eq!(look(&mut c, &mut r), []);
+    r.comes = Some((late, Box::new(his_keys)));
+    for _ in 0..2 {
+        assert_eq!(look(&mut c, &mut r), []);
+        assert!(r.comes.is_none());
+    }
 }
 
 /// Windows makes a copy of some services each time that somebody signs in.
@@ -295,7 +332,11 @@ fn a_copy_of_a_service_for_one_person_is_no_new_service() {
         r.set(&svc(name), "ImagePath", image);
         r.number(&svc(name), "Type", kind);
         r.set(&format!(r"{}\Parameters", svc(name)), "ServiceDll", dll);
-        look(&mut c, &mut r).len()
+        let came = look(&mut c, &mut r).len();
+        r.remove(&svc(name));
+        let went = look(&mut c, &mut r).len();
+        assert_eq!(went, came);
+        came
     };
     assert_eq!(put("CDPUserSvc_5f1c2", 0xe0, image, dll), 0);
     // It only looks like one.
@@ -303,7 +344,9 @@ fn a_copy_of_a_service_for_one_person_is_no_new_service() {
     assert_eq!(put("CDPUserSvc_5f1c4", 0xe0, "evil.exe", dll), 2);
     assert_eq!(put("CDPUserSvc_5f1c5", 0xe0, image, "evil.dll"), 1);
     assert_eq!(put("Other_5f1c6", 0xe0, image, dll), 3);
-    assert_eq!(put("CDPUserSvc_evil", 0xe0, image, dll), 3);
+    for other in ["CDPUserSvc_evil", "CDPUserSvc_5f1", "CDPUserSvc_5f1c2abc9"] {
+        assert_eq!(put(other, 0xe0, image, dll), 3, "{other}");
+    }
 }
 
 #[test]
@@ -380,4 +423,57 @@ fn what_two_patterns_are_about_is_told_once() {
     r.remove(&format!(r"{SERVICES}\Spooler"));
     assert_eq!(look(&mut c, &mut r).len(), 2);
     assert_eq!(c.len(), 2);
+}
+
+/// What was looked at is known, if there was nothing too.
+#[test]
+fn a_look_that_finds_nothing_is_worth_saving() {
+    let mut c = Checker::new("web-01", usual(), None).unwrap();
+    assert_eq!(look(&mut c, &mut Fake::default()).len(), 1);
+    assert!(c.unsaved());
+}
+
+/// A registry in which each key has many others in it, and no end.
+struct Endless {
+    values: usize,
+    people: usize,
+}
+
+impl Source for Endless {
+    fn keys(&mut self, key: &str, each: &mut EachKey<'_>) -> io::Result<()> {
+        if key == "HKU" {
+            (0..self.people).all(|i| each(&format!("S-1-5-21-1-2-3-{i}")));
+        } else {
+            // There are more of them than anybody can wait for.
+            (0_u64..).all(|i| each(&format!("{i:0>200}")));
+        }
+        Ok(())
+    }
+
+    fn values(&mut self, _: &str, names: &[String], each: &mut EachValue<'_>) -> io::Result<()> {
+        if names.is_empty() {
+            (0..self.values).all(|i| each(&format!("{i}"), 1, &[b'x'; 2000], 2000));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_registry_without_end_is_looked_at_in_bounds() {
+    for (values, people) in [(0, 1), (1, 1), (usize::MAX, 1), (1, 2 * MAX_PEOPLE)] {
+        let mut host = Endless { values, people };
+        let mut c = Checker::new("web-01", usual(), None).unwrap();
+        for area in [Area::Users, Area::Host] {
+            let (before, mut over) = (c.len(), 0);
+            c.look(area, &mut host, &mut |e| {
+                over += usize::from(e.field(ecs::EVENT_ACTION) == Some("not-checked"));
+            });
+            assert_eq!(over, usize::from(area == Area::Users));
+            let text = |(_, e): (_, &Entry)| e.name.len() + e.value.text.len();
+            let bytes: usize = c.known.values.iter().map(text).sum();
+            assert!(bytes <= 2 * MAX_BYTES && c.len() - before <= MAX_BYTES / 1000);
+            assert!(c.known.people.len() <= MAX_PEOPLE);
+            assert!(c.found.names.text.capacity() <= KEEP_NAMES);
+        }
+    }
 }

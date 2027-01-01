@@ -326,9 +326,12 @@ mod tests {
         ];
         assert_eq!(all.collect::<Vec<_>>(), want);
         assert_eq!(values.of(r"hklm\b").len(), 2);
+        values.put(r"HKLM\b", "one", value("3"), 8);
+        let seen: Vec<_> = values.iter().map(|(_, e)| e.seen).collect();
+        assert_eq!(seen, [7, 7, 8, 7]);
         assert!(values.of(r"HKLM\").is_empty());
         values.retain(|k, e| k != r"HKLM\a" && e.name != "One");
-        assert_eq!(values.len(), 2);
+        assert_eq!((values.len(), values.0.len()), (2, 2));
         assert!(values.of(r"HKLM\a").is_empty());
     }
 

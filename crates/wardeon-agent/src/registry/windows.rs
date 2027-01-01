@@ -7,19 +7,19 @@ use std::io;
 
 use wardeon_windows::registry::{Data, Room, is_gone};
 
-use super::{Each, Source};
+use super::{EachKey, EachValue, Source};
 
 /// Reads the registry.
 #[derive(Default)]
 pub struct ThisHost(Room);
 
 impl Source for ThisHost {
-    fn keys(&mut self, key: &str, each: &mut dyn FnMut(&str)) -> io::Result<()> {
+    fn keys(&mut self, key: &str, each: &mut EachKey<'_>) -> io::Result<()> {
         let key = self.0.open(key).map_err(plain)?;
         key.keys(&mut self.0, each).map_err(plain)
     }
 
-    fn values(&mut self, key: &str, names: &[String], each: &mut Each<'_>) -> io::Result<()> {
+    fn values(&mut self, key: &str, names: &[String], each: &mut EachValue<'_>) -> io::Result<()> {
         let key = self.0.open(key).map_err(plain)?;
         if names.is_empty() {
             let each = |name: &str, d: Data<'_>| each(name, d.kind, d.bytes, d.size);
@@ -27,7 +27,8 @@ impl Source for ThisHost {
         }
         for name in names {
             match key.value(&mut self.0, name) {
-                Ok(d) => each(name, d.kind, d.bytes, d.size),
+                Ok(d) if each(name, d.kind, d.bytes, d.size) => {}
+                Ok(_) => break,
                 Err(e) if is_gone(&e) => {}
                 Err(e) => return Err(e),
             }

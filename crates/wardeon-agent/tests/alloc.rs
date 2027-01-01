@@ -273,7 +273,7 @@ struct ThisHost(String);
 
 #[cfg(not(windows))]
 impl registry::Source for ThisHost {
-    fn keys(&mut self, key: &str, each: &mut dyn FnMut(&str)) -> std::io::Result<()> {
+    fn keys(&mut self, key: &str, each: &mut registry::EachKey<'_>) -> std::io::Result<()> {
         use std::fmt::Write as _;
         if key == "HKU" {
             each("S-1-5-21-1-2-3-1001");
@@ -291,7 +291,7 @@ impl registry::Source for ThisHost {
         &mut self,
         _: &str,
         names: &[String],
-        each: &mut registry::Each<'_>,
+        each: &mut registry::EachValue<'_>,
     ) -> std::io::Result<()> {
         for name in names {
             each(name, 1, b"C\0:\0", 4);
