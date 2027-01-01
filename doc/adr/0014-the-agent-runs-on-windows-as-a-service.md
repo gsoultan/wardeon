@@ -49,8 +49,9 @@ have: the Security log and the registry.
   cannot be overwritten on Windows, but it can be renamed. So the old one is
   put aside, the new one takes its place, and if the new one does not stay up
   the old one is renamed back. It is deleted once nothing runs it. The
-  version that Windows lists is changed along with it, and a newer installer
-  takes over from whatever is there.
+  version that Windows lists is changed along with it. An installer takes over
+  from whatever is there, unless that is later than its own: it looks at the
+  program for that, because Windows only knows of the last installer.
 - **The program is one file.** Microsoft's C library is linked into it, so a
   host needs nothing else, and control flow guard is on.
 - **Uninstalling keeps the settings and what was seen**, as removing a package

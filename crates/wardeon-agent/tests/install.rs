@@ -4,7 +4,7 @@
 //! The agent on a Windows that had none: its installer, the service, an
 //! update from the hub, one that does not work, and how it goes away again.
 //!
-//! `WARDEON_MADE` names a folder with installers of two versions and the key
+//! `WARDEON_MADE` names a folder with installers of three versions and the key
 //! that they believe, which `packaging/windows/test-programs.sh` and
 //! `test-installers.sh` made, as well as this test. Only for a machine that is
 //! thrown away afterwards:
@@ -35,6 +35,12 @@ mod hub;
 mod ports;
 
 const AGENT: &str = "wardeon-agent";
+/// The versions there are, that which does not work aside. There is only an
+/// installer of the one in between.
+const FIRST: &str = "0.0.1";
+const BETWEEN: &str = "0.0.2";
+const NEXT: &str = "0.0.3";
+const BROKEN: &str = "0.0.4";
 const LONG: Duration = Duration::from_secs(90);
 /// What Windows Installer says when there is a later version already.
 const REFUSED: i32 = 1603;
@@ -227,13 +233,21 @@ fn listed() -> String {
     registry::text(&format!(r"{list}\{product}"), "DisplayVersion").unwrap()
 }
 
-/// The programs in the agent's folder.
-fn programs() -> Vec<String> {
-    let all = std::fs::read_dir(program().parent().unwrap()).unwrap();
-    let names = all.map(|e| e.unwrap().file_name().into_string().unwrap());
-    let mut all: Vec<String> = names.collect();
-    all.sort();
-    all
+/// Waits until the agent's folder has what the installer puts there and no
+/// more. A program that an update put aside is deleted once it has ended.
+fn nothing_else_is_left() {
+    let began = Instant::now();
+    loop {
+        let all = std::fs::read_dir(program().parent().unwrap()).unwrap();
+        let names = all.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let mut all: Vec<String> = names.collect();
+        all.sort();
+        if all == ["LICENSE.txt", "wardeon-agent.exe"] {
+            return;
+        }
+        assert!(began.elapsed() < LONG, "{all:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 #[test]
@@ -263,11 +277,11 @@ fn an_agent_is_installed_updated_and_removed() {
         "WARDEON_AGENT_NAME=web-01".to_owned(),
         format!("WARDEON_AGENT_KEY={KEY}"),
     ];
-    assert_eq!(installer("/i", &of("0.0.1", "msi"), &settings), 0);
-    host.hears("0.0.1");
+    assert_eq!(installer("/i", &of(FIRST, "msi"), &settings), 0);
+    host.hears(FIRST);
     // It has to know what the files and the registry were like before.
     host.hears_all(vec!["files and folders".into(), "of the registry".into()]);
-    assert_eq!(listed(), "0.0.1");
+    assert_eq!(listed(), FIRST);
     assert_eq!(service().program().unwrap(), program());
     if !eventlog::is_wine() {
         // Without quotes, a `C:\Program.exe` would run in its place.
@@ -298,16 +312,23 @@ fn an_agent_is_installed_updated_and_removed() {
         // Which starts nothing again.
         service().start(LONG).unwrap();
     }
-    host.hears("0.0.1");
+    host.hears(FIRST);
     assert_ne!(process(), first);
 
     // A new version, from the hub.
-    host.offer("0.0.2", &of("0.0.2", "exe"));
-    host.hears("0.0.2");
+    host.offer(NEXT, &of(NEXT, "exe"));
+    host.hears(NEXT);
     let done = host.report();
     assert_eq!(done.outcome, Outcome::Done, "{done:?}");
-    assert_eq!(listed(), "0.0.2");
+    assert_eq!(listed(), NEXT);
     host.tells("updated");
+    // Windows knows of the first only, but what is there is later than this.
+    // Wine's agent does not say its version where an installer looks.
+    if !eventlog::is_wine() {
+        assert_eq!(installer("/i", &of(BETWEEN, "msi"), &[]), REFUSED);
+        host.forget();
+        host.hears(NEXT);
+    }
 
     // Put back by hand.
     host.offers.lock().unwrap().attempt = 0;
@@ -316,34 +337,54 @@ fn an_agent_is_installed_updated_and_removed() {
     let undone = undone.unwrap();
     println!("{}", String::from_utf8_lossy(&undone.stdout));
     assert!(undone.status.success(), "{undone:?}");
-    host.hears("0.0.1");
+    host.hears(FIRST);
     assert_eq!(host.report().outcome, Outcome::Undone);
-    assert_eq!(listed(), "0.0.1");
+    assert_eq!(listed(), FIRST);
 
     // A program that is no service, and one that somebody else signed.
     let system = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32");
-    host.offer("0.0.3", &system.join("hostname.exe"));
+    host.offer(BROKEN, &system.join("hostname.exe"));
     let broken = host.report();
     assert_eq!(broken.outcome, Outcome::Undone, "{broken:?}");
     host.forget();
-    host.hears("0.0.1");
+    host.hears(FIRST);
     assert!(!host.problem().is_empty(), "why it did not work");
     let ours = std::mem::replace(&mut host.signer, Signer::new(1));
-    host.offer("0.0.2", &of("0.0.2", "exe"));
+    host.offer(NEXT, &of(NEXT, "exe"));
     assert!(host.problem().contains("not signed"));
     host.signer = ours;
 
     // By somebody with the next installer, who gives it no settings.
     host.forget();
-    assert_eq!(installer("/i", &of("0.0.2", "msi"), &[]), 0);
-    host.hears("0.0.2");
-    assert_eq!(listed(), "0.0.2");
-    assert_eq!(installer("/i", &of("0.0.1", "msi"), &[]), REFUSED);
+    assert_eq!(installer("/i", &of(NEXT, "msi"), &[]), 0);
+    host.hears(NEXT);
+    assert_eq!(listed(), NEXT);
+    assert_eq!(installer("/i", &of(FIRST, "msi"), &[]), REFUSED);
     host.forget();
-    host.hears("0.0.2");
-    assert_eq!(programs(), ["LICENSE.txt", "wardeon-agent.exe"]);
+    host.hears(NEXT);
+    nothing_else_is_left();
 
-    assert_eq!(installer("/x", &of("0.0.2", "msi"), &[]), 0);
+    uninstall(&of(NEXT, "msi"));
+    // Whoever installs it again goes on with these.
+    assert!(home().join("agent.env").exists());
+    host.forget();
+    assert_eq!(installer("/i", &of(FIRST, "msi"), &[]), 0);
+    host.hears(FIRST);
+    // The installer of a version that an update has put there already.
+    host.offer(NEXT, &of(NEXT, "exe"));
+    host.hears(NEXT);
+    assert_eq!(host.report().outcome, Outcome::Done);
+    assert_eq!(installer("/i", &of(NEXT, "msi"), &[]), 0);
+    host.forget();
+    host.hears(NEXT);
+    assert_eq!(listed(), NEXT);
+    nothing_else_is_left();
+    uninstall(&of(NEXT, "msi"));
+}
+
+/// Removes what `package` installed, and looks whether it is gone.
+fn uninstall(package: &Path) {
+    assert_eq!(installer("/x", package, &[]), 0);
     // Windows keeps one for as long as somebody has it open.
     let began = Instant::now();
     while Service::open(AGENT).unwrap().is_some() {
@@ -351,8 +392,6 @@ fn an_agent_is_installed_updated_and_removed() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!program().parent().unwrap().exists());
-    // Whoever installs it again goes on with these.
-    assert!(home().join("agent.env").exists());
     if !eventlog::is_wine() {
         assert!(registry::text(r"HKLM\SOFTWARE\Wardeon\Agent", "Product").is_err());
     }

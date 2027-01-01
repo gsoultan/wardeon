@@ -8,7 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 made=$(realpath "$1")
-for version in 0.0.1 0.0.2; do
+# 0.0.2 is in between: nobody gets to see what is in it.
+mkdir -p "$made/0.0.2"
+cp "$made/0.0.1/wardeon-agent.exe" "$made/0.0.2"
+for version in 0.0.1 0.0.2 0.0.3; do
     WARDEON_VERSION=$version packaging/msi.sh "$made/$version/wardeon-agent.exe" "$made/LICENSE.txt"
     mv "target/msi/wardeon-agent_${version}_amd64".* "$made/$version"
 done
