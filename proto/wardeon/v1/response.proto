@@ -90,6 +90,10 @@ message Action {
   int64 until_unix_nanos = 16;
   // Why it failed.
   string problem = 17;
+  // The playbook that asked for it, by number and by the name it had then.
+  // Then nobody is in asked_by.
+  uint64 playbook_id = 18;
+  string playbook = 19;
 }
 
 message TakeActionsRequest {

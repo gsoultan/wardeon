@@ -16,6 +16,7 @@ use crate::access_api::{Deed, failed};
 use crate::accounts::{Failed, Role};
 use crate::actions::{self, Actions, Asked, Came, Over, how_long, what};
 use crate::api::{Api, count, limit};
+use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
     Action, ActionState, DecideActionRequest, DecideActionResponse, EndActionRequest,
     EndActionResponse, ListActionsRequest, ListActionsResponse, ListRespondersRequest,
@@ -28,7 +29,7 @@ use crate::state::now;
 /// is nothing. Shorter than the agent's own patience.
 const WAITS: Duration = Duration::from_secs(300);
 
-const RESPONSE: &str = "intrusion_detection";
+pub(crate) const RESPONSE: &str = "intrusion_detection";
 
 impl Api {
     /// Does `work` on the actions, on a thread that may wait for the disk,
@@ -40,39 +41,44 @@ impl Api {
         let shared = Arc::clone(&self.shared);
         let done = kinetio::spawn_blocking(move || work(&shared.actions));
         let (done, news) = done.await.map_err(failed)?;
-        for (came, a) in news {
-            let because = if a.problem.is_empty() {
-                String::new()
-            } else {
-                format!(": {}", a.problem)
-            };
-            let (action, done, message) = match came {
-                Came::Done => (
-                    "response-done",
-                    true,
-                    format!("the host did it: {}", what(&a)),
-                ),
-                Came::Ended => ("response-ended", true, format!("it is over: {}", what(&a))),
-                Came::Failed => {
-                    let text = format!("the host could not {}{because}", what(&a));
-                    ("response-failed", false, text)
-                }
-                Came::Dropped => {
-                    let text = format!("nothing came of the request to {}{because}", what(&a));
-                    ("response-dropped", false, text)
-                }
-            };
-            let deed = Deed {
-                category: RESPONSE,
-                action,
-                done,
-                account: None,
-                from: None,
-                message,
-            };
-            self.record_on(&a.host, deed).await;
-        }
+        tell(&self.ingest, news).await;
         Ok(done)
+    }
+}
+
+/// Records what came of actions.
+pub(crate) async fn tell(to: &Ingest, news: Vec<(Came, Action)>) {
+    for (came, a) in news {
+        let because = if a.problem.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", a.problem)
+        };
+        let (action, done, message) = match came {
+            Came::Done => (
+                "response-done",
+                true,
+                format!("the host did it: {}", what(&a)),
+            ),
+            Came::Ended => ("response-ended", true, format!("it is over: {}", what(&a))),
+            Came::Failed => {
+                let text = format!("the host could not {}{because}", what(&a));
+                ("response-failed", false, text)
+            }
+            Came::Dropped => {
+                let text = format!("nothing came of the request to {}{because}", what(&a));
+                ("response-dropped", false, text)
+            }
+        };
+        let deed = Deed {
+            category: RESPONSE,
+            action,
+            done,
+            account: None,
+            from: None,
+            message,
+        };
+        to.note(&deed.on(&a.host)).await;
     }
 }
 
@@ -193,7 +199,11 @@ impl ResponseService for Api {
         } else {
             ("response-declined", "did not agree")
         };
-        let text = format!("{did} to {}, which {} asked for", what(&a), a.asked_by);
+        let by = match a.playbook.as_str() {
+            "" => a.asked_by.clone(),
+            name => format!("the playbook {name:?}"),
+        };
+        let text = format!("{did} to {}, which {by} asked for", what(&a));
         self.did_on(&a.host, &ctx, RESPONSE, action, text).await;
         Ok(DecideActionResponse { action: Some(a) })
     }

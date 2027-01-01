@@ -3,7 +3,7 @@
 
 //! What becomes of an action, step by step, without a network.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use super::*;
 use crate::proto::wardeon::v1::{ActionOutcome, StandingAction};
@@ -341,4 +341,96 @@ fn a_removed_agent_leaves_nothing_to_do() {
     assert_eq!(state(&all, other.id, NOW), State::Asked);
     assert!(start(&all, &block("web-01", 60), Role::Admin, NOW).is_err());
     assert_eq!(call(&all, &[], &[], NOW).0, [0; 0]);
+}
+
+fn follow(all: &Actions, p: &Playbook, target: &str, alert: u64, now: i64) -> Followed {
+    let req = StartActionRequest {
+        target: target.into(),
+        alert_id: alert,
+        ..block("web-01", 60)
+    };
+    all.follow(&Asked::by_playbook(&req, p).unwrap(), now)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn a_playbook_does_not_do_again_what_somebody_undid() {
+    let dir = Dir::new();
+    let all = open(&dir);
+    let p = Playbook {
+        id: 7,
+        name: "Keep \n out".into(),
+        most_per_hour: 2,
+        ..Playbook::default()
+    };
+    let Followed::Asked(new) = follow(&all, &p, "203.0.113.1", 1, NOW) else {
+        panic!("it was not asked for");
+    };
+    assert_eq!(new[0].state, State::Asked);
+    assert_eq!(follow(&all, &p, "203.0.113.1", 2, NOW), Followed::Stands);
+    all.end(new[0].id, "ann", Role::Admin, NOW).unwrap();
+    // The hub is started again.
+    let all = open(&dir);
+    let kept = all.all(NOW, |_| true).0;
+    assert_eq!(
+        (kept[0].playbook_id, kept[0].playbook.as_str()),
+        (7, "Keep \n out")
+    );
+    let against = Followed::Against("ann".into());
+    assert_eq!(follow(&all, &p, "203.0.113.1", 3, NOW), against);
+    assert_eq!(follow(&all, &p, "203.0.113.1", 3, NOW + DAY - 1), against);
+    let asked = |f| matches!(f, Followed::Asked(_));
+    assert!(asked(follow(&all, &p, "203.0.113.1", 3, NOW + DAY)));
+    // Twice within an hour and no more, however many hosts one is about.
+    let at = NOW + 2 * DAY;
+    assert!(asked(follow(&all, &p, "203.0.113.2", 4, at)));
+    assert!(asked(follow(&all, &p, "203.0.113.3", 5, at)));
+    assert_eq!(follow(&all, &p, "203.0.113.4", 6, at), Followed::Enough);
+    assert!(asked(follow(&all, &p, "203.0.113.4", 5, at)));
+    assert!(asked(follow(&all, &p, "203.0.113.5", 7, at + 60 * MINUTE)));
+    // One whose administrator did not agree.
+    let careful = Playbook {
+        id: 8,
+        asks: true,
+        ..p
+    };
+    let Followed::Asked(new) = follow(&all, &careful, "203.0.113.9", 9, at) else {
+        panic!("it was not asked for");
+    };
+    assert_eq!(new[0].state, State::Waiting);
+    all.decide(new[0].id, false, "gembit", at).unwrap();
+    assert_eq!(
+        follow(&all, &careful, "203.0.113.9", 10, at),
+        Followed::Against("gembit".into())
+    );
+}
+
+#[test]
+fn playbooks_leave_room_for_people() {
+    let dir = Dir::new();
+    let all = open(&dir);
+    let p = Playbook {
+        id: 7,
+        most_per_hour: 200,
+        ..Playbook::default()
+    };
+    for n in 0..MAX_BY_PLAYBOOKS {
+        let at = NOW + i64::try_from(n).unwrap() * SECOND;
+        let book = &mut *all.live.write().unwrap();
+        let req = StartActionRequest {
+            target: format!("10.0.{}.{}", n / 256, n % 256),
+            ..block("web-01", 600)
+        };
+        let asked = Asked::by_playbook(&req, &p).unwrap();
+        book.start(&asked, &req.hosts, at);
+    }
+    let req = block("web-01", 60);
+    let at = NOW + i64::try_from(MAX_BY_PLAYBOOKS).unwrap() * SECOND;
+    let asked = Asked::by_playbook(&req, &p).unwrap();
+    let Err(Failed::Asked(why)) = all.follow(&asked, at) else {
+        panic!("there was room");
+    };
+    assert!(why.contains("too much"), "{why}");
+    start(&all, &req, Role::Analyst, at).unwrap();
 }
