@@ -214,9 +214,31 @@ pub fn decode(event: &mut Event, spare: &mut Spare) {
             break;
         }
     }
-    let near = came.saturating_sub(MAX_BEHIND)..=came.saturating_add(MAX_AHEAD);
     // An agent reads a file again after it was away, however long.
-    if network && !near.contains(&event.time_unix_nanos()) {
+    if network {
+        near(event, came);
+    }
+}
+
+/// Adds what is in `text`, which came over the network as a line does and
+/// may be longer than the message of an event, so that of an object nothing
+/// is lost for that. What its message says is read by [`decode`] later, as it
+/// is of any other.
+pub fn decode_long(event: &mut Event, text: &str, spare: &mut Spare) {
+    let came = event.time_unix_nanos();
+    if crate::json::is_object(text) {
+        // What can be read of it is in there now, and that it was cut.
+        let _ = json::read(text, event, json::Way::Line, spare);
+        near(event, came);
+    } else {
+        event.set_message(text);
+    }
+}
+
+/// Makes the time of `event` the one it `came` at, if its own cannot be.
+fn near(event: &mut Event, came: i64) {
+    let near = came.saturating_sub(MAX_BEHIND)..=came.saturating_add(MAX_AHEAD);
+    if !near.contains(&event.time_unix_nanos()) {
         event.set_time_unix_nanos(came);
     }
 }

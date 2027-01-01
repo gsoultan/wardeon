@@ -50,7 +50,9 @@ pub enum Way {
     /// The same in Graylog's format, where `host` is always that. Elsewhere
     /// it may be the one a request was for.
     Gelf,
-    /// A line of a log. Which host it is from is known already.
+    /// A line of a log. Which host it is from is known already, unless it
+    /// came over the network from whoever passes on those of others: then one
+    /// in Graylog's format says so.
     Line,
 }
 
@@ -337,6 +339,15 @@ struct Names<'e> {
     from: Option<(u8, IpAddr, &'static str)>,
     /// Members of what Suricata writes.
     suricata: u8,
+    /// A member that says which of Graylog's formats this is, which is none
+    /// of the program's if it is in one; and whether it has the other member
+    /// each of those has to have.
+    version: Option<&'static str>,
+    short: bool,
+    /// Whether it is to say which host it is from.
+    whose: bool,
+    /// How often a message was longer than one may be.
+    long: u16,
 }
 
 impl Names<'_> {
@@ -358,6 +369,7 @@ impl Names<'_> {
 
     fn member(&mut self, name: &str, value: Value<'_, '_>, list: &mut String) {
         // GELF marks what is not its own with one of these.
+        let written = name;
         let name = name
             .strip_prefix('_')
             .filter(|n| !n.is_empty())
@@ -376,8 +388,9 @@ impl Names<'_> {
             std::str::from_utf8(s).ok()
         });
         match known.map_or(Kind::Own, kind) {
-            // Of GELF, not of the program.
-            Kind::Own if name == "version" && self.way == Way::Gelf => {}
+            Kind::Own if written == "version" && matches!(value, "1.0" | "1.1") => {
+                self.version = Some(if value == "1.1" { "1.1" } else { "1.0" });
+            }
             Kind::Own => {
                 self.suricata += u8::from(matches!(name, "event_type" | "flow_id"));
                 self.keep(name, value);
@@ -394,7 +407,10 @@ impl Names<'_> {
                 }
                 _ => self.keep(name, value),
             },
-            Kind::Message(rank) => self.message(rank, name, value),
+            Kind::Message(rank) => {
+                self.short |= written == "short_message";
+                self.message(rank, name, value);
+            }
             Kind::Line if value.bytes().all(|b| b.is_ascii_digit()) => self.keep(name, value),
             Kind::Line => self.message(5, name, value),
             Kind::Level => {
@@ -457,7 +473,9 @@ impl Names<'_> {
             Way::Sent | Way::Gelf => ecs::HOST_NAME,
             Way::Line => ecs::OBSERVER_NAME,
         };
-        self.put(name, value);
+        if self.event.field(ecs::HOST_NAME) != Some(value) {
+            self.put(name, value);
+        }
     }
 
     fn put_known(&mut self, to: &'static str, name: &str, value: &str) {
@@ -465,10 +483,11 @@ impl Names<'_> {
         if value == "-" {
             return;
         }
-        if self.event.field(to).is_none() {
-            self.put(to, value);
-        } else {
-            self.keep(name, value);
+        match self.event.field(to) {
+            None => self.put(to, value),
+            // An object that was cut is read from the message again.
+            Some(same) if same == value => {}
+            Some(_) => self.keep(name, value),
         }
     }
 
@@ -491,7 +510,7 @@ impl Names<'_> {
                 _ => "short_message",
             },
         );
-        self.event.set_message(value);
+        self.long += u16::from(self.event.set_message(value));
     }
 
     fn from(&mut self, rank: u8, own: &'static str, name: &str, value: &str) {
@@ -555,12 +574,21 @@ impl Names<'_> {
         let has = |e: &Event, name| e.field(name).is_some();
         let web = has(self.event, ecs::HTTP_METHOD) && has(self.event, ecs::HTTP_STATUS);
         let host = std::mem::take(self.host);
-        if web {
+        let gelf = self.version.is_some() && self.short;
+        if gelf && self.whose {
+            self.put(ecs::HOST_NAME, &host);
+        } else if web && !gelf {
             self.put(ecs::URL_DOMAIN, &host);
         } else {
             self.host(&host);
         }
         *self.host = host;
+        if let Some(v) = self.version
+            && !gelf
+            && self.way != Way::Gelf
+        {
+            self.keep("version", v);
+        }
         if web && !has(self.event, ecs::URL_PATH) {
             text.clear();
             text.push_str(self.event.field("path").unwrap_or(""));
@@ -577,6 +605,9 @@ impl Names<'_> {
         {
             // Rules for web servers look at these.
             self.event.set_source(WEB_ACCESS);
+        } else if self.event.source() == source::SYSLOG {
+            // It says more of itself than a line does.
+            self.event.set_source(JSON);
         }
         if self.message.0 == 0 {
             summary(self.event, self.had, text);
@@ -666,8 +697,8 @@ fn is_program(s: &str) -> bool {
 /// that says what wrote it.
 ///
 /// The message becomes what the object says it is, or a few words on what is
-/// in it. If not everything in it was kept it is the object as it was
-/// written, so nothing is hidden by being too long.
+/// in it. If more was not kept than the end of a message it is the object as
+/// it was written, so nothing is hidden by being too long.
 ///
 /// # Errors
 /// If it is no object, or not a whole one. What came before that is added.
@@ -685,6 +716,7 @@ pub fn read<'t>(
     host.clear();
     let mut names = Names {
         had: event.field_count(),
+        whose: event.source() == source::SYSLOG && event.field(ecs::HOST_NAME).is_none(),
         event,
         way,
         host,
@@ -693,12 +725,16 @@ pub fn read<'t>(
         source: if named { u8::MAX } else { 0 },
         from: None,
         suricata: 0,
+        version: None,
+        short: false,
+        long: 0,
     };
     let rest = json::object(text, false, read, |name, value| {
         names.member(name, value, list);
     });
     names.finish(list);
-    if rest.is_err() || event.lost() > lost {
+    let long = u32::from(names.long);
+    if rest.is_err() || event.lost() > lost + long {
         let end = text.len() - rest.map_or(0, str::len);
         event.set_message(text.get(..end).unwrap_or(text));
     }
@@ -989,6 +1025,130 @@ mod tests {
         );
         // That clock is wrong.
         assert_eq!(e.time_unix_nanos(), 1_798_801_200_000_000_000);
+    }
+
+    /// What Docker sends of a container, of which `text` is the line.
+    fn docker(text: &str) -> String {
+        format!(
+            r#"{{"version":"1.1","host":"docker-1","short_message":{text:?},"timestamp":1798801199.25,"level":3,"_command":"nginx -g","_container_id":"5b6e","_container_name":"shop","_image_name":"nginx:1","_tag":"5b6e","_version":"7","_hostname":"inside"}}"#
+        )
+    }
+
+    const CAME: i64 = 1_798_801_200_000_000_000;
+
+    /// Of a device that is called `name`, or of one that passes on what
+    /// others say.
+    fn network(name: Option<&str>) -> Event {
+        let mut e = Event::new(CAME, source::SYSLOG, Limits::DEFAULT);
+        if let Some(n) = name {
+            e.push_field(ecs::HOST_NAME, n);
+        }
+        e
+    }
+
+    #[test]
+    fn gelf_from_the_network_is_of_the_host_it_says_only_if_that_may_say_so() {
+        let mut spare = Spare::default();
+        for (name, host, own) in [
+            (Some("fw-1"), "fw-1", "docker-1"),
+            (None, "docker-1", "inside"),
+        ] {
+            let mut e = network(name);
+            e.set_message(&docker("started"));
+            decode(&mut e, &mut spare);
+            is(
+                &e,
+                "shop",
+                "started",
+                &[
+                    (ecs::HOST_NAME, host),
+                    (ecs::CONTAINER_NAME, "shop"),
+                    ("image_name", "nginx:1"),
+                    // Its own, and not the one of the format.
+                    ("version", "7"),
+                ],
+            );
+            assert_eq!(e.severity(), Severity::High);
+            assert_eq!(e.time_unix_nanos(), CAME - 750_000_000);
+            let hosts: Vec<_> = e.fields().filter(|(n, _)| *n == "observer.name").collect();
+            assert!(
+                hosts.iter().any(|(_, v)| *v == own || *v == "inside"),
+                "{hosts:?}"
+            );
+        }
+        // Nobody says whose it is who only writes `host` into what they log,
+        // nor what a program wrote that is inside.
+        for text in [
+            r#"{"host":"db-1","msg":"x","version":"1.1"}"#.to_owned(),
+            r#"{"host":"db-1","short_message":"x"}"#.to_owned(),
+            r#"{"host":"db-1","headers":{"short_message":"x","version":"1.1"}}"#.to_owned(),
+            r#"{"host":"db-1","version":"1.1","_short_message":"x"}"#.to_owned(),
+            format!(r#"{{"log":{:?}}}"#, docker("x")),
+        ] {
+            let mut e = network(None);
+            e.set_message(&text);
+            decode(&mut e, &mut spare);
+            assert_eq!(e.field(ecs::HOST_NAME), None, "{text}");
+            assert!(e.field(ecs::OBSERVER_NAME).is_some(), "{text}");
+        }
+        let mut e = network(None);
+        e.set_message(r#"{"msg":"x","version":"1.1"}"#);
+        decode(&mut e, &mut spare);
+        is(&e, JSON, "x", &[("version", "1.1")]);
+        // A program's own version may read as one of the format. And a host
+        // is one that sent it, if it tells of a request too.
+        let mut e = network(None);
+        e.set_message(
+            r#"{"version":"1.1","host":"box","short_message":"x","_version":"1.0","_method":"GET","_status":200,"_path":"/a"}"#,
+        );
+        decode(&mut e, &mut spare);
+        let want = [("version", "1.0"), (ecs::HOST_NAME, "box")];
+        is(&e, WEB_ACCESS, "x", &want);
+        assert_eq!(e.field(ecs::URL_DOMAIN), None);
+        let mut e = network(Some("fw-1"));
+        e.set_message(
+            r#"{"version":"1.1","host":"box","short_message":"x","_method":"GET","_status":200}"#,
+        );
+        decode(&mut e, &mut spare);
+        is(&e, JSON, "x", &[(ecs::OBSERVER_NAME, "box")]);
+        assert_eq!(e.field(ecs::URL_DOMAIN), None);
+    }
+
+    #[test]
+    fn of_a_long_object_from_the_network_nothing_is_lost_but_the_end_of_its_message() {
+        let mut spare = Spare::default();
+        let long = "x".repeat(3 * Limits::DEFAULT.max_message_bytes);
+        let read = |text: &str, spare: &mut Spare| {
+            let mut e = network(Some("docker-1"));
+            super::super::decode_long(&mut e, text, spare);
+            decode(&mut e, spare);
+            e
+        };
+        let e = read(&docker(&long), &mut spare);
+        let kept = long.get(..Limits::DEFAULT.max_message_bytes).unwrap_or("");
+        is(&e, "shop", kept, &[("image_name", "nginx:1")]);
+        assert_eq!(e.time_unix_nanos(), CAME - 750_000_000);
+        // A short one is the same as if it had come as a line.
+        let e = read(&docker("started"), &mut spare);
+        is(&e, "shop", "started", &[("image_name", "nginx:1")]);
+        // A clock that is wrong.
+        let e = read(r#"{"msg":"x","time":"2020-01-01T00:00:00Z"}"#, &mut spare);
+        assert_eq!((e.time_unix_nanos(), e.message()), (CAME, "x"));
+        // No whole object: what can be read of one, or a line.
+        let text = format!(r#"{{"user":"ann","msg":"{long}"#);
+        let e = read(&text, &mut spare);
+        let kept = text.get(..Limits::DEFAULT.max_message_bytes).unwrap_or("");
+        is(&e, JSON, kept, &[(ecs::USER_NAME, "ann")]);
+        assert_eq!(e.field_count(), 2, "nothing twice: {e:?}");
+        let text = format!(r#"{{"version":"1.1","host":"box","short_message":"x","_a":"{long}"#);
+        let mut e = network(None);
+        super::super::decode_long(&mut e, &text, &mut spare);
+        decode(&mut e, &mut spare);
+        let hosts = [ecs::HOST_NAME, ecs::OBSERVER_NAME].map(|n| e.field(n));
+        assert_eq!(hosts, [Some("box"), None], "{e:?}");
+        let text = format!(r#"{{"user":"ann"}} {long}"#);
+        let e = read(&text, &mut spare);
+        assert_eq!((e.field_count(), e.source()), (1, source::SYSLOG));
     }
 
     #[test]

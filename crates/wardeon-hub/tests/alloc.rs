@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use kinetio_http::Shutdown;
+use kinetio_http::compress::{Deflater, gzip};
 use kinetio_http::protobuf::Message as _;
 use talus::Talus;
 use wardeon_core::wire::Batch;
@@ -186,6 +187,18 @@ fn lines(n: u32, pad: usize) -> Vec<u8> {
     all
 }
 
+/// What Docker sends of a container.
+fn gelf() -> Vec<u8> {
+    br#"{"version":"1.1","host":"docker-1","short_message":"GET /index.html 200","level":6,"_command":"nginx -g","_container_id":"5b6e0a4f9c1d","_container_name":"shop","_image_name":"nginx:1","_tag":"5b6e"}"#.to_vec()
+}
+
+/// `message` in two pieces.
+fn pieces(message: &[u8]) -> [Vec<u8>; 2] {
+    let (a, b) = message.split_at(message.len() / 2);
+    let piece = |which, part| [b"\x1e\x0f12345678", &[which, 2][..], part].concat();
+    [piece(0, a), piece(1, b)]
+}
+
 #[test]
 fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     let dir = std::env::temp_dir().join(format!("wardeon-hub-alloc-{}", std::process::id()));
@@ -313,6 +326,27 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     });
     println!("{all} allocations for 1000 datagrams");
     assert!(all < 500, "{all}");
+    // A message of a container in two pieces, and packed. Unpacking makes a
+    // few tables for each, whatever is in it.
+    let pieces = pieces(&gelf());
+    let all = fewest(|| {
+        for _ in 0..500 {
+            for piece in &pieces {
+                udp.send(piece).unwrap();
+            }
+        }
+    });
+    println!("{all} allocations for 500 messages in two pieces");
+    assert!(all < 500, "{all}");
+    let mut packed = Vec::new();
+    gzip(&mut Deflater::new(), &gelf(), &mut packed);
+    let all = fewest(|| {
+        for _ in 0..500 {
+            udp.send(&packed).unwrap();
+        }
+    });
+    println!("{all} allocations for 500 messages that are packed");
+    assert!(all < 500 * 12, "{all}");
 
     stop.shutdown();
     assert!(hub.join().unwrap());

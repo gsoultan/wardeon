@@ -9,6 +9,7 @@ use kinetio_http_tls::{ClientConfig as TlsClient, Connection};
 use pb::{DeviceState, SyslogTransport as Way};
 
 use super::*;
+use crate::syslog::{cut, zipped};
 
 const LIST: &str = "/wardeon.v1.DeviceService/ListDevices";
 const ADD: &str = "/wardeon.v1.DeviceService/AddDevice";
@@ -282,6 +283,116 @@ fn lines_over_a_connection_are_told_apart() {
     assert_eq!(l.stored("sw-1", 2), ["<134>a\nb\nc\nd", "<134>after"]);
     let over = |l: &Listening| l.list().devices.first().unwrap().over.clone();
     assert_eq!(over(&l), [Way::Tcp]);
+}
+
+/// What Docker sends of a container that wrote `line`.
+fn docker(line: &str) -> String {
+    format!(
+        r#"{{"version":"1.1","host":"docker-1","short_message":{line:?},"level":6,"_command":"nginx -g","_container_id":"5b6e0a4f9c1d","_container_name":"shop","_image_name":"nginx:1","_tag":"5b6e0a4f9c1d"}}"#
+    )
+}
+
+/// What a container says reaches the rules as if an agent had read it:
+/// packed and in pieces over UDP, as Docker sends it, or over TCP with a zero
+/// byte after each.
+#[test]
+fn what_containers_say_comes_as_gelf() {
+    let dir = Dir::new();
+    let l = listening(&dir);
+    l.add("apps", &[FIREWALL]).unwrap();
+    let relay = pb::DeviceSettings {
+        relay: true,
+        ..device("relay-1", &[SWITCH], 0)
+    };
+    let add = pb::AddDeviceRequest {
+        device: Some(relay),
+    };
+    l.hub
+        .call::<pb::AddDeviceResponse>(ADD, &add.encode_to_vec())
+        .unwrap();
+    let (apps, relay) = (
+        UdpSocket::bind((FIREWALL, 0)).unwrap(),
+        UdpSocket::bind((SWITCH, 0)).unwrap(),
+    );
+    let web = r#"203.0.113.7 - - [01/Jan/2027:10:59:59 +0000] "GET /x HTTP/1.1" 404 5 "-" "curl""#;
+    let whole = zipped(docker(web).as_bytes());
+    for (i, piece) in cut(1, &whole, 90).iter().enumerate() {
+        assert!(i < 4);
+        apps.send_to(piece, &l.syslog).unwrap();
+        relay.send_to(piece, &l.syslog).unwrap();
+    }
+    for host in ["apps", "docker-1"] {
+        assert_eq!(l.stored(host, 1), [web]);
+        let e = l.hub.search(&format!("host.name={host}"), 1);
+        let e = e.first().unwrap();
+        assert_eq!(e.source, "web.access");
+        assert_eq!(field(e, "source.ip"), "203.0.113.7");
+        assert_eq!(field(e, "container.name"), "shop");
+        assert_eq!(field(e, "image_name"), "nginx:1");
+        let sender = if host == "apps" { "apps" } else { "relay-1" };
+        assert_eq!(field(e, "agent.name"), sender);
+    }
+    let mut c = l.connect(FIREWALL);
+    c.write_all(format!("{}\0{}\0", docker("two"), docker("three")).as_bytes())
+        .unwrap();
+    assert_eq!(l.stored("apps", 3), [web, "two", "three"]);
+    // Longer than an event, and nothing after it is lost.
+    let long = docker(&"x".repeat(40_000));
+    for piece in cut(2, long.as_bytes(), 8192) {
+        apps.send_to(&piece, &l.syslog).unwrap();
+    }
+    apps.send_to(long.as_bytes(), &l.syslog).unwrap();
+    let all = l.stored("apps", 5);
+    assert_eq!(all.last().map(String::len), Some(16 * 1024));
+    assert_eq!(all.iter().filter(|m| m.starts_with("xx")).count(), 2);
+    assert_eq!(
+        l.hub.search("container.name=shop host.name=apps", 9).len(),
+        5
+    );
+    let told = l.list().devices;
+    assert!(
+        told.iter().all(|d| d.kind == "GELF" && d.lost == 0),
+        "{told:?}"
+    );
+}
+
+/// A message of which a piece was lost on the way is told, and nobody has to
+/// send anything more for that.
+#[test]
+fn a_message_with_a_piece_missing_is_told() {
+    const TITLE: &str = "Log lines of devices were lost";
+    let dir = Dir::new();
+    let l = listening(&dir);
+    l.add("apps", &[FIREWALL]).unwrap();
+    let apps = UdpSocket::bind((FIREWALL, 0)).unwrap();
+    let stranger = UdpSocket::bind((SWITCH, 0)).unwrap();
+    let pieces = cut(1, docker("one").as_bytes(), 50);
+    for piece in pieces.iter().skip(1) {
+        apps.send_to(piece, &l.syslog).unwrap();
+        stranger.send_to(piece, &l.syslog).unwrap();
+    }
+    apps.send_to(&[0x1f, 0x8b, 8, 0], &l.syslog).unwrap();
+    let lost = || l.list().devices.first().unwrap().lost;
+    assert!(soon(|| lost() == 1), "one is broken");
+    let start = Instant::now();
+    while lost() == 1 && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(start.elapsed() > Duration::from_secs(3), "the other waits");
+    let mut alerts = Vec::new();
+    soon(|| {
+        alerts = l.hub.alerts();
+        alerts.iter().any(|a| a.title == TITLE)
+    });
+    assert!(alerts.iter().any(|a| a.title == TITLE), "{alerts:?}");
+    let told = l.list();
+    assert_eq!(
+        told.devices.first().map(|d| (d.lines, d.lost)),
+        Some((2, 2))
+    );
+    let who = told.unknown.first().unwrap();
+    assert_eq!((&*who.kind, who.lines), ("GELF", pieces.len() as u64 - 1));
+    assert!(who.line.starts_with("GELF, packed or in pieces"), "{who:?}");
 }
 
 /// A line that waits for its end is stored after five seconds, and what
