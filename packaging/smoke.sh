@@ -124,6 +124,72 @@ for over in -d -T; do
     says 10 "sent with $over $word" || fail "what a device sends does not arrive ($over)"
 done
 
+# Acting on this host, which its owner has to allow.
+respond() {
+    call ResponseService/StartAction "{\"hosts\":[\"smoke-01\"],\"reason\":\"smoke\",$1}"
+}
+# Waits for the host to have done the action $1, or for it to be $2.
+became() {
+    for _ in $(seq 20); do
+        call ResponseService/ListActions '{}' | python3 -c 'import json, sys
+now = [a for a in json.load(sys.stdin).get("actions", []) if a["id"] == sys.argv[1]]
+sys.exit(now[0]["state"] != "ACTION_STATE_" + sys.argv[2])' "$1" "$2" && return
+        sleep 1
+    done
+    call ResponseService/ListActions '{}' >&2
+    return 1
+}
+# Whether the kernel does. Not with grep -q, which goes before nft is done.
+holds_back() {
+    [[ $(nft list ruleset) == *203.0.113.9* ]]
+}
+id() { sed 's/.*"id":"\([0-9]*\)".*/\1/'; }
+respond '"kind":"ACTION_KIND_BLOCK_ADDRESS","target":"203.0.113.9","minutes":5' | grep -q "does not let the hub" ||
+    fail "the hub may act on a host that did not allow it"
+which nft >/dev/null || apt-get install -y nftables >/dev/null
+printf 'WARDEON_AGENT_RESPOND=all\n' >>/etc/wardeon/agent.env
+systemctl restart wardeon-agent || fail "the agent does not start with what is allowed"
+for _ in $(seq 20); do
+    call ResponseService/ListResponders '{}' | grep -q ISOLATE && ready=yes && break
+    sleep 1
+done
+[ "${ready:-}" ] || fail "the host does not say what it allows"
+blocked=$(respond '"kind":"ACTION_KIND_BLOCK_ADDRESS","target":"203.0.113.9","minutes":5' | id)
+became "$blocked" IN_FORCE || fail "an address is not blocked"
+holds_back || fail "the kernel does not know what is blocked"
+useradd -m smoke-user
+sleep 600 &
+pid=$!
+locked=$(respond '"kind":"ACTION_KIND_LOCK_ACCOUNT","target":"smoke-user","minutes":5' | id)
+became "$locked" IN_FORCE || fail "an account is not locked"
+[ "$(getent shadow smoke-user | cut -d: -f8)" = 1 ] || fail "the account can sign in"
+began=$(awk '/^btime/ { boot = $2 } END { print boot }' /proc/stat)
+began=$((began + $(sed 's/.*) //' /proc/$pid/stat | cut -d' ' -f20) / $(getconf CLK_TCK)))
+stopped=$(respond "\"kind\":\"ACTION_KIND_STOP_PROCESS\",\"target\":\"sleep\",\"pid\":$pid,\"startedUnixNanos\":\"${began}000000000\"" | id)
+became "$stopped" DONE || fail "a process is not stopped"
+code=0
+wait "$pid" || code=$?
+[ "$code" = 137 ] || fail "the process ended otherwise: $code"
+systemctl restart nftables
+again=
+for _ in $(seq 20); do # It is put back once nftables has started, not before.
+    holds_back && again=yes && break
+    sleep 1
+done
+[ "$again" ] || fail "nobody puts back what was blocked"
+call ResponseService/EndAction "{\"id\":\"$blocked\"}" >/dev/null
+became "$blocked" ENDED || fail "a block is not undone"
+holds_back && fail "the address is still blocked"
+# A host is not cut off here, for it has the hub on it. The kernel has to
+# take what it would be told, so a network of its own is.
+apart=$(mktemp -d)
+printf 'wardeon-standing 1\n1 %s000000000 alone 203.0.113.5:7880\n' $(($(date +%s) + 600)) >"$apart/standing"
+# shellcheck disable=SC2016
+[[ $(STATE_DIRECTORY=$apart WARDEON_AGENT_RESPOND=all WARDEON_AGENT_HUB=https://hub.example.com unshare -n \
+    sh -c 'wardeon-agent respond --again && nft list ruleset') == *"203.0.113.5 tcp dport 7880 accept"* ]] ||
+    fail "a host cannot be cut off"
+rm -r "$apart"
+
 # An upgrade: the same package again.
 dpkg -i "$1"/wardeon-hub_*.deb "$1"/wardeon-agent_*.deb
 systemctl is-active --quiet wardeon-hub wardeon-agent || fail "an upgrade leaves them stopped"
@@ -132,6 +198,8 @@ systemctl is-active --quiet wardeon-hub wardeon-agent || fail "an upgrade leaves
 dpkg -P wardeon-agent wardeon-hub
 systemctl is-active --quiet wardeon-hub && fail "it runs on after it was removed"
 [ -e /var/lib/wardeon-agent ] && fail "the agent left its state behind"
+[ -z "$(getent shadow smoke-user | cut -d: -f8)" ] || fail "an account is left locked"
+userdel -r smoke-user 2>/dev/null
 [ -d /var/lib/wardeon/events ] || fail "removing the hub deleted the events"
 rm -rf /var/lib/wardeon
 echo "the packages work"

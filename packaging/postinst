@@ -10,7 +10,7 @@ configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
 esac
 
 systemd-sysusers @NAME@.conf
-for unit in @NAME@.service @NAME@-update.path; do
+for unit in @NAME@.service @NAME@-update.path@UNITS@; do
     deb-systemd-helper unmask "$unit" >/dev/null || true
     if deb-systemd-helper --quiet was-enabled "$unit"; then
         deb-systemd-helper enable "$unit" >/dev/null || true
@@ -23,6 +23,9 @@ if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload || true
     # Not again while it installs this very package.
     deb-systemd-invoke start @NAME@-update.path || true
+    if [ -e /usr/lib/systemd/system/@NAME@-respond.socket ]; then
+        deb-systemd-invoke start @NAME@-respond.socket || true
+    fi
 fi
 
 told=@ALWAYS@

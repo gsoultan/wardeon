@@ -6,4 +6,11 @@ set -e
 
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop @NAME@-update.path @NAME@.service || true
+    if [ -e /usr/lib/systemd/system/@NAME@-respond.socket ]; then
+        deb-systemd-invoke stop @NAME@-respond.socket || true
+    fi
+fi
+# Nobody else would open the accounts that it locked.
+if [ "$1" = remove ] && [ -e /var/lib/wardeon-respond/standing ]; then
+    /usr/bin/@NAME@ respond --undo || true
 fi

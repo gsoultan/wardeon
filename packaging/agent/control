@@ -1,5 +1,5 @@
 Depends: ${shlibs}, systemd
-Recommends: ca-certificates
+Recommends: ca-certificates, nftables
 Section: admin
 Description: Wardeon agent, which sends this host's logs to a Wardeon hub
  Follows log files and the systemd journal and sends each line to the hub as
