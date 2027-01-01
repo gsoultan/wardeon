@@ -106,7 +106,8 @@ fn in_order(dir: &Path, which: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 /// Writes them all.
 ///
 /// # Errors
-/// If a file that decides many of them is there and cannot be read.
+/// If the list of accounts cannot be read. Any other file that cannot be is
+/// told as such, and the rest as it is.
 pub fn write(root: &Path, names: &Names, reader: &mut Reader, to: &mut Body) -> io::Result<()> {
     let mut at = At {
         root,
@@ -121,8 +122,8 @@ pub fn write(root: &Path, names: &Names, reader: &mut Reader, to: &mut Body) -> 
         value: b"yes",
         ..Setting::default()
     });
-    sshd::write(&mut at)?;
-    sudo::write(&mut at)?;
+    sshd::write(&mut at);
+    sudo::write(&mut at);
     accounts::write(&mut at)?;
     pam::write(&mut at);
     files::write(&mut at);

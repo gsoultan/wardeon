@@ -140,11 +140,28 @@ fn files_that_name_themselves_are_read_to_an_end() {
 fn what_cannot_be_read_is_not_told_as_if_it_were_not_there() {
     let host = host("unread");
     host.with("usr/sbin/sshd", "");
-    std::fs::create_dir_all(host.0.join("etc/ssh/sshd_config")).unwrap();
-    let (mut names, mut reader, mut to) = (Names::default(), Reader::default(), Body::default());
-    names.read(&host.0, &mut reader);
-    assert!(write(&host.0, &names, &mut reader, &mut to).is_err());
-    std::fs::remove_dir(host.0.join("etc/ssh/sshd_config")).unwrap();
+    // A folder cannot be read as a file, whoever tries.
+    for file in ["etc/ssh/sshd_config", "etc/sudoers.d/a"] {
+        std::fs::create_dir_all(host.0.join(file)).unwrap();
+    }
+    host.with(
+        "etc/sudoers",
+        "%a ALL = NOPASSWD: ALL\n@includedir /etc/sudoers.d\n",
+    );
+    let ssh = told(&host, "sshd");
+    assert!(ssh.contains(&"sshd.there=yes /etc/ssh/sshd_config".to_owned()));
+    assert_eq!(ssh.len(), 1 + sshd::TOLD.len());
+    assert!(ssh.contains(&"sshd.permitrootlogin=? /etc/ssh/sshd_config".to_owned()));
+    assert_eq!(
+        told(&host, "sudo"),
+        [
+            "sudo.no-password=yes /etc/sudoers for %a",
+            "sudo.there=yes /etc/sudoers",
+            "sudo.no-password=? /etc/sudoers",
+            "sudo.logfile=? /etc/sudoers",
+            "sudo.pty=? /etc/sudoers",
+        ]
+    );
     std::fs::remove_file(host.0.join("etc/shadow")).unwrap();
     assert_eq!(
         told(&host, "account"),
@@ -153,6 +170,10 @@ fn what_cannot_be_read_is_not_told_as_if_it_were_not_there() {
             "account.password-kept=? /etc/shadow"
         ]
     );
+    // Without that one nobody knows whose the others are.
+    std::fs::remove_file(host.0.join("etc/passwd")).unwrap();
+    let (names, mut reader, mut to) = (Names::default(), Reader::default(), Body::default());
+    assert!(write(&host.0, &names, &mut reader, &mut to).is_err());
 }
 
 #[test]

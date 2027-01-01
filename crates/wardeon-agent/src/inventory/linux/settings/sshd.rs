@@ -183,22 +183,20 @@ impl Files<'_, '_> {
 }
 
 /// Writes them, if there is such a server.
-pub fn write(at: &mut At<'_>) -> io::Result<()> {
+pub fn write(at: &mut At<'_>) {
     let config = at.root.join("etc/ssh/sshd_config");
     let program = ["usr/sbin/sshd", "usr/bin/sshd"];
     if !program.iter().any(|p| at.root.join(p).exists()) {
-        return Ok(());
+        return;
     }
     let mut files = Files {
         at,
         read: 0,
         lines: Vec::new(),
     };
-    match files.read(&config, None, 0) {
-        // Then it does what it does when it is told nothing.
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
+    // Without one it does what it does when it is told nothing.
+    let read = files.read(&config, None, 0);
+    let unread = read.is_err_and(|e| e.kind() != io::ErrorKind::NotFound);
     let lines = files.lines;
     let called = at.called(&config);
     at.tell(Setting {
@@ -223,5 +221,8 @@ pub fn write(at: &mut At<'_>) -> io::Result<()> {
             only: l.only.as_deref().unwrap_or_default(),
         });
     }
-    Ok(())
+    // What was not read may say anything of each of them.
+    for key in TOLD.iter().filter(|_| unread) {
+        at.unread(&format!("sshd.{key}"), &called);
+    }
 }

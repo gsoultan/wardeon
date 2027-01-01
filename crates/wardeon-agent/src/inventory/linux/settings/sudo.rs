@@ -111,20 +111,22 @@ fn read(at: &mut At<'_>, file: &Path, left: &mut usize, depth: usize) -> io::Res
 }
 
 /// Writes it, if there is `sudo`.
-pub fn write(at: &mut At<'_>) -> io::Result<()> {
+pub fn write(at: &mut At<'_>) {
     let file = at.root.join("etc/sudoers");
     let called = at.called(&file);
-    match read(at, &file, &mut { MAX_FILES }, 0) {
-        Ok(()) => {
-            at.tell(Setting {
-                name: "sudo.there",
-                value: b"yes",
-                file: &called,
-                only: b"",
-            });
-            Ok(())
+    let read = read(at, &file, &mut { MAX_FILES }, 0);
+    if matches!(&read, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        return;
+    }
+    at.tell(Setting {
+        name: "sudo.there",
+        value: b"yes",
+        file: &called,
+        only: b"",
+    });
+    if read.is_err() {
+        for name in ["sudo.no-password", "sudo.logfile", "sudo.pty"] {
+            at.unread(name, &called);
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
     }
 }
