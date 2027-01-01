@@ -236,6 +236,14 @@ fn what_is_known_to_be_wrong_with_a_host_is_found_shown_and_told() {
     assert!(now.problem.contains("there is no such file"), "{now:?}");
     assert_eq!(hub.weak(&any)[0].cve, "CVE-2026-2001");
 
+    // What was found does not stay with a host that is another system now.
+    hub.has("web-01", ("arch", ""), &[("bash", "5.2")]);
+    hub.far(|s| (s.compared, s.not_listed) == (0, 2));
+    assert!(hub.weak(&any).is_empty());
+    hub.has("web-01", DEBIAN, &[("bash", "5.2")]);
+    hub.far(|s| s.compared == 1);
+    assert_eq!(hub.weak(&any).len(), 1);
+
     let name = "web-01".to_owned();
     let removed = pb::RemoveAgentRequest { name };
     let _: pb::RemoveAgentResponse = hub.call(REMOVE, &removed.encode_to_vec()).unwrap();
@@ -293,6 +301,11 @@ fn a_list_from_the_web_is_believed_for_its_signature() {
     while refused() == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+    // That it failed a moment ago is enough to know for another host.
+    let before = hub.looked().checked_unix_nanos;
+    hub.has("web-02", DEBIAN, &[("openssl", "3.5-1")]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(hub.looked().checked_unix_nanos, before);
     let check = || {
         let before = hub.looked().checked_unix_nanos;
         hub.look_now(&hub.session).unwrap();
@@ -310,7 +323,7 @@ fn a_list_from_the_web_is_believed_for_its_signature() {
     publish(&lists(1_798_000_000), 2);
     let now = check();
     assert_eq!(now.problem, "");
-    hub.far(|s| s.compared == 1);
+    hub.far(|s| s.compared == 2);
     assert_eq!(
         hub.weak(&pb::ListVulnerabilitiesRequest::default()).len(),
         2
