@@ -700,6 +700,45 @@ wardeon:
         message: 'gembit removed the channel "On call" for alerts'
         fields: {event.action: channel-removed, user.name: gembit}
 ---
+title: What raises no alert was changed
+id: 51e3689e-a8cd-49c8-aa2a-7d1926627b37
+status: stable
+level: medium
+description: >-
+  An administrator added or removed an exception. What an exception covers
+  raises no alert any more, so whoever takes over an account may add one to
+  keep what they do next quiet. The message says what it covers and why. No
+  exception can be made from this rule.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action:
+      - exception-added
+      - exception-removed
+  condition: selection
+falsepositives:
+  - Somebody keeps alerts away that need nobody, such as those a scanner of your own causes.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit added an exception for good: the rule "SSH passwords being guessed" raises no alert where source.ip is "203.0.113.7". Reason: our scanner'
+        fields: {event.action: exception-added, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit removed an exception: the rule "SSH passwords being guessed" raises no alert where source.ip is "203.0.113.7". Reason: our scanner'
+        fields: {event.action: exception-removed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit changed the channel "On call" for alerts: it is off'
+        fields: {event.action: channel-changed, user.name: gembit}
+      - source: not-wardeon
+        message: 'gembit added an exception for good'
+        fields: {event.action: exception-added, user.name: gembit}
+---
 title: Alerts cannot be sent
 id: 0e3f1f0a-2b57-4c5d-8a55-7c1f0f6f2d93
 status: stable

@@ -32,7 +32,7 @@ use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
 use crate::state;
 use channel::{Book, Channel, MAX_CHANNELS, To, check_token};
-pub use message::which;
+pub use message::{when, which};
 pub use teller::Teller;
 use teller::Wake;
 

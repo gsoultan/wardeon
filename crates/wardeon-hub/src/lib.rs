@@ -16,11 +16,14 @@ mod access_api;
 mod accounts;
 mod alerts;
 mod api;
+mod book;
 mod cli;
 mod config;
 mod console;
 mod door;
 mod events;
+mod exceptions;
+mod exceptions_api;
 mod factor;
 mod ingest;
 mod notify;
@@ -53,8 +56,8 @@ pub use cli::{HELP, run as command};
 pub use config::{Settings, TlsFiles};
 use door::Door;
 use proto::wardeon::v1::{
-    AccessServiceServer, AgentServiceServer, DetectionServiceServer, HubServiceServer,
-    NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
+    AccessServiceServer, AgentServiceServer, DetectionServiceServer, ExceptionServiceServer,
+    HubServiceServer, NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -176,6 +179,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(UpdateServiceServer(api.clone()), &access))
             .add_service(Guard::new(PackageServiceServer(api.clone()), &access))
             .add_service(Guard::new(NotificationServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain)
     });

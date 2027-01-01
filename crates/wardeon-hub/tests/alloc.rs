@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! An event costs the hub no allocation, from the socket to the log: read,
-//! named, matched against every rule, followed and stored. Counted over
-//! every thread of a hub that serves its own port, so nothing can hide.
+//! named, matched against every rule, held against the exceptions, followed
+//! and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
 //!
 //! A push itself allocates a little (the request, the answer), so two
 //! pushes of one size in bytes are compared, one of few long events and one
@@ -22,6 +22,25 @@ use kinetio_http::protobuf::Message as _;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
 use wardeon_hub::{Settings, command, serve};
+
+/// One covers every second event, the other is looked at for all of them.
+const EXCEPTIONS: &str = "\
+wardeon-exceptions 1
+exception 1
+rule 8551fb23-7ee8-4d3a-91bb-96c589c6a42d
+by gembit
+made 1
+until 0
+reason our own scanner
+in-network source.ip 198.51.100.0/24
+exception 2
+rule 
+by gembit
+made 1
+until 0
+reason nobody
+contains source.ip 9.9.9
+";
 
 struct Counting;
 
@@ -58,7 +77,10 @@ fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
         e.reset(now + i, "sshd");
         // A correlation follows these, and an alert is open for them.
         e.set_message(&format!(
-            "Failed password for root from 203.0.113.7 port {} ssh2{}",
+            "Failed password for root from {} port {} ssh2{}",
+            ["203.0.113.7", "198.51.100.9"]
+                .get(usize::from(i % 2 == 1))
+                .unwrap(),
             1000 + i,
             " ".repeat(pad)
         ));
@@ -81,6 +103,8 @@ fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
 fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     let dir = std::env::temp_dir().join(format!("wardeon-hub-alloc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exceptions"), EXCEPTIONS).unwrap();
     let addr = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .unwrap()

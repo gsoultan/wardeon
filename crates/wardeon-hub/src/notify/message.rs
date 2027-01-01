@@ -138,7 +138,7 @@ fn quoted(text: &str, most: usize) -> String {
 }
 
 /// Such as `29 Dec 2026, 14:03 UTC`.
-fn when(nanos: i64) -> String {
+pub fn when(nanos: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

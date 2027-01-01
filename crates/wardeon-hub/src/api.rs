@@ -21,6 +21,7 @@ use crate::accounts::{MAX_NAME_BYTES, Role};
 use crate::alerts::work::{self, Ask, MAX_AT_ONCE, MAX_NOTE_BYTES, Show, Undone};
 use crate::alerts::{self, List};
 use crate::events::{self, MAX_QUERY_BYTES, Search, SearchError, severity};
+use crate::exceptions;
 use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
     AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetStatusRequest,
@@ -40,7 +41,7 @@ const SEARCH_TIME: Duration = Duration::from_secs(3);
 /// Everything the console asks for: one per core that serves.
 #[derive(Clone)]
 pub struct Api {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     pub(crate) access: Arc<Access>,
     /// Takes what the hub itself has to report.
     pub(crate) ingest: Ingest,
@@ -217,10 +218,14 @@ impl DetectionService for Api {
             } else {
                 Vec::new()
             };
+            let exception_fields = alert
+                .as_ref()
+                .map(|a| exceptions::fields(&s.rules, a, &events));
             Ok(GetAlertResponse {
                 alert,
                 events,
                 history,
+                exception_fields: exception_fields.unwrap_or_default(),
             })
         })
         .await

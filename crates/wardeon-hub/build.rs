@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .compile(&[
             "../../proto/wardeon/v1/access.proto",
             "../../proto/wardeon/v1/detection.proto",
+            "../../proto/wardeon/v1/exception.proto",
             "../../proto/wardeon/v1/hub.proto",
             "../../proto/wardeon/v1/ingest.proto",
             "../../proto/wardeon/v1/notify.proto",

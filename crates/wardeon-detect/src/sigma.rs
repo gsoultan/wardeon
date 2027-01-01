@@ -13,6 +13,7 @@ use std::net::IpAddr;
 
 use wardeon_core::{Severity, ecs, source};
 
+use crate::network::cidr;
 use crate::pattern::{Part, Pattern};
 use crate::windows::{self, Named};
 use crate::yaml::{self, Kind, Node};
@@ -1001,17 +1002,6 @@ fn swap_dashes(text: &str, dash: &str) -> String {
         start = c == ' ';
     }
     out
-}
-
-fn cidr(text: &str) -> Option<(IpAddr, u8)> {
-    let (addr, bits) = match text.split_once('/') {
-        Some((a, b)) => (a.parse::<IpAddr>().ok()?, b.parse::<u8>().ok()?),
-        None => {
-            let a = text.parse::<IpAddr>().ok()?;
-            (a, if a.is_ipv4() { 32 } else { 128 })
-        }
-    };
-    (bits <= if addr.is_ipv4() { 32 } else { 128 }).then_some((addr, bits))
 }
 
 fn correlation(c: &Node, d: &Node) -> Res<Correlation> {

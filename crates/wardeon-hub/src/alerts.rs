@@ -51,7 +51,7 @@ const DISK_BYTES: u64 = 256 << 20;
 const MAX_SENDERS: usize = 10;
 const MAX_EVENTS: usize = 10;
 const MAX_MATCHED: usize = 10;
-const MAX_VALUE_BYTES: usize = 256;
+pub const MAX_VALUE_BYTES: usize = 256;
 const MAX_MESSAGE_BYTES: usize = 1024;
 
 const ID: &str = "alert.id";
@@ -338,7 +338,7 @@ pub fn rank(s: pb::Severity) -> i32 {
 }
 
 /// `text`, cut to at most `max` bytes between characters.
-fn cut(text: &str, max: usize) -> &str {
+pub fn cut(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;

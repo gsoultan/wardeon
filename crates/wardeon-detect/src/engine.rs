@@ -17,11 +17,11 @@
 //! so matching takes no lock and, once warm, allocates nothing.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 
 use kinex::{Cache, Fuel, Regex, RegexBuilder};
 use wardeon_core::Event;
 
+use crate::network::Network;
 use crate::pattern::{Pattern, Shape};
 use crate::sigma::{Check, Expr, Field, Order};
 
@@ -67,7 +67,7 @@ struct Atom {
 enum Test {
     Text(Pattern),
     Regex(Box<Regex>, usize),
-    Net(u128, u128),
+    Net(Network),
     Compare(Order, f64),
     Exists,
 }
@@ -345,9 +345,7 @@ impl Engine {
                         })
                 })
             }
-            Test::Net(net, mask) => values(atom.field, &s.ids, e)
-                .filter_map(|v| v.parse::<IpAddr>().ok())
-                .any(|a| address(a) & mask == *net),
+            Test::Net(net) => values(atom.field, &s.ids, e).any(|v| net.has(v)),
             Test::Compare(o, want) => values(atom.field, &s.ids, e)
                 .filter_map(|v| v.trim().parse::<f64>().ok())
                 .any(|v| compare(*o, v, *want)),
@@ -429,15 +427,6 @@ fn compare(o: Order, v: f64, want: f64) -> bool {
         Order::Le => v <= want,
         Order::Gt => v > want,
         Order::Ge => v >= want,
-    }
-}
-
-/// An address as 128 bits, IPv4 as its IPv6-mapped form, so `10.0.0.1` and
-/// `::ffff:10.0.0.1` are one address.
-fn address(a: IpAddr) -> u128 {
-    match a {
-        IpAddr::V4(a) => a.to_ipv6_mapped().to_bits(),
-        IpAddr::V6(a) => a.to_bits(),
     }
 }
 
@@ -644,13 +633,7 @@ impl Builder {
                 self.regexes.push((id, re.clone()));
                 Test::Exists
             }
-            Check::Cidr(a, bits) => {
-                let bits = u32::from(*bits) + if a.is_ipv4() { 96 } else { 0 };
-                let mask = u128::MAX
-                    .checked_shl(128u32.saturating_sub(bits))
-                    .unwrap_or(0);
-                Test::Net(address(*a) & mask, mask)
-            }
+            Check::Cidr(a, bits) => Test::Net(Network::new(*a, *bits)),
             Check::Compare(o, n) => {
                 Test::Compare(*o, n.parse().map_err(|_| format!("`{n}` is not a number"))?)
             }

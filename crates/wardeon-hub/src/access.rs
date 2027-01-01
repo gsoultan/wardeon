@@ -100,6 +100,7 @@ pub fn need(service: &str, method: &str) -> Need {
         ("wardeon.v1.AccessService", "ChangePassword" | "NewRecoveryCodes")
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
         | ("wardeon.v1.DetectionService", "ListAlerts" | "GetAlert" | "ListRules")
+        | ("wardeon.v1.ExceptionService", "ListExceptions")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners") => Need::Role(Role::Analyst),

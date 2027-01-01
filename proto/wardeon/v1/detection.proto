@@ -151,6 +151,9 @@ message GetAlertResponse {
   repeated Event events = 2;
   // What people did about it, oldest first: the latest 200 of them.
   repeated WorkEntry history = 3;
+  // What an exception for its rule can be about, with the values of the
+  // alert and of its latest event. Empty if there can be none.
+  repeated Field exception_fields = 4;
 }
 
 message WorkOnAlertsRequest {
