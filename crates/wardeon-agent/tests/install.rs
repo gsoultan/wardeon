@@ -20,6 +20,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -394,10 +395,14 @@ fn is_locked() -> bool {
     is.unwrap()
 }
 
-/// A computer far away that answers.
+/// A computer far away that answers, and the same one every time: its name
+/// leads elsewhere a moment later.
 fn far() -> SocketAddr {
-    let all = ("www.microsoft.com", 80).to_socket_addrs().unwrap();
-    all.into_iter().find(SocketAddr::is_ipv4).unwrap()
+    static FAR: OnceLock<SocketAddr> = OnceLock::new();
+    *FAR.get_or_init(|| {
+        let mut all = ("www.microsoft.com", 80).to_socket_addrs().unwrap();
+        all.find(SocketAddr::is_ipv4).unwrap()
+    })
 }
 
 fn begin(to: SocketAddr) -> std::io::Result<TcpStream> {
