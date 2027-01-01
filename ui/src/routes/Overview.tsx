@@ -43,11 +43,11 @@ export default function Overview() {
           )}
         </Card>
         <Card withBorder>
-          <Text size="sm" c="dimmed">Open alerts</Text>
+          <Text size="sm" c="dimmed">Active alerts</Text>
           <Text fw={600} size="xl" mt="xs">
             {hubIs ? <TextLink to="/alerts" inherit>{hubIs.alertsOpen.toLocaleString()}</TextLink> : '—'}
           </Text>
-          <Text size="sm" c="dimmed">An alert closes after 10 quiet minutes</Text>
+          <Text size="sm" c="dimmed">Something was added in the last 10 minutes</Text>
         </Card>
         <Card withBorder>
           <Text size="sm" c="dimmed">Events stored</Text>

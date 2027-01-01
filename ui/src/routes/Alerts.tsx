@@ -4,13 +4,17 @@
 // What the rules found, the most recently active first.
 
 import { Alert, Button, Group, Loader, SegmentedControl, Stack, Text, Title } from '@mantine/core'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { IconCircleCheck, IconUserCheck, IconUserShare } from '@tabler/icons-react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { AlertTable } from '../components/AlertTable'
+import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import type { Alert as Found } from '../gen/wardeon/v1/detection_pb'
 import { Severity } from '../gen/wardeon/v1/ingest_pb'
-import { since } from '../lib/format'
+import { count, since } from '../lib/format'
 import { call, detection } from '../lib/hub'
+import { MAX_AT_ONCE, mayWork, shown, type Show } from '../lib/work'
+import { sessionQuery } from '../queryClient'
 import { useUi } from '../store/ui'
 
 const LIMIT = 50
@@ -18,11 +22,28 @@ const LIMIT = 50
 const MAX_PAGES = 20
 
 const LEVELS = [
-  { value: String(Severity.UNSPECIFIED), label: 'All' },
+  { value: String(Severity.UNSPECIFIED), label: 'Any severity' },
   { value: String(Severity.MEDIUM), label: 'Medium and up' },
   { value: String(Severity.HIGH), label: 'High and up' },
   { value: String(Severity.CRITICAL), label: 'Critical' },
 ]
+
+/** The views of who may work on alerts, and of everybody. */
+const SHOW: { value: Show; label: string }[] = [
+  { value: 'todo', label: 'To do' },
+  { value: 'mine', label: 'Mine' },
+  { value: 'closed', label: 'Closed' },
+  { value: 'all', label: 'All' },
+]
+
+const FOUND = 'Every event is checked against the rules as it arrives, and what they find appears here.'
+
+const NONE: Record<Show, { title: string; text: string }> = {
+  todo: { title: 'Nothing to do in this time range', text: FOUND },
+  mine: { title: 'You look after no alert in this time range', text: 'Take one of those to do, and it appears here until it is closed.' },
+  closed: { title: 'No closed alerts in this time range', text: 'An alert that somebody closed appears here, with what it turned out to be.' },
+  all: { title: 'No alerts in this time range', text: FOUND },
+}
 
 /** One of each: an alert that was active while paging can come twice. */
 function once(alerts: Found[]): Found[] {
@@ -32,22 +53,35 @@ function once(alerts: Found[]): Found[] {
 
 export default function Alerts() {
   const range = useUi((s) => s.timeRange)
+  const session = useQuery(sessionQuery).data?.session
+  const me = session?.account ?? ''
+  const works = mayWork(session?.role)
+  const [show, setShow] = useState<Show>('todo')
   const [level, setLevel] = useState(LEVELS[0]?.value ?? '0')
+  const [picked, pick] = useState<ReadonlySet<bigint>>(new Set())
+  const [task, setTask] = useState<Task | null>(null)
+  const none = () => pick(new Set())
+  const take = useTake(me, none)
   const alerts = useInfiniteQuery({
-    queryKey: ['detection', 'alerts', range, level],
+    queryKey: ['detection', 'alerts', range, level, show],
     queryFn: ({ signal, pageParam }) => call(() => detection.listAlerts({
       limit: LIMIT,
       minSeverity: Number(level) as Severity,
       beforeUnixNanos: pageParam,
       afterUnixNanos: since(range),
+      ...shown(show, me),
     }, { signal, timeoutMs: 10_000 })),
     initialPageParam: 0n,
     getNextPageParam: (last, pages) =>
       last.nextBeforeUnixNanos === 0n || pages.length >= MAX_PAGES ? undefined : last.nextBeforeUnixNanos,
     // Not while someone reads older pages: each would be asked for again.
     refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > 1 ? false : 30_000),
+    placeholderData: (before) => before,
     select: (d) => once(d.pages.flatMap((p) => p.alerts)),
   })
+  // Those that were picked and are still there.
+  const chosen = alerts.data?.filter((a) => picked.has(a.id)) ?? []
+  const act = (what: Task['do']) => setTask({ do: what, alerts: chosen })
 
   return (
     <Stack gap="lg">
@@ -55,20 +89,28 @@ export default function Alerts() {
         <Title order={1}>Alerts</Title>
         <Group gap="xs">
           {alerts.isFetching && <Loader size="xs" aria-label="Refreshing" />}
+          <SegmentedControl aria-label="Which alerts" size="xs" value={show} onChange={(v) => setShow(v as Show)} data={works ? SHOW : SHOW.filter((s) => s.value !== 'mine')} />
           <SegmentedControl aria-label="Lowest severity" size="xs" value={level} onChange={setLevel} data={LEVELS} />
         </Group>
       </Group>
+      {take.isError && <Alert color="red" title="Nothing is taken up" role="alert" withCloseButton closeButtonLabel="Dismiss" onClose={take.reset}>{take.error.message}</Alert>}
       {alerts.isPending ? (
         <Group gap="xs"><Loader size="xs" /><Text>Loading alerts…</Text></Group>
       ) : alerts.isError ? (
         <Alert color="red" title="Alerts could not be loaded">{alerts.error.message}</Alert>
       ) : alerts.data.length === 0 ? (
-        <Alert color="gray" title="No alerts in this time range">
-          Every event is checked against the rules as it arrives, and what they find appears here.
-        </Alert>
+        <Alert color="gray" title={NONE[show].title}>{NONE[show].text}</Alert>
       ) : (
         <>
-          <AlertTable alerts={alerts.data} />
+          {works && (
+            <Group gap="xs" role="group" aria-label="What to do about the selected alerts">
+              <Button leftSection={<IconUserCheck size={16} aria-hidden />} disabled={chosen.length === 0} loading={take.isPending} onClick={() => take.take(chosen.map((a) => a.id))}>Take</Button>
+              <Button variant="default" leftSection={<IconUserShare size={16} aria-hidden />} disabled={chosen.length === 0} onClick={() => act('hand')}>Hand over</Button>
+              <Button variant="default" leftSection={<IconCircleCheck size={16} aria-hidden />} disabled={chosen.length === 0} onClick={() => act('close')}>Close</Button>
+              <Text size="sm" c="dimmed" role="status">{chosen.length === 0 ? 'Select alerts to work on them together.' : `${count(chosen.length, 'alert')} selected${chosen.length === MAX_AT_ONCE ? ', the most at once' : ''}.`}</Text>
+            </Group>
+          )}
+          <AlertTable alerts={alerts.data} pick={works ? { picked: new Set(chosen.map((a) => a.id)), most: MAX_AT_ONCE, set: pick } : undefined} />
           {alerts.hasNextPage && (
             <Group>
               <Button variant="default" loading={alerts.isFetchingNextPage} onClick={() => void alerts.fetchNextPage()}>Show older alerts</Button>
@@ -76,6 +118,7 @@ export default function Alerts() {
           )}
         </>
       )}
+      <WorkDialog task={task} close={() => setTask(null)} done={none} />
     </Stack>
   )
 }

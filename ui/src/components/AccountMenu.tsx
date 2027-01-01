@@ -16,6 +16,13 @@ import { signedOut } from '../queryClient'
 const ChangePassword = lazy(() => import('./ChangePassword'))
 const ChangeFactor = lazy(() => import('./ChangeFactor'))
 
+const ROLE: Record<Role, string> = {
+  [Role.UNSPECIFIED]: 'unknown',
+  [Role.VIEWER]: 'viewer',
+  [Role.ANALYST]: 'analyst',
+  [Role.ADMIN]: 'administrator',
+}
+
 /** From here on the menu points at how few recovery codes are left. */
 const FEW = 3
 
@@ -43,7 +50,7 @@ export function AccountMenu({ session }: { session: Session }) {
           </Button>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Label style={{ wordBreak: 'break-all' }}>{session.account}, {session.role === Role.ADMIN ? 'administrator' : 'viewer'}</Menu.Label>
+          <Menu.Label style={{ wordBreak: 'break-all' }}>{session.account}, {ROLE[session.role]}</Menu.Label>
           <Menu.Item leftSection={<IconKey size={16} aria-hidden />} onClick={change.open}>Change password</Menu.Item>
           <Menu.Item leftSection={<IconDeviceMobile size={16} aria-hidden />} onClick={() => openFactor(false)}>Change second factor</Menu.Item>
           <Menu.Item
