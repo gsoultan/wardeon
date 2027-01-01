@@ -80,6 +80,12 @@ pub fn real(_: &Path) -> Option<PathBuf> {
     None
 }
 
+/// `path` with each of its parts by the name it has.
+#[must_use]
+pub fn whole(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
 /// Has a file that `open` makes be for its owner only.
 pub fn private(open: &mut OpenOptions) -> &mut OpenOptions {
     open.mode(0o600)

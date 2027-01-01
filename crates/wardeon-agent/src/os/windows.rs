@@ -96,6 +96,22 @@ pub fn real(path: &Path) -> Option<PathBuf> {
     file::real_name(path).ok()?.map(|n| path.with_file_name(n))
 }
 
+/// `path` with each of its parts by the name it has, and not by a short one.
+/// A part that is not there stays as it is.
+#[must_use]
+pub fn whole(path: &Path) -> PathBuf {
+    let mut whole = PathBuf::new();
+    for part in path {
+        whole.push(part);
+        if part.as_encoded_bytes().contains(&b'~')
+            && let Some(real) = real(&whole)
+        {
+            whole = real;
+        }
+    }
+    whole
+}
+
 /// Nothing to do: a file is for whoever its folder is for, and `setup` sees to
 /// that of the agent's.
 pub fn private(open: &mut OpenOptions) -> &mut OpenOptions {

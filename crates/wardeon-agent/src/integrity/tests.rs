@@ -53,9 +53,10 @@ impl World {
         let scope = Scope {
             paths: vec![dir.join("etc"), dir.join("home/*/.ssh")],
             skip: vec![dir.join("etc/skipped")],
-        };
+        }
+        .by_real_names();
         World {
-            dir,
+            dir: os::whole(&dir),
             scope,
             heard: Heard::default(),
         }
@@ -654,6 +655,32 @@ fn a_change_to_attributes_and_to_rights_is_told() {
     assert!(!e.field("file.owner").unwrap().is_empty());
     c.scan(&mut w.heard);
     assert!(w.said().is_empty());
+}
+
+/// `C:\PROGRA~1` in the settings is `C:\Program Files`, or nothing in there
+/// would be looked at and nobody told.
+#[cfg(windows)]
+#[test]
+fn a_short_name_in_the_settings_is_the_folder_it_stands_for() {
+    use std::os::windows::process::CommandExt;
+    let w = World::new("short");
+    let folder = w.at("etc/a folder with a long name");
+    fs::create_dir(&folder).unwrap();
+    let ask = format!("/d /c for %I in (\"{}\") do @echo %~sI", folder.display());
+    let said = std::process::Command::new("cmd").raw_arg(ask).output();
+    let said = String::from_utf8(said.unwrap().stdout).unwrap();
+    let short = PathBuf::from(said.trim());
+    // A disk can be told not to give such names.
+    if !said.contains('~') {
+        return;
+    }
+    let scope = Scope {
+        paths: vec![short.clone(), short.join("none~1")],
+        skip: vec![short.join("*")],
+    };
+    let scope = scope.by_real_names();
+    assert_eq!(scope.paths, [folder.clone(), folder.join("none~1")]);
+    assert_eq!(scope.skip, [folder.join("*")]);
 }
 
 /// A file has one name on Windows whatever capitals somebody writes it with,

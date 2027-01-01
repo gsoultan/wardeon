@@ -34,7 +34,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p wardeon-windows -p wardeon-agent --all-targets -- -D warnings
-      - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent
+      - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent --no-fail-fast
 
   console:
     runs-on: ubuntu-latest

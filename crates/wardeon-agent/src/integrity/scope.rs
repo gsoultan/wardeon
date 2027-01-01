@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use super::own::same;
+use crate::os;
 
 /// Where a path is, as seen from what is to be checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,17 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// The same, each path by the names its parts have: a folder is listed
+    /// with those, and never with the short ones (`PROGRA~1`) of Windows.
+    #[must_use]
+    pub fn by_real_names(self) -> Scope {
+        let real = |paths: Vec<PathBuf>| paths.iter().map(|p| os::whole(p)).collect();
+        Scope {
+            paths: real(self.paths),
+            skip: real(self.skip),
+        }
+    }
+
     /// Where `path` is.
     #[must_use]
     pub fn place(&self, path: &Path) -> Place {

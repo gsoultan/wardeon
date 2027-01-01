@@ -232,7 +232,8 @@ impl Config {
                 MAX_PATHS,
                 &get,
             )?,
-        };
+        }
+        .by_real_names();
         let checks = on_off("WARDEON_AGENT_INTEGRITY", &get)?.unwrap_or(true);
         let journald = on_off("WARDEON_AGENT_JOURNALD", &get)?
             .unwrap_or_else(|| Path::new("/run/systemd/journal").exists());
