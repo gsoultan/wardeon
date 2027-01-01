@@ -14,7 +14,9 @@ release=vulnerabilities
 
 gh release view "$release" >/dev/null 2>&1 || gh release create "$release" --prerelease \
     --title 'Known vulnerabilities' \
-    --notes 'What hubs of Wardeon compare hosts with, new each day. It is no version of Wardeon.'
+    --notes 'What hubs of Wardeon compare hosts with, new each day. It is no version of Wardeon.
+
+Made from what Debian, Red Hat, SUSE and openSUSE (CC BY 4.0), Ubuntu (CC BY-SA 4.0), AlmaLinux (MIT) and Rocky Linux (BSD) publish, cut down and gathered by OSV, and from CISA and FIRST (EPSS). It stays under the same licences: https://github.com/gsoultan/wardeon#vulnerabilities'
 
 assets() { # JQ
     gh release view "$release" --json assets --jq "$1"

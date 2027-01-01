@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
-# Gets what is known of vulnerabilities (1.3 GB) and makes the lists of it that
+# Gets what is known of vulnerabilities (1.2 GB) and makes the lists of it that
 # hubs fetch (ADR 0022): packaging/vulnerabilities.sh TO. A hub takes TO as it
-# is, as its WARDEON_VULNERABILITIES, which is how one without the internet has
-# them.
+# is, as its WARDEON_HUB_VULNERABILITIES, which is how one without the internet
+# has them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 to=${1:?where to, please}
