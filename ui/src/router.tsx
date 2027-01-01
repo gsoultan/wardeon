@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
+import { checkChoice } from './lib/configuration'
 import { choice } from './lib/inventory'
 import { weakChoice } from './lib/vulnerabilities'
 import { Shell } from './routes/Shell'
@@ -25,6 +26,8 @@ const inventory = createRoute({ getParentRoute: () => root, path: '/inventory', 
 const host = createRoute({ getParentRoute: () => root, path: '/inventory/$host', validateSearch: choice, component: lazyRouteComponent(() => import('./routes/HostDetail')) })
 const weak = createRoute({ getParentRoute: () => root, path: '/vulnerabilities', validateSearch: weakChoice, component: lazyRouteComponent(() => import('./routes/Vulnerabilities')) })
 const weakness = createRoute({ getParentRoute: () => root, path: '/vulnerabilities/$cve', component: lazyRouteComponent(() => import('./routes/VulnerabilityDetail')) })
+const checks = createRoute({ getParentRoute: () => root, path: '/configuration', validateSearch: checkChoice, component: lazyRouteComponent(() => import('./routes/Configuration')) })
+const check = createRoute({ getParentRoute: () => root, path: '/configuration/$check', component: lazyRouteComponent(() => import('./routes/ConfigurationDetail')) })
 const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
 const devices = createRoute({ getParentRoute: () => root, path: '/devices', component: lazyRouteComponent(() => import('./routes/Devices')) })
 const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
@@ -32,7 +35,7 @@ const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions'
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, inventory, host, weak, weakness, agents, devices, rules, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, inventory, host, weak, weakness, checks, check, agents, devices, rules, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {
