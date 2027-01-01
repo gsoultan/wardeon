@@ -7,15 +7,17 @@
 
 import { Alert, Badge, Breadcrumbs, Button, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
-import { IconCircleCheck, IconNote, IconUserCheck, IconUserShare } from '@tabler/icons-react'
+import { IconBellOff, IconCircleCheck, IconNote, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
 import { useState } from 'react'
 import { EventTable } from '../components/EventTable'
+import { ExceptionDialog, type Task as Except } from '../components/ExceptionDialog'
 import { Severity } from '../components/Severity'
 import { Standing } from '../components/Standing'
 import { TextLink } from '../components/TextLink'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
+import { Role } from '../gen/wardeon/v1/access_pb'
 import { AlertStatus, type Alert as Found, type GetAlertResponse, type WorkEntry } from '../gen/wardeon/v1/detection_pb'
 import { ApiError } from '../lib/api'
 import { count, searchFor, time } from '../lib/format'
@@ -55,13 +57,15 @@ export default function AlertDetail() {
       ) : alert.data.alert === undefined ? (
         <Alert color="gray" title="No such alert">It may have been deleted since.</Alert>
       ) : (
-        <Details alert={alert.data.alert} events={alert.data.events} history={alert.data.history} />
+        <Details alert={alert.data.alert} events={alert.data.events} history={alert.data.history} exceptionFields={alert.data.exceptionFields} />
       )}
     </Stack>
   )
 }
 
-function Details({ alert: a, events, history }: { alert: Found; events: GetAlertResponse['events']; history: readonly WorkEntry[] }) {
+type DetailsProps = Pick<GetAlertResponse, 'events' | 'history' | 'exceptionFields'> & { alert: Found }
+
+function Details({ alert: a, events, history, exceptionFields }: DetailsProps) {
   const attack = techniques(a)
   const known = a.about.filter((f) => f.value !== '')
 
@@ -75,7 +79,7 @@ function Details({ alert: a, events, history }: { alert: Found; events: GetAlert
         </Group>
         <Title order={1}>{a.title}</Title>
         <Text>{a.description}</Text>
-        <Work alert={a} />
+        <Work alert={a} exceptionFields={exceptionFields} />
       </Stack>
       <SimpleGrid cols={{ base: 1, lg: 2 }}>
         <Card withBorder>
@@ -165,11 +169,12 @@ function Details({ alert: a, events, history }: { alert: Found; events: GetAlert
 }
 
 /** What whoever is signed in can do about the alert. */
-function Work({ alert: a }: { alert: Found }) {
+function Work({ alert: a, exceptionFields: fields }: Pick<DetailsProps, 'alert' | 'exceptionFields'>) {
   const session = useQuery(sessionQuery).data?.session
   const me = session?.account ?? ''
   const take = useTake(me)
   const [task, setTask] = useState<Task | null>(null)
+  const [except, setExcept] = useState<Except | null>(null)
   if (!mayWork(session?.role)) return null
   const isClosed = a.work?.status === AlertStatus.CLOSED
   const isMine = a.work?.status === AlertStatus.IN_PROGRESS && a.work.owner === me
@@ -183,8 +188,10 @@ function Work({ alert: a }: { alert: Found }) {
         {!isClosed && <Button variant="default" leftSection={<IconUserShare size={16} aria-hidden />} onClick={() => act('hand')}>Hand over</Button>}
         {!isClosed && <Button variant="default" leftSection={<IconCircleCheck size={16} aria-hidden />} onClick={() => act('close')}>Close</Button>}
         <Button variant="default" leftSection={<IconNote size={16} aria-hidden />} onClick={() => act('note')}>Add a note</Button>
+        {session?.role === Role.ADMIN && fields.length > 0 && <Button variant="default" leftSection={<IconBellOff size={16} aria-hidden />} onClick={() => setExcept({ do: 'add', alert: a, fields })}>Do not raise again</Button>}
       </Group>
       <WorkDialog task={task} close={() => setTask(null)} />
+      <ExceptionDialog task={except} close={() => setExcept(null)} />
     </>
   )
 }
