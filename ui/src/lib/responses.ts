@@ -150,6 +150,11 @@ export function order(a: Pick<Action, 'kind' | 'target' | 'pid' | 'host'>): stri
   }
 }
 
+/** Who asked for it: a person, or a playbook by the name it had then. */
+export function asker(a: Pick<Action, 'askedBy' | 'playbook'>): string {
+  return a.playbook === '' ? a.askedBy : `the playbook ${a.playbook}`
+}
+
 export const STATE: Record<ActionState, { label: string; color: string }> = {
   [ActionState.UNSPECIFIED]: { label: 'unknown', color: 'gray' },
   [ActionState.WAITING]: { label: 'to be decided', color: 'orange' },

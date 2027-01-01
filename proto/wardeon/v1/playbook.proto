@@ -6,7 +6,7 @@ syntax = "proto3";
 
 package wardeon.v1;
 
-import "wardeon/v1/detection.proto";
+import "wardeon/v1/ingest.proto";
 import "wardeon/v1/response.proto";
 
 service PlaybookService {
@@ -64,7 +64,8 @@ message PlaybookStatus {
   uint64 runs = 5;
   int64 last_run_unix_nanos = 6;
   // Why it did nothing the last time it should have, and when that was.
-  // Empty if it did.
+  // Empty if it did since. What its keep has it leave alone is in the
+  // events only.
   string problem = 7;
   int64 problem_unix_nanos = 8;
 }

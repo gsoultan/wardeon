@@ -12,7 +12,7 @@ import { TextLink } from '../components/TextLink'
 import { ActionState, type Action } from '../gen/wardeon/v1/response_pb'
 import { ago, count, sentence, time } from '../lib/format'
 import { call, responses } from '../lib/hub'
-import { allows, canAsk, choices, firstKind, isMoving, length, order, respondersQuery, RESPONSES, STATE } from '../lib/responses'
+import { allows, asker, canAsk, choices, firstKind, isMoving, length, order, respondersQuery, RESPONSES, STATE } from '../lib/responses'
 import { mayWork } from '../lib/work'
 import { sessionQuery } from '../queryClient'
 
@@ -118,7 +118,7 @@ function ActionTable({ rows, role, act }: { rows: readonly Action[]; role: Param
                   <Text fw={500} style={{ wordBreak: 'break-word' }}>{order(a)}</Text>
                   {a.problem !== '' && <Text size="sm" c="red" style={{ wordBreak: 'break-word' }}>{sentence(a.problem)}</Text>}
                   <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{a.reason}</Text>
-                  <Text size="sm" c="dimmed" title={time(a.askedUnixNanos)}>Asked for by {a.askedBy}, {ago(a.askedUnixNanos)}{after(a)}</Text>
+                  <Text size="sm" c="dimmed" title={time(a.askedUnixNanos)}>Asked for by {asker(a)}, {ago(a.askedUnixNanos)}{after(a)}</Text>
                   {a.alertId !== 0n && <TextLink to="/alerts/$id" params={{ id: String(a.alertId) }} size="sm">The alert</TextLink>}
                 </Table.Td>
                 <Table.Td><TextLink to="/inventory/$host" params={{ host: a.host }} size="sm" style={{ wordBreak: 'break-all' }}>{a.host}</TextLink></Table.Td>

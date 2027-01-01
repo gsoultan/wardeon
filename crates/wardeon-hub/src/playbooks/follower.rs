@@ -31,6 +31,9 @@ pub struct Follower {
 enum Not {
     /// There is nothing to do.
     Needed,
+    /// It is told to leave what the alert is about alone.
+    Meant(String),
+    /// It could not be done.
     Done(String),
     /// It asked for as much within an hour as it may.
     Enough,
@@ -85,15 +88,10 @@ impl Follower {
                 }
             }
             Err(Not::Needed) => {}
+            Err(Not::Meant(why)) => self.left(name, seen, &why).await,
             Err(Not::Done(why)) => {
                 self.failed(id, at, &why, false);
-                let text = format!(
-                    "the playbook {name:?} did nothing about the alert {:?}: {why}",
-                    seen.title
-                );
-                let host = &seen.host;
-                self.note(Severity::Low, "playbook-not-done", host, name, &text)
-                    .await;
+                self.left(name, seen, &why).await;
             }
             Err(Not::Enough) => {
                 let most = e.p.most_per_hour;
@@ -111,6 +109,16 @@ impl Follower {
                 }
             }
         }
+    }
+
+    /// Notes that playbook `name` left `seen` alone.
+    async fn left(&self, name: &str, seen: &Seen, why: &str) {
+        let text = format!(
+            "the playbook {name:?} did nothing about the alert {:?}: {why}",
+            seen.title
+        );
+        self.note(Severity::Low, "playbook-not-done", &seen.host, name, &text)
+            .await;
     }
 
     fn ran(&self, id: u64, at: i64) {
@@ -141,7 +149,13 @@ impl Follower {
             return Err(Not::Done("it happened more than an hour ago".into()));
         }
         let is_here = |a| self.ingest.comes_from(a);
-        let target = seen.target(&e.p, is_here).map_err(Not::Done)?;
+        let target = seen.target(&e.p, is_here).map_err(|l| {
+            if l.is_kept {
+                Not::Meant(l.why)
+            } else {
+                Not::Done(l.why)
+            }
+        })?;
         let shared = Arc::clone(&self.ingest.shared);
         let hosts = match e.p.scope {
             Scope::EveryHost => {

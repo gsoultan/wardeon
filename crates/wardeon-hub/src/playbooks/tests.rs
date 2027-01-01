@@ -124,7 +124,7 @@ fn alert(rule: &str, field: &str, value: &str, hosts: &[&str], ago: i64) -> Aler
 
 fn target(p: &Playbook, a: &Alert) -> Result<String, String> {
     let here = |ip: std::net::IpAddr| ip.to_string() == "198.51.100.7";
-    Seen::new(a, 0, "web-01").target(p, here)
+    Seen::new(a, 0, "web-01").target(p, here).map_err(|l| l.why)
 }
 
 #[test]

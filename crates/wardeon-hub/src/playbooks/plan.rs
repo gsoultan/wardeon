@@ -42,6 +42,32 @@ pub struct Seen {
     last: i64,
 }
 
+/// Why an alert is left alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Left {
+    pub why: String,
+    /// Whether that is what its `keep` says, and nothing to look into.
+    pub is_kept: bool,
+}
+
+impl Left {
+    fn kept(what: impl std::fmt::Display) -> Left {
+        Left {
+            why: format!("it leaves {what} alone"),
+            is_kept: true,
+        }
+    }
+}
+
+impl From<String> for Left {
+    fn from(why: String) -> Left {
+        Left {
+            why,
+            is_kept: false,
+        }
+    }
+}
+
 impl Seen {
     /// `a`, which is of rule `rule` and which `sender` told of.
     pub fn new(a: &Alert, rule: u32, sender: &str) -> Seen {
@@ -73,11 +99,11 @@ impl Seen {
     ///
     /// # Errors
     /// If it is not to be done, with why not.
-    pub fn target(&self, p: &Playbook, is_here: impl Fn(IpAddr) -> bool) -> Result<String, String> {
+    pub fn target(&self, p: &Playbook, is_here: impl Fn(IpAddr) -> bool) -> Result<String, Left> {
         let Some(field) = field_of(p.kind) else {
             let kept = p.keep.iter().any(|k| k.eq_ignore_ascii_case(&self.host));
             return if kept {
-                Err(format!("it leaves {} alone", self.host))
+                Err(Left::kept(&self.host))
             } else {
                 Ok(String::new())
             };
@@ -87,7 +113,7 @@ impl Seen {
         })?;
         if p.kind != Kind::BlockAddress {
             return if p.keep.iter().any(|k| k.eq_ignore_ascii_case(value)) {
-                Err(format!("it leaves {value} alone"))
+                Err(Left::kept(value))
             } else {
                 Ok(value.to_owned())
             };
@@ -96,18 +122,17 @@ impl Seen {
         let address = address.map_err(|_| format!("{value:?} is no address"))?;
         let address = address.to_canonical();
         if is_special(address) {
-            return Err(format!("{address} is no address that anybody comes from"));
+            return Err(format!("{address} is no address that anybody comes from").into());
         }
         let kept = { p.keep.iter() }
             .filter_map(|k| cidr(k))
             .any(|(a, bits)| Network::new(a, bits).contains(address));
         if kept {
-            return Err(format!("it leaves {address} alone"));
+            return Err(Left::kept(address));
         }
         if is_here(address) {
-            return Err(format!(
-                "somebody who is signed in to the console comes from {address}"
-            ));
+            let why = format!("somebody who is signed in to the console comes from {address}");
+            return Err(why.into());
         }
         Ok(address.to_string())
     }
@@ -187,7 +212,7 @@ pub fn past(
             }
             let full = hour.len() >= usize::try_from(p.most_per_hour).unwrap_or(0) && !ran;
             let problem = match &target {
-                Err(why) => why.clone(),
+                Err(left) => left.why.clone(),
                 Ok(_) if !can(&host) && host.is_empty() => "no host lets the hub do it".into(),
                 Ok(_) if !can(&host) => format!("{host} does not let the hub do it"),
                 Ok(_) if full => "it is over its limit for an hour".into(),

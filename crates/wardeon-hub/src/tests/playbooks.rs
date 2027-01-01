@@ -122,6 +122,15 @@ fn an_address_that_guesses_is_blocked_where_it_did_without_anybody() {
             one.problem
         );
         assert_eq!(one.runs, 1);
+        // What it is told to leave alone is noted, and is no problem.
+        let p = one.playbook.unwrap();
+        hub.sets(&pb::Playbook {
+            keep: vec!["192.0.2.0/24".into()],
+            ..p
+        });
+        hub.guesses("192.0.2.9");
+        hub.sees("left", |h| h.deeds("playbook-not-done").len() == 2);
+        assert_eq!(hub.playbook().problem, "");
         // It asks twice an hour at most, and says so once.
         for n in 1..=4 {
             hub.guesses(&format!("203.0.113.{}", 100 + n));
