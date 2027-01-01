@@ -334,9 +334,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "looma"
-version = "0.3.1"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28b053ed01a61f463500fce2aab058b05a908c4cb4d2d364ccc39a74d7c2a1a7"
+checksum = "aaaddeea98c98415778ecd08886b1a28079d5446334d6d9ca57078dfbcf9bf36"
 
 [[package]]
 name = "lz4"
@@ -641,7 +641,7 @@ dependencies = [
 [[package]]
 name = "talus"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=aa8736981345443f4928b4196a183d33cfbb9867#aa8736981345443f4928b4196a183d33cfbb9867"
+source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
 dependencies = [
  "bytehunt",
  "looma",
@@ -654,7 +654,7 @@ dependencies = [
 [[package]]
 name = "talus-env"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=aa8736981345443f4928b4196a183d33cfbb9867#aa8736981345443f4928b4196a183d33cfbb9867"
+source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
 dependencies = [
  "rustix",
 ]
@@ -662,7 +662,7 @@ dependencies = [
 [[package]]
 name = "talus-format"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=aa8736981345443f4928b4196a183d33cfbb9867#aa8736981345443f4928b4196a183d33cfbb9867"
+source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
 dependencies = [
  "bytehunt",
  "bytesum",
@@ -673,7 +673,7 @@ dependencies = [
 [[package]]
 name = "talus-ship"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=aa8736981345443f4928b4196a183d33cfbb9867#aa8736981345443f4928b4196a183d33cfbb9867"
+source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
 dependencies = [
  "bytesum",
  "lz4",
@@ -683,7 +683,7 @@ dependencies = [
 [[package]]
 name = "talus-wal"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/talusdb?rev=aa8736981345443f4928b4196a183d33cfbb9867#aa8736981345443f4928b4196a183d33cfbb9867"
+source = "git+https://github.com/gsoultan/talusdb?rev=4b5bce18cda6bbb4be59222142d663dfaa5510fb#4b5bce18cda6bbb4be59222142d663dfaa5510fb"
 dependencies = [
  "bytesum",
  "talus-env",

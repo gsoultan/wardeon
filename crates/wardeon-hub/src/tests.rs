@@ -326,6 +326,16 @@ fn no_two_tests_get_the_same_address() {
     assert_eq!(all.len(), 1000);
 }
 
+/// `run` gives TalusDB one thread by setting looma's pool for the program.
+/// With another version of looma beside it TalusDB would not see that pool
+/// and would start its own, with a thread for every core of the gateway's.
+#[test]
+fn talusdb_takes_its_threads_from_the_pool_the_hub_sets() {
+    let lock = include_str!("../../../Cargo.lock");
+    let pools = lock.lines().filter(|l| *l == "name = \"looma\"").count();
+    assert_eq!(pools, 1, "versions of looma; take the one TalusDB has");
+}
+
 #[test]
 fn get_status_answers_over_connect_json() {
     let dir = Dir::new();

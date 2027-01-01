@@ -17,14 +17,15 @@ kinetio = { version = "0.3.5", default-features = false }
 kinetio-http = { version = "0.2.5", default-features = false, features = ["tls"] }
 # Also the project's own, not on crates.io yet, so pinned to a commit
 # (ADR 0004 and 0005). talus is TalusDB; it is without its `tls` feature,
-# which only ships logs to a TalusDB hub. looma is its thread pool.
+# which only ships logs to a TalusDB hub. looma is its thread pool, and has
+# to be the version TalusDB uses for the hub to limit its threads.
 kinex = { git = "https://github.com/gsoultan/kinex", rev = "e690309d6ecc50af3a004b08be5a162d3ef81700" }
-looma = "0.3"
+looma = "0.5"
 # Mail (ADR 0013): the conversation with a mail server, and how a mail is
 # written. Not on crates.io yet either.
 mailo-mime = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
 mailo-smtp = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
-talus = { git = "https://github.com/gsoultan/talusdb", rev = "aa8736981345443f4928b4196a183d33cfbb9867", default-features = false }
+talus = { git = "https://github.com/gsoultan/talusdb", rev = "4b5bce18cda6bbb4be59222142d663dfaa5510fb", default-features = false }
 
 # File change notifications for the agent, on kinetio main until they are in a
 # release. A patch rather than a git dependency, so kinetio-http uses the
