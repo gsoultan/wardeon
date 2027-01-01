@@ -6,19 +6,22 @@
 
 import { Alert, Badge, Breadcrumbs, Button, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { IconRefresh } from '@tabler/icons-react'
+import { IconLock, IconPlayerStop, IconRefresh, IconShieldBolt } from '@tabler/icons-react'
 import { useIsFetching, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ActionDialog, type Task } from '../components/ActionDialog'
 import { INVENTORY, InventoryList } from '../components/InventoryList'
 import { TextLink } from '../components/TextLink'
 import { AgentState } from '../gen/wardeon/v1/access_pb'
-import type { GetHostResponse, Host, Network, System } from '../gen/wardeon/v1/inventory_pb'
+import type { GetHostResponse, Host, InventoryItem, Network, System } from '../gen/wardeon/v1/inventory_pb'
+import { ActionKind } from '../gen/wardeon/v1/response_pb'
 import { STATE } from '../lib/agents'
 import { checkedQuery, standing as setUp } from '../lib/configuration'
 import { ago, bytes, count, time } from '../lib/format'
 import { call, inventory } from '../lib/hub'
 import { changesOn, choice, LIST_NAMES, LISTS, machine, MAX_FILTER, notable, size, type List } from '../lib/inventory'
+import { canAsk, firstKind, respondersQuery } from '../lib/responses'
 import { useTyped } from '../lib/useTyped'
 import { hostQuery, standing, statusQuery } from '../lib/vulnerabilities'
 import { mayWork } from '../lib/work'
@@ -58,8 +61,17 @@ export default function HostDetail() {
   )
 }
 
+/** What the host lets whoever is signed in have done there. */
+function useAble(host: string): readonly ActionKind[] {
+  const works = mayWork(useQuery(sessionQuery).data?.session?.role)
+  const all = useQuery({ ...respondersQuery, enabled: works }).data?.responders
+  return works ? (all?.find((r) => r.host === host)?.able ?? []) : []
+}
+
 function Head({ host: h }: { host: Host }) {
   const works = mayWork(useQuery(sessionQuery).data?.session?.role)
+  const able = useAble(h.name)
+  const [task, setTask] = useState<Task | null>(null)
   const again = useMutation({
     mutationFn: () => call(() => inventory.refreshHost({ name: h.name }, { timeoutMs: 10_000 })),
     onSuccess: () => notifications.show({ title: 'The agent looks again', message: 'What it finds is shown within two minutes.' }),
@@ -76,10 +88,12 @@ function Head({ host: h }: { host: Host }) {
       {again.isError && <Alert color="red" title="The agent is not asked" role="alert" withCloseButton closeButtonLabel="Dismiss" onClose={again.reset}>{again.error.message}</Alert>}
       <Group gap="xs">
         {works && h.state !== AgentState.SILENT && <Button variant="default" leftSection={<IconRefresh size={16} aria-hidden />} loading={again.isPending} onClick={() => again.mutate()}>Look again</Button>}
+        {canAsk([{ able: [...able] }]) && <Button variant="default" leftSection={<IconShieldBolt size={16} aria-hidden />} onClick={() => setTask({ do: 'start', known: { kind: firstKind([{ host: h.name, able: [...able] }]), hosts: [h.name] } })}>Act on it</Button>}
         <TextLink to="/search" search={{ q: changesOn(h.name) }} size="sm">What changed on it</TextLink>
         <Weak host={h.name} />
         <SetUp host={h.name} />
       </Group>
+      <ActionDialog task={task} close={() => setTask(null)} />
     </Stack>
   )
 }
@@ -170,6 +184,13 @@ function Lists({ host, lists }: { host: string; lists: GetHostResponse['lists'] 
   const busy = useIsFetching({ queryKey: INVENTORY }) > 0
   const { part, every, one, many, placeholder } = LISTS[show]
   const its = lists.find((l) => l.part === part)
+  const able = useAble(host)
+  const [task, setTask] = useState<Task | null>(null)
+  const act = ({ process: p, account: a }: InventoryItem) => {
+    if (p) return { label: 'Stop', icon: <IconPlayerStop size={16} aria-hidden />, name: `${p.name} (${p.pid})`, run: () => setTask({ do: 'stop', host, process: p }) }
+    return a && { label: 'Lock', icon: <IconLock size={16} aria-hidden />, name: a.name, run: () => setTask({ do: 'start', known: { kind: 'lock', account: a.name, hosts: [host] } }) }
+  }
+  const acts = (show === 'processes' && able.includes(ActionKind.STOP_PROCESS)) || (show === 'accounts' && able.includes(ActionKind.LOCK_ACCOUNT))
 
   return (
     <>
@@ -182,9 +203,10 @@ function Lists({ host, lists }: { host: string; lists: GetHostResponse['lists'] 
       </Group>
       <TextInput label="Filter" placeholder={placeholder} maxLength={MAX_FILTER} value={typed} onChange={(e) => type(e.currentTarget.value)} />
       {its && its.leftOut > 0 && <Alert color="yellow" title="Not all of them fit">There are {count(its.leftOut, `more ${one}`, `more ${many}`)} on this host than an agent can tell.</Alert>}
-      <InventoryList key={show} list={show} host={host} filter={q} none={its ? 'There were none when the agent last looked.' : 'The agent has not told the hub of any so far.'}>
+      <InventoryList key={show} list={show} host={host} filter={q} {...(acts && { act })} none={its ? 'There were none when the agent last looked.' : 'The agent has not told the hub of any so far.'}>
         {its && `The agent looks every ${every} and tells the hub what is new, last ${ago(its.toldUnixNanos)}. `}Select a name to find it on every host.
       </InventoryList>
+      <ActionDialog task={task} close={() => setTask(null)} />
     </>
   )
 }

@@ -15,6 +15,7 @@ import { ExceptionService } from '../gen/wardeon/v1/exception_pb'
 import { HubService } from '../gen/wardeon/v1/hub_pb'
 import { InventoryService } from '../gen/wardeon/v1/inventory_pb'
 import { NotificationService } from '../gen/wardeon/v1/notify_pb'
+import { ResponseService } from '../gen/wardeon/v1/response_pb'
 import { UpdateService } from '../gen/wardeon/v1/update_pb'
 import { VulnerabilityService } from '../gen/wardeon/v1/vulnerability_pb'
 import { ApiError } from './api'
@@ -42,6 +43,7 @@ export const devices = createClient(DeviceService, transport)
 export const exceptions = createClient(ExceptionService, transport)
 export const inventory = createClient(InventoryService, transport)
 export const channels = createClient(NotificationService, transport)
+export const responses = createClient(ResponseService, transport)
 export const updates = createClient(UpdateService, transport)
 export const vulnerabilities = createClient(VulnerabilityService, transport)
 
