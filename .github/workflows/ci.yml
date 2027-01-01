@@ -35,6 +35,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p wardeon-windows -p wardeon-agent --all-targets -- -D warnings
       - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent --no-fail-fast
+      - name: What a look at the registry of a real host finds and costs
+        run: cargo test -p wardeon-agent --bins this_host -- --nocapture
 
   console:
     runs-on: ubuntu-latest

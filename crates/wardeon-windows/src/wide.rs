@@ -18,12 +18,23 @@ pub const EXACT: &str = r"\\?\";
 /// # Errors
 /// If there is a 0 in it: Windows would take what is before it for all.
 pub fn wide(s: impl AsRef<OsStr>) -> io::Result<Vec<u16>> {
-    let mut out: Vec<u16> = s.as_ref().encode_wide().collect();
+    let mut out = Vec::new();
+    widen(s, &mut out)?;
+    Ok(out)
+}
+
+/// The same in place of what is in `out`.
+///
+/// # Errors
+/// As [`wide`].
+pub fn widen(s: impl AsRef<OsStr>, out: &mut Vec<u16>) -> io::Result<()> {
+    out.clear();
+    out.extend(s.as_ref().encode_wide());
     if out.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     out.push(0);
-    Ok(out)
+    Ok(())
 }
 
 /// Puts `path` after `start` in `out`, without a 0 at its end. Windows changes

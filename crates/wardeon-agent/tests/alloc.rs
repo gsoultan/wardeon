@@ -3,7 +3,7 @@
 
 //! Once warm, reading a line from a file or the journal and adding it to a
 //! batch allocates nothing, and neither does finding out how a file changed
-//! and saying so. Counted with a global allocator, which is the only unsafe
+//! and saying so, or that nothing in the registry has. Counted with a global allocator, which is the only unsafe
 //! code in the workspace and exists only in this test.
 
 #![allow(
@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 
 use wardeon_agent::integrity::{Checker, Host, Scope};
 use wardeon_agent::journal::Reader;
+#[cfg(windows)]
+use wardeon_agent::registry::ThisHost;
+use wardeon_agent::registry::{self, USUAL};
 use wardeon_agent::tail::{Start, Tail};
 #[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
@@ -261,4 +264,65 @@ fn looking_at_a_file_and_saying_how_it_changed_allocates_nothing() {
         told.1
     );
     assert_eq!(told.1.len(), 105, "{:?}", told.1);
+}
+
+/// A registry with some services in it that never change.
+#[cfg(not(windows))]
+#[derive(Default)]
+struct ThisHost(String);
+
+#[cfg(not(windows))]
+impl registry::Source for ThisHost {
+    fn keys(&mut self, key: &str, each: &mut dyn FnMut(&str)) -> std::io::Result<()> {
+        use std::fmt::Write as _;
+        if key == "HKU" {
+            each("S-1-5-21-1-2-3-1001");
+        } else if key.ends_with("Services") {
+            for i in 0..500 {
+                self.0.clear();
+                write!(self.0, "service {i}").unwrap();
+                each(&self.0);
+            }
+        }
+        Ok(())
+    }
+
+    fn values(
+        &mut self,
+        _: &str,
+        names: &[String],
+        each: &mut registry::Each<'_>,
+    ) -> std::io::Result<()> {
+        for name in names {
+            each(name, 1, b"C\0:\0", 4);
+            each("number", 4, &[1, 2, 3, 4], 4);
+            each("binary", 3, &[0; 100], 100);
+        }
+        Ok(())
+    }
+}
+
+/// Programs write to the registry all the time, and then it is looked at.
+#[test]
+fn looking_at_a_registry_that_is_what_it_was_allocates_nothing() {
+    let scope = registry::Scope {
+        paths: USUAL.iter().map(|p| p.parse().unwrap()).collect(),
+        skip: Vec::new(),
+    };
+    let mut checker = registry::Checker::new("web-01", scope, None).unwrap();
+    let (mut host, mut told) = (ThisHost::default(), 0);
+    // On a real host something may change meanwhile, and not each time.
+    let each = (0..20).map(|_| {
+        ALLOCS.set(0);
+        ON.set(true);
+        for area in registry::Area::ALL {
+            checker.look(area, &mut host, &mut |_| told += 1);
+        }
+        ON.set(false);
+        ALLOCS.get()
+    });
+    let least = each.min().unwrap();
+    println!("{} values, {told} told, {least} allocations", checker.len());
+    assert_eq!(least, 0);
+    assert!(checker.len() > if cfg!(windows) { 20 } else { 1000 });
 }

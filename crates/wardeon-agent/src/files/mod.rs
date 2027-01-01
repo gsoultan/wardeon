@@ -29,7 +29,7 @@ use crate::config::Config;
 #[cfg_attr(windows, path = "windows.rs")]
 mod own;
 
-use own::{Change, Changes, MAX_WATCHED, WatchId, Watcher};
+use own::{Change, Changes, MAX_WATCHED, Registry, WatchId, Watcher};
 
 /// What is not the same of all folders that are watched.
 #[derive(Clone, Copy)]
@@ -86,11 +86,12 @@ pub fn spawn(
     taken: Receiver<()>,
 ) -> io::Result<()> {
     let (name, state) = (config.name.clone(), config.baseline.clone());
+    let registry = Registry::new(config);
     std::thread::Builder::new()
         .name("wardeon-files".into())
         .spawn(move || {
-            let checked = kinetio::try_block_on(run(&shared, &name, scope, state, taken));
-            if let Err(e) = checked.and_then(|r| r) {
+            let checked = run(&shared, &name, scope, state, registry, taken);
+            if let Err(e) = kinetio::try_block_on(checked).and_then(|r| r) {
                 say!("file integrity is not checked: {e}");
             }
             shared.integrity_unsaved.store(false, Ordering::Release);
@@ -324,6 +325,7 @@ async fn run(
     name: &str,
     scope: Scope,
     state: Option<PathBuf>,
+    mut registry: Registry,
     mut taken: Receiver<()>,
 ) -> io::Result<()> {
     let all = scope.clone();
@@ -369,6 +371,7 @@ async fn run(
             continue;
         }
         here.look(&mut checker);
+        registry.look(&mut |event| here.send(event));
         if again.is_some_and(|t| Instant::now() >= t) {
             checker.look_again(&mut here);
             again = None;
@@ -377,13 +380,13 @@ async fn run(
             again.get_or_insert_with(|| Instant::now() + LOOK_AGAIN);
         }
         checker.read_on(Instant::now() + READ_FOR, &mut here);
-        save.now(shared, &mut checker, here.sent);
+        save.now(shared, &mut checker, &mut registry, here.sent);
         let mut until = scanned.unwrap_or_else(Instant::now) + every;
         if checker.has_unread() {
             // Long enough to hear what has happened.
             until = until.min(Instant::now() + HEAR);
         }
-        for t in [save.again, again].into_iter().flatten() {
+        for t in [save.again, again, registry.due()].into_iter().flatten() {
             until = until.min(t);
         }
         if !here.users.heard.paths.is_empty() {
@@ -392,6 +395,7 @@ async fn run(
         kinetio::select! {
             r = here.host.changed(&checker) => r?,
             r = here.users.changed(&checker) => r?,
+            () = registry.changed() => continue,
             _ = taken.recv() => continue,
             () = kinetio::time::sleep_until(until) => continue,
         }
@@ -399,7 +403,9 @@ async fn run(
         loop {
             kinetio::select! {
                 () = kinetio::time::sleep_until(settled) => break,
-                _ = taken.recv() => save.now(shared, &mut checker, here.sent),
+                _ = taken.recv() => {
+                    save.now(shared, &mut checker, &mut registry, here.sent);
+                }
             }
         }
         here.host.drain(&checker).await?;
@@ -417,14 +423,20 @@ struct Save {
 }
 
 impl Save {
-    /// Saves what `checker` knows if the hub has all `sent` events.
-    fn now(&mut self, shared: &Shared, checker: &mut Checker, sent: u64) {
-        if checker.unsaved()
+    /// Saves what is known of files and of the registry if the hub has all
+    /// `sent` events.
+    fn now(&mut self, shared: &Shared, checker: &mut Checker, registry: &mut Registry, sent: u64) {
+        if (checker.unsaved() || registry.unsaved())
             && shared.integrity_taken.load(Ordering::Acquire) == sent
             && self.again.is_none_or(|t| Instant::now() >= t)
         {
             self.again = None;
-            if let Err(e) = checker.save() {
+            let of_files = if checker.unsaved() {
+                checker.save()
+            } else {
+                Ok(())
+            };
+            if let Err(e) = of_files.and_then(|()| registry.save()) {
                 self.again = Some(Instant::now() + SAVE_AGAIN);
                 if !self.said {
                     say!("cannot save what files are like: {e}");
@@ -432,7 +444,7 @@ impl Save {
                 }
             }
         }
-        let unsaved = checker.unsaved();
+        let unsaved = checker.unsaved() || registry.unsaved();
         shared.integrity_unsaved.store(unsaved, Ordering::Release);
     }
 }

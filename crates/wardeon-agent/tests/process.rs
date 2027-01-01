@@ -144,9 +144,11 @@ struct Agent {
     /// Whether it checks `etc` and the `.ssh` in each folder of `home`, both
     /// in its own folder.
     checks: bool,
+    /// What it checks in the registry, where it checks files.
+    registry: String,
 }
 
-fn spawn(dir: &Path, url: &str, checks: bool) -> Child {
+fn spawn(dir: &Path, url: &str, checks: bool, registry: &str) -> Child {
     let paths = format!("{0}/etc,{0}/home/*/.ssh", dir.display());
     let mut agent = Command::new(env!("CARGO_BIN_EXE_wardeon-agent"));
     // A group of its own can be asked to stop, and nobody else then is.
@@ -164,6 +166,7 @@ fn spawn(dir: &Path, url: &str, checks: bool) -> Child {
         .env("WARDEON_AGENT_EVENT_LOGS", "")
         .env("WARDEON_AGENT_INTEGRITY", if checks { "on" } else { "off" })
         .env("WARDEON_AGENT_INTEGRITY_PATHS", paths)
+        .env("WARDEON_AGENT_REGISTRY_PATHS", registry)
         // The file may be there before the agent looks.
         .env("WARDEON_AGENT_START", "beginning")
         .env("WARDEON_AGENT_STATE", dir.join("positions"))
@@ -180,25 +183,31 @@ impl Agent {
     fn with(name: &str, url: &str) -> Agent {
         let dir = folder(name);
         Agent {
-            child: spawn(&dir, url, false),
+            child: spawn(&dir, url, false, ""),
             dir,
             url: url.to_owned(),
             checks: false,
+            registry: String::new(),
         }
     }
 
     /// One that checks files, of which there are two and two folders.
     fn checking(name: &str, addr: &str) -> Agent {
+        Agent::checking_with(name, addr, String::new())
+    }
+
+    fn checking_with(name: &str, addr: &str, registry: String) -> Agent {
         let (dir, url) = (folder(name), format!("http://{addr}"));
         std::fs::create_dir_all(dir.join("etc")).unwrap();
         std::fs::create_dir_all(dir.join("home/eve/.ssh")).unwrap();
         std::fs::write(dir.join("etc/passwd"), "root\n").unwrap();
         std::fs::write(dir.join("home/eve/.ssh/authorized_keys"), "").unwrap();
         Agent {
-            child: spawn(&dir, &url, true),
+            child: spawn(&dir, &url, true, &registry),
             dir,
             url,
             checks: true,
+            registry,
         }
     }
 
@@ -241,7 +250,7 @@ impl Agent {
     }
 
     fn start_again(&mut self) {
-        self.child = spawn(&self.dir, &self.url, self.checks);
+        self.child = spawn(&self.dir, &self.url, self.checks, &self.registry);
     }
 
     fn log(&self) -> PathBuf {
@@ -913,4 +922,103 @@ fn a_user_cannot_drown_out_a_change_to_the_host() {
     // Or this shows nothing.
     let many = if cfg!(windows) { 4_000 } else { 40_000 };
     assert!(made > many, "only {made} changes");
+}
+
+/// Runs `reg` of Windows, as somebody would who changes something.
+#[cfg(windows)]
+fn reg(args: &[&str]) {
+    let done = Command::new("reg").args(args).output().unwrap();
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+/// Keys of a test, gone at its end.
+#[cfg(windows)]
+struct Keys([String; 2]);
+
+#[cfg(windows)]
+impl Drop for Keys {
+    fn drop(&mut self) {
+        for key in &self.0 {
+            let _ = Command::new("reg").args(["delete", key, "/f"]).output();
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_change_to_the_registry_is_told_soon_and_once() {
+    let addr = free_address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let name = format!("wardeon-test-{}", std::process::id());
+    let keys = Keys([
+        format!(r"HKLM\SOFTWARE\{name}"),
+        format!(r"HKCU\Software\{name}"),
+    ]);
+    let at = &*keys.0[0];
+    let (run, deep, off) = (
+        format!(r"{at}\Run"),
+        format!(r"{at}\a\b"),
+        format!(r"{at}\Off"),
+    );
+    let add = |key: &str, name: &str, kind: &str, data: &str| {
+        reg(&["add", key, "/v", name, "/t", kind, "/d", data, "/f"]);
+    };
+    add(&run, "one", "REG_SZ", "1");
+    let paths = format!(r"{run},{at}\a\**,{off}:Switch,HKU\*\Software\{name}");
+    let mut agent = Agent::checking_with("registry", &addr, paths);
+    let mut began = lines(&got, 2);
+    began.sort_unstable();
+    assert_eq!(
+        began[0],
+        "Began to check 1 value of the registry, in 4 places"
+    );
+
+    let soon = |what: &str| {
+        let changed = Instant::now();
+        let (heard, told) = line(&got, LONG).expect("a change was not told");
+        assert_eq!(told, what);
+        let took = heard - changed;
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+    };
+    let none = || {
+        let more = line(&got, Duration::from_millis(1500));
+        assert!(more.is_none(), "{more:?}");
+    };
+    add(&run, "two", "REG_SZ", "evil.exe");
+    soon(&format!(r"{run}\two was created: evil.exe"));
+    none();
+    // In keys that were not there.
+    add(&deep, "three", "REG_DWORD", "3");
+    soon(&format!(r"{deep}\three was created: DWORD (0x00000003)"));
+    add(&off, "Other", "REG_DWORD", "1");
+    add(&off, "Switch", "REG_DWORD", "1");
+    soon(&format!(r"{off}\Switch was created: DWORD (0x00000001)"));
+    add(&off, "Switch", "REG_DWORD", "0");
+    soon(&format!(
+        r"{off}\Switch was changed, from DWORD (0x00000001) to DWORD (0x00000000)"
+    ));
+    // With the key that they are in, which is then another.
+    reg(&["delete", &off, "/f"]);
+    soon(&format!(
+        r"{off}\Switch was deleted; it was DWORD (0x00000000)"
+    ));
+    add(&off, "Switch", "REG_DWORD", "2");
+    soon(&format!(r"{off}\Switch was created: DWORD (0x00000002)"));
+    none();
+
+    // What is somebody's is not listened to.
+    add(&keys.0[1], "mine", "REG_SZ", "4");
+    let (_, told) = line(&got, LONG).expect("a change was not told");
+    assert!(
+        told.starts_with(r"HKU\S-1-5-21-") && told.ends_with(r"\mine was created: 4"),
+        "{told}"
+    );
+
+    agent.stop();
+    reg(&["delete", &run, "/v", "one", "/f"]);
+    agent.start_again();
+    soon(&format!(r"{run}\one was deleted; it was 1"));
+    none();
+    agent.rests();
 }

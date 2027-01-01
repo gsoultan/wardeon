@@ -858,10 +858,11 @@ mod tests {
             heard.push(WatchId(1), Changes::WRITTEN, &name);
         }
         heard.push(WatchId(2), Changes::WRITTEN, &name);
-        assert_eq!(heard.changes.len(), 2);
+        heard.push(WatchId(2), Changes::WRITTEN, &name[1..]);
+        assert_eq!(heard.changes.len(), 3);
         let long = vec![b'x'.into(); MAX_LETTERS];
         heard.push(WatchId(1), Changes::CREATED, &long);
-        assert!(heard.missed && heard.changes.len() == 2);
+        assert!(heard.missed && heard.changes.len() == 3);
     }
 
     #[test]

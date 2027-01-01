@@ -14,6 +14,11 @@ pub use wardeon_windows::watch::{Change, Changes, WatchId, Watcher};
 
 use super::Ear;
 
+#[path = "registry.rs"]
+mod registry;
+
+pub use registry::Registry;
+
 /// Most folders watched, of the host and of its users together twice that.
 pub const MAX_WATCHED: usize = 1024;
 

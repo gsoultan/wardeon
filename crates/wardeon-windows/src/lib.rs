@@ -18,6 +18,7 @@
 pub mod console;
 pub mod eventlog;
 pub mod file;
+pub mod registry;
 pub mod service;
 pub mod watch;
 mod wide;

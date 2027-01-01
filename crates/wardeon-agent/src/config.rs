@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use wardeon_agent::integrity::Scope;
+use wardeon_agent::registry::{self, Pattern, USUAL};
 use wardeon_agent::tail::Start;
 use wardeon_agent::update::AGENT;
 use wardeon_agent::winlog::Log;
@@ -45,6 +46,12 @@ pub struct Config {
     pub max_line: usize,
     /// Where positions are saved; `None` to save nothing.
     pub state: Option<PathBuf>,
+    /// The same of what is in the registry, on Windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub registry: Option<registry::Scope>,
+    /// Where what was in it is kept between runs; `None` to forget it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub registry_state: Option<PathBuf>,
     /// The files whose integrity is checked; `None` to check none.
     pub integrity: Option<Scope>,
     /// Where what they were like is saved; `None` to save nothing.
@@ -58,6 +65,8 @@ pub struct Config {
 
 /// Most paths to check or to skip.
 const MAX_PATHS: usize = 64;
+/// The same of keys and values in the registry.
+const MAX_KEYS: usize = 256;
 
 /// Most logs of Windows to read, which is what it can wait for at once, and
 /// most kinds of events to leave out in all of them.
@@ -116,6 +125,47 @@ fn paths(
         ));
     }
     Ok(paths)
+}
+
+/// The values of the registry to check, where files are checked. `usual` in
+/// the list stands for what is checked without the setting.
+fn registry(
+    checks: bool,
+    get: &impl Fn(&str) -> Option<String>,
+) -> io::Result<Option<registry::Scope>> {
+    const CHECK: &str = "WARDEON_AGENT_REGISTRY";
+    const PATHS: &str = "WARDEON_AGENT_REGISTRY_PATHS";
+    const SKIP: &str = "WARDEON_AGENT_REGISTRY_SKIP";
+    let list = |name: &str, default: &str| {
+        let listed = get(name).unwrap_or_else(|| default.into());
+        let mut all: Vec<Pattern> = Vec::new();
+        for part in listed.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let (usual, own) = if part == "usual" {
+                (USUAL, None)
+            } else {
+                (&[][..], Some(part))
+            };
+            for text in usual.iter().copied().chain(own) {
+                let pattern = text.parse().map_err(|e| bad(name, e))?;
+                if !all.contains(&pattern) {
+                    all.push(pattern);
+                }
+            }
+        }
+        if all.len() > MAX_KEYS {
+            let why = format!("at most {MAX_KEYS}, got {}", all.len());
+            return Err(bad(name, why));
+        }
+        Ok(all)
+    };
+    let on = on_off(CHECK, get)?;
+    let paths = list(PATHS, if cfg!(windows) { "usual" } else { "" })?;
+    let skip = list(SKIP, "")?;
+    if !cfg!(windows) && (on == Some(true) || !paths.is_empty()) {
+        return Err(bad(CHECK, "only Windows has a registry".into()));
+    }
+    let checks = checks && on.unwrap_or(true) && !paths.is_empty();
+    Ok(checks.then_some(registry::Scope { paths, skip }))
 }
 
 /// The logs of Windows to read. What to leave out is a list of numbers, with
@@ -265,6 +315,7 @@ impl Config {
             None => Some(system::positions()),
         };
         let baseline = state.as_ref().map(|p| p.with_file_name("baseline"));
+        let registry_state = state.as_ref().map(|p| p.with_file_name("registry"));
         Ok(Config {
             hub,
             name,
@@ -278,6 +329,8 @@ impl Config {
             state,
             integrity: checks.then_some(integrity),
             baseline,
+            registry: registry(checks, &get)?,
+            registry_state,
             updates: get(command::FOLDER).map(PathBuf::from),
             report: get("WARDEON_UPDATE_REPORT")
                 .map_or_else(|| command::report_of(AGENT), PathBuf::from),
@@ -384,6 +437,50 @@ mod tests {
         let want = [of("Security", &[1, 2]), of("A B/Operational", &[4])];
         assert_eq!(logs(&set).unwrap_or_default(), want);
         assert!(logs(&[("WARDEON_AGENT_EVENT_LOGS", "")]).is_ok_and(|l| l.is_empty()));
+    }
+
+    #[test]
+    fn the_registry_is_checked_on_windows_and_where_it_says() {
+        const PATHS: &str = "WARDEON_AGENT_REGISTRY_PATHS";
+        let scope = |pairs: &[(&str, &str)]| with(pairs).map(|c| c.registry);
+        let error = |pair| {
+            let e = scope(&[pair]).err().map(|e| e.to_string());
+            e.unwrap_or_default()
+        };
+        if !cfg!(windows) {
+            assert!(scope(&[]).is_ok_and(|s| s.is_none()));
+            assert!(scope(&[("WARDEON_AGENT_REGISTRY", "off"), (PATHS, "")]).is_ok());
+            for set in [
+                ("WARDEON_AGENT_REGISTRY", "on"),
+                (PATHS, r"HKLM\SOFTWARE\a"),
+            ] {
+                let e = error(set);
+                assert!(e.contains("only Windows"), "{set:?}: {e}");
+            }
+            return;
+        }
+        let paths = |pairs| scope(pairs).ok().flatten().map(|s| s.paths);
+        let usual = paths(&[]).unwrap_or_default();
+        assert_eq!(usual.len(), USUAL.len());
+        let more = paths(&[(PATHS, r"HKLM\SOFTWARE\Mine:a|b, usual,usual")]);
+        assert_eq!(more.map(|p| p.len()), Some(USUAL.len() + 1));
+        let skip = ("WARDEON_AGENT_REGISTRY_SKIP", r"HKLM\SOFTWARE\Mine\**");
+        let own = scope(&[(PATHS, r"HKU\*\Mine"), skip]).ok().flatten();
+        assert!(own.is_some_and(|s| s.paths.len() == 1 && s.skip.len() == 1));
+        for off in [
+            ("WARDEON_AGENT_REGISTRY", "off"),
+            ("WARDEON_AGENT_INTEGRITY", "off"),
+            (PATHS, " "),
+        ] {
+            assert!(scope(&[off]).is_ok_and(|s| s.is_none()), "{off:?}");
+        }
+        let many: Vec<_> = (0..=MAX_KEYS)
+            .map(|i| format!(r"HKLM\SOFTWARE\{i}"))
+            .collect();
+        for wrong in [r"HKCU\Software", "C:\\Windows", &many.join(",")] {
+            let e = error((PATHS, wrong));
+            assert!(e.contains(PATHS), "{e}");
+        }
     }
 
     /// Whoever can read the key can send events as this host.
