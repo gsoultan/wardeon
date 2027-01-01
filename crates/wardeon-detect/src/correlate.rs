@@ -44,6 +44,22 @@ pub struct EventRef {
     pub id: u64,
 }
 
+/// The same as two numbers. The system gives memory for these only as it is
+/// written to, which for a struct of our own it does not: ten megabytes were
+/// filled with zeros at the start and never used.
+type Packed = [u64; 2];
+
+fn pack(at: EventRef) -> Packed {
+    [at.time.cast_unsigned(), at.id]
+}
+
+fn unpack([time, id]: Packed) -> EventRef {
+    EventRef {
+        time: time.cast_signed(),
+        id,
+    }
+}
+
 /// What one correlation has seen.
 pub struct Table {
     counting: Counting,
@@ -60,7 +76,7 @@ pub struct Table {
     /// Per entry: the value's hash, or for a sequence when it got here.
     marks: Vec<u64>,
     /// Per group: the latest events, in turn.
-    behind: Vec<EventRef>,
+    behind: Vec<Packed>,
     /// Per group: how many of those have been written.
     written: Vec<u32>,
     /// Per group: how many events came since it last fired.
@@ -88,7 +104,7 @@ impl Table {
             newest: vec![0; groups],
             times: vec![0; groups * each],
             marks: vec![0; marks],
-            behind: vec![EventRef::default(); groups * MAX_BEHIND],
+            behind: vec![[0; 2]; groups * MAX_BEHIND],
             written: vec![0; groups],
             fresh: vec![0; groups],
             hasher: RandomState::new(),
@@ -112,7 +128,7 @@ impl Table {
     }
 
     fn group_bytes(each: usize) -> usize {
-        each * 16 + MAX_BEHIND * size_of::<EventRef>() + 24
+        each * 16 + MAX_BEHIND * size_of::<Packed>() + 24
     }
 
     /// The most memory a table for `c` takes.
@@ -230,10 +246,10 @@ impl Table {
         };
         let held = (*written as usize).min(MAX_BEHIND);
         // An event that matches two of the rules comes twice, and is one.
-        let again = ring.iter().take(held).any(|b| *b == at);
+        let again = ring.iter().take(held).any(|b| *b == pack(at));
         if counts && !again {
             if let Some(b) = ring.get_mut(*written as usize % MAX_BEHIND) {
-                *b = at;
+                *b = pack(at);
             }
             *written = written.wrapping_add(1).max(1);
             *fresh = fresh.saturating_add(1);
@@ -248,9 +264,10 @@ impl Table {
         let held = (*written as usize).min(MAX_BEHIND);
         let mut behind = [EventRef::default(); MAX_BEHIND];
         let mut n = 0;
-        for b in ring.iter().take(held).filter(|b| b.time >= began) {
+        let held = ring.iter().take(held).map(|b| unpack(*b));
+        for b in held.filter(|b| b.time >= began) {
             if let Some(to) = behind.get_mut(n) {
-                *to = *b;
+                *to = b;
                 n += 1;
             }
         }

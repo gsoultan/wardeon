@@ -22,24 +22,32 @@ struct Counting;
 thread_local! {
     static ALLOCS: Cell<u64> = const { Cell::new(0) };
     static ON: Cell<bool> = const { Cell::new(false) };
+    /// Bytes that were asked for and will be written to.
+    static FILLED: Cell<usize> = const { Cell::new(0) };
 }
 
-fn count() {
+fn count(bytes: usize) {
     if ON.get() {
         ALLOCS.set(ALLOCS.get() + 1);
+        FILLED.set(FILLED.get() + bytes);
     }
 }
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        count();
+        count(l.size());
         unsafe { System.alloc(l) }
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        // The system has zeros without anybody writing them.
+        count(0);
+        unsafe { System.alloc_zeroed(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        count();
+        count(n);
         unsafe { System.realloc(p, l, n) }
     }
 }
@@ -117,6 +125,19 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
     e.reset(i as i64 * 1_000_000_000, from);
     e.set_message(text);
     e.push_field(ecs::HOST_NAME, "web-1");
+}
+
+/// The rules that count may take 18 MiB between them, and on a quiet host use
+/// next to nothing of it.
+#[test]
+fn memory_for_counting_is_taken_as_it_is_used() {
+    let set = Ruleset::load(&wardeon_detect::builtin::sources().collect::<Vec<_>>());
+    ON.set(true);
+    let memory = set.memory();
+    ON.set(false);
+    let filled = FILLED.get();
+    assert!(filled > 0 && filled < 64 << 10, "{filled} bytes written");
+    drop(memory);
 }
 
 #[test]
