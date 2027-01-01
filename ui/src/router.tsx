@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
+import { choice } from './lib/inventory'
 import { Shell } from './routes/Shell'
 
 // Every page is its own chunk; the shell is the only route in the entry.
@@ -19,6 +20,8 @@ const search = createRoute({
   component: lazyRouteComponent(() => import('./routes/Search')),
 })
 const files = createRoute({ getParentRoute: () => root, path: '/files', component: lazyRouteComponent(() => import('./routes/Files')) })
+const inventory = createRoute({ getParentRoute: () => root, path: '/inventory', validateSearch: choice, component: lazyRouteComponent(() => import('./routes/Inventory')) })
+const host = createRoute({ getParentRoute: () => root, path: '/inventory/$host', validateSearch: choice, component: lazyRouteComponent(() => import('./routes/HostDetail')) })
 const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
 const devices = createRoute({ getParentRoute: () => root, path: '/devices', component: lazyRouteComponent(() => import('./routes/Devices')) })
 const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
@@ -26,7 +29,7 @@ const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions'
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, agents, devices, rules, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, inventory, host, agents, devices, rules, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

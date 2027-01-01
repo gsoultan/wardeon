@@ -79,7 +79,8 @@ impl Api {
         self.shared.settings.tls.is_some()
     }
 
-    async fn read<T: Send + 'static>(
+    /// Runs `f`, which waits for the disk, unless too many do already.
+    pub(crate) async fn read<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Shared) -> Result<T, SearchError> + Send + 'static,
     ) -> Result<T, Status> {

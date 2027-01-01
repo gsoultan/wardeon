@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 pub mod integrity;
+#[cfg(unix)]
+pub mod inventory;
 pub mod journal;
 pub mod line;
 pub mod os;

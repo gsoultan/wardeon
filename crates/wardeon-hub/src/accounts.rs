@@ -442,17 +442,17 @@ impl Store {
     }
 }
 
-/// Replaces the file `name` in `dir` by one that says `text`, whole or not
+/// Replaces the file `name` in `dir` by one with `content`, whole or not
 /// at all. Only the owner of `dir` can read it.
 ///
 /// # Errors
 /// If it cannot be written. Then it is as it was.
-pub fn replace(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+pub fn replace(dir: &Path, name: &str, content: &(impl AsRef<[u8]> + ?Sized)) -> io::Result<()> {
     let new = dir.join(format!("{name}.new"));
     // What a crash left would keep its owner and mode.
     let _ = std::fs::remove_file(&new);
     let mut f = private(&new, dir)?;
-    f.write_all(text.as_bytes())?;
+    f.write_all(content.as_ref())?;
     f.sync_all()?;
     std::fs::rename(&new, dir.join(name))?;
     // So that the new name survives a power cut too.

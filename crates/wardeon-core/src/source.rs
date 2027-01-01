@@ -10,6 +10,8 @@
 pub const HUB: &str = "wardeon.hub";
 /// What an agent finds when it checks the files of its host.
 pub const INTEGRITY: &str = "wardeon.integrity";
+/// What changed in the inventory of a host: packages, ports and accounts.
+pub const INVENTORY: &str = "wardeon.inventory";
 /// A line a device sent over the network. What is in the line says which
 /// program wrote it.
 pub const SYSLOG: &str = "syslog";
@@ -38,7 +40,7 @@ mod tests {
 
     #[test]
     fn a_name_is_ours_however_it_is_written() {
-        for s in [HUB, INTEGRITY, "Wardeon.HUB", "wardeon."] {
+        for s in [HUB, INTEGRITY, INVENTORY, "Wardeon.HUB", "wardeon."] {
             assert!(is_ours(s), "{s}");
             assert_eq!(allowed(s), FORGED);
         }

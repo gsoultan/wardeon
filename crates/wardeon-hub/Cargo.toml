@@ -24,6 +24,8 @@ wardeon-detect = { path = "../wardeon-detect" }
 wardeon-update = { path = "../wardeon-update" }
 
 [dev-dependencies]
+# What it sends is read here with the types the hub reads it with.
+wardeon-agent = { path = "../wardeon-agent" }
 wardeon-update = { path = "../wardeon-update", features = ["testing"] }
 
 [lints]

@@ -56,6 +56,9 @@ pub struct Config {
     pub integrity: Option<Scope>,
     /// Where what they were like is saved; `None` to save nothing.
     pub baseline: Option<PathBuf>,
+    /// Whether the hub is told what is on this host.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub inventory: bool,
     /// Where the service looks that installs new versions. Set by the unit
     /// in the package, which comes with that service.
     pub updates: Option<PathBuf>,
@@ -329,6 +332,7 @@ impl Config {
             state,
             integrity: checks.then_some(integrity),
             baseline,
+            inventory: on_off("WARDEON_AGENT_INVENTORY", &get)?.unwrap_or(true),
             registry: registry(checks, &get)?,
             registry_state,
             updates: get(command::FOLDER).map_or_else(system::updates, |f| Some(f.into())),
@@ -358,6 +362,9 @@ mod tests {
         assert_eq!(c.map(|c| c.hub.as_str()), Some("http://127.0.0.1:7880"));
         assert_eq!(c.map(|c| c.start), Some(Start::End));
         assert_eq!(c.map(|c| c.files.len()), Some(0));
+        assert_eq!(c.map(|c| c.inventory), Some(true));
+        let off = with(&[("WARDEON_AGENT_INVENTORY", "off")]);
+        assert!(off.is_ok_and(|c| !c.inventory));
     }
 
     #[test]

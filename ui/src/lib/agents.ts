@@ -1,11 +1,21 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-// What the hub allows an agent to be called, and how an agent is told where
-// the hub is and who it is.
+// What the hub allows an agent to be called, how it does, and how it is told
+// where the hub is and who it is.
+
+import { AgentState } from '../gen/wardeon/v1/access_pb'
 
 /** The longest name of an agent or an account. */
 export const MAX_NAME = 128
+
+export const STATE: Record<AgentState, { label: string; color: string }> = {
+  [AgentState.UNSPECIFIED]: { label: 'unknown', color: 'gray' },
+  [AgentState.NOT_SEEN]: { label: 'not seen', color: 'gray' },
+  [AgentState.REPORTING]: { label: 'reporting', color: 'teal' },
+  [AgentState.SILENT]: { label: 'silent', color: 'red' },
+  [AgentState.QUIET]: { label: 'quiet', color: 'gray' },
+}
 
 /** What is wrong with a name, if anything; the hub checks it too. */
 export function nameProblem(name: string): string | undefined {

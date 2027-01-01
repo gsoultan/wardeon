@@ -68,4 +68,7 @@ message PushResponse {
   uint32 trimmed = 2;
   // True when an agent may update itself now: it asks PackageService.
   bool update = 3;
+  // True when an agent is to send its whole inventory: the hub has none of
+  // its host, or somebody asked for a new one.
+  bool inventory = 4;
 }

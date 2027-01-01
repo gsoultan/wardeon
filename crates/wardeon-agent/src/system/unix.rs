@@ -9,7 +9,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use kinetio::signal::{self, Signal, Signals};
-use wardeon_agent::say;
+use kinetio::sync::mpsc::{self, Sender};
+use kinetio_http::grpc::Channel;
+use wardeon_agent::{inventory, say};
 use wardeon_core::service;
 
 use crate::Shared;
@@ -95,6 +97,22 @@ pub const EVENT_SKIP: &str = "";
 /// None.
 pub fn read_logs(_: &Arc<Shared>, _: &Config, _: &mut State) -> io::Result<()> {
     Ok(())
+}
+
+/// Begins to tell the hub what is on this host, if it is to. What is given
+/// asks for all of it at once.
+pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
+    let (ask, asked) = mpsc::channel(1);
+    let (channel, name) = (channel.clone(), config.name.clone());
+    config.inventory.then(|| {
+        drop(kinetio::spawn(inventory::run(
+            channel,
+            name,
+            "/".into(),
+            asked,
+        )));
+        ask
+    })
 }
 
 /// To be called before any thread is started, so that a signal to stop

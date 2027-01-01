@@ -29,6 +29,8 @@ mod exceptions_api;
 mod factor;
 mod ingest;
 mod intake;
+mod inventory;
+mod inventory_api;
 mod notify;
 mod notify_api;
 mod outside;
@@ -62,8 +64,8 @@ use door::Door;
 use intake::Intake;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, DeviceServiceServer,
-    ExceptionServiceServer, HubServiceServer, NotificationServiceServer, PackageServiceServer,
-    UpdateServiceServer,
+    ExceptionServiceServer, HubServiceServer, InventoryServiceServer, NotificationServiceServer,
+    PackageServiceServer, UpdateServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -195,6 +197,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(NotificationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
             .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
+            .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

@@ -97,15 +97,18 @@ pub fn need(service: &str, method: &str) -> Need {
             "ConfirmSignIn" | "NewSecondFactor" | "SetSecondFactor" | "SignOut",
         ) => Need::Begun,
         ("wardeon.v1.IngestService", "Push")
+        | ("wardeon.v1.InventoryService", "ReportInventory")
         | ("wardeon.v1.PackageService", "GetOffer" | "ReadPackage") => Need::Key,
         ("wardeon.v1.AccessService", "ChangePassword" | "NewRecoveryCodes")
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
         | ("wardeon.v1.DetectionService", "ListAlerts" | "GetAlert" | "ListRules")
         | ("wardeon.v1.ExceptionService", "ListExceptions")
         | ("wardeon.v1.DeviceService", "ListDevices")
+        | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
-        ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners") => Need::Role(Role::Analyst),
+        ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners")
+        | ("wardeon.v1.InventoryService", "RefreshHost") => Need::Role(Role::Analyst),
         _ => Need::Role(Role::Admin),
     }
 }

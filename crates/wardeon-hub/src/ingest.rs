@@ -34,6 +34,7 @@ use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
 use crate::door::Door;
 use crate::events;
+use crate::inventory::Inventories;
 use crate::notify::{Notices, Teller};
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
@@ -97,6 +98,7 @@ pub struct Ingest {
     access: Arc<Access>,
     pub(crate) updates: Arc<Updates>,
     pub(crate) notices: Arc<Notices>,
+    pub(crate) inventory: Arc<Inventories>,
 }
 
 /// The thread that takes events.
@@ -123,7 +125,9 @@ pub fn start(
     let (notices, woken) = Notices::open(&shared.settings)?;
     let taker = Work::new(Arc::clone(&shared), Arc::clone(&notices), shutdown);
     let (updates, asked) = Updates::new(&shared.settings, keys);
+    let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
     let ingest = Ingest {
+        inventory: Arc::new(inventory),
         queue: queue.clone(),
         shared,
         access,
@@ -182,6 +186,7 @@ impl Ingest {
             queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
+            inventory: Arc::new(Inventories::open(&settings.data, |_| true).unwrap()),
             shared: Arc::new(Shared::open(settings, now()).unwrap()),
             access: Arc::clone(access),
         };
@@ -196,7 +201,8 @@ impl Ingest {
         sent.ok().map(|()| answer)
     }
 
-    async fn push(&self, batch: Batch) -> Result<PushResponse, Status> {
+    /// Gives `batch` to the thread and waits until it is stored.
+    pub(crate) async fn push(&self, batch: Batch) -> Result<PushResponse, Status> {
         let gone = || Status::unavailable("the hub is stopping; send again later");
         let answer = self.give(batch).await.ok_or_else(gone)?;
         match answer.await.map_err(|_| gone())?.1 {
@@ -270,6 +276,7 @@ impl GrpcService for Ingest {
                     self.access.sender(&req, batch.sender())?;
                     let client = req.header("user-agent").unwrap_or_default();
                     let update = self.asks(&batch, client).await;
+                    let inventory = self.inventory.wants(batch.sender());
                     // Sent every minute by an agent with nothing to say.
                     if batch.is_empty() {
                         let (accepted, trimmed) = (0, 0);
@@ -277,12 +284,17 @@ impl GrpcService for Ingest {
                             accepted,
                             trimmed,
                             update,
+                            inventory,
                         });
                     }
                     let sender = batch.sender().to_owned();
                     let taken = self.push(batch).await?;
                     self.access.took(&sender, u64::from(taken.accepted));
-                    Ok(PushResponse { update, ..taken })
+                    Ok(PushResponse {
+                        update,
+                        inventory,
+                        ..taken
+                    })
                 })
                 .await
             }
@@ -495,7 +507,7 @@ impl Work {
         Ok(PushResponse {
             accepted: batch.len(),
             trimmed,
-            update: false,
+            ..PushResponse::default()
         })
     }
 
@@ -694,7 +706,8 @@ fn prepare(
     // A log line may say in its header that it is from the hub or from an
     // agent's own checks. Whoever can write to the log wrote that.
     let from = event.source();
-    if source::is_ours(from) && (!ours || (from != source::INTEGRITY && sender != HUB)) {
+    let of_hosts = [source::INTEGRITY, source::INVENTORY].contains(&from);
+    if source::is_ours(from) && (!ours || (!of_hosts && sender != HUB)) {
         event.set_source(source::FORGED);
     }
     if event.field(ecs::HOST_NAME).is_none() {
