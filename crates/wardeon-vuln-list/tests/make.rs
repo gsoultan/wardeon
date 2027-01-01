@@ -86,15 +86,20 @@ impl Made<'_> {
         Table::open(File::open(path).unwrap()).unwrap()
     }
 
-    /// What `packages` have on a host, as lines.
+    /// What `packages` have on a host, as lines. The module of one comes after
+    /// its version and `|`.
     fn has(&self, id: &str, version: &str, packages: &[(&str, &str)]) -> Vec<String> {
         let system = System::of(id, version).unwrap();
         let packages: Vec<_> = packages
             .iter()
-            .map(|(n, v)| Installed {
-                name: n,
-                version: v,
-                ..Installed::default()
+            .map(|(n, v)| {
+                let (version, module) = v.split_once('|').unwrap_or((v, ""));
+                Installed {
+                    name: n,
+                    version,
+                    module,
+                    ..Installed::default()
+                }
             })
             .collect();
         let got = find(&system, "", &packages, &mut self.open(&system.name)).unwrap();
@@ -269,4 +274,129 @@ fn nothing_is_made_of_half_of_it() {
         .map(|i| (format!("{i}.json"), "nothing".to_owned()))
         .collect();
     assert!(!make(&many, dir.path()).status.success());
+}
+
+#[test]
+fn what_each_publisher_means_is_kept() {
+    let (deb, el7, alma) = (
+        "Debian:12",
+        "Red Hat:enterprise_linux:7::server",
+        "AlmaLinux:9",
+    );
+    let cve = "CVE-2024-0001";
+    let (name, text) = record(
+        "DEBIAN-CVE-2024-0002",
+        &["CVE-2024-0002"],
+        &[(deb, "curl", "")],
+        "",
+    );
+    let fault = text.replace(
+        r#""ranges""#,
+        r#""ecosystem_specific": {"urgency": "unimportant"}, "ranges""#,
+    );
+    let (related, text) = record(
+        "ALSA-2024:0005",
+        &["CVE-2024-0005"],
+        &[(alma, "git", "2")],
+        "",
+    );
+    let text = text.replace("upstream", "related");
+    let later = |(name, text): (String, String)| (name, text.replace("2024-03-29", "2024-05-01"));
+    let files = [
+        enough("DEBIAN-CVE-2024-7777", deb),
+        enough("RHSA-2024:7777", el7),
+        enough("ALSA-2024:7777", alma),
+        (name, fault),
+        (related, text),
+        // It was fixed twice, as the first time was not enough.
+        later(record(
+            "DEBIAN-CVE-2024-0001",
+            &[cve],
+            &[
+                (deb, "curl", "8-2"),
+                (deb, "curl", "8-4"),
+                (deb, "curl", "8-3"),
+            ],
+            r#", "severity": [{"type": "Ubuntu", "score": "low"}]"#,
+        )),
+        // News of a system of which more is known than what was fixed.
+        record("DSA-1-1", &[cve], &[(deb, "wget", "9")], ""),
+        record(
+            "RHSA-2024:0001",
+            &[cve],
+            &[
+                (el7, "curl", "7.29.0-60.el7"),
+                (el7, "git", "9-1.ael7b"),
+                (el7, "wget", ""),
+            ],
+            r#", "summary": "Important: curl security update""#,
+        ),
+        record(
+            "ALSA-2024:0001",
+            &["CVE-2024-0003"],
+            &[(alma, "php", "8.3.9-1.module_el9.4.0")],
+            r#", "summary": "Moderate: php:8.2 and php:8.3 security update""#,
+        ),
+        record(
+            "DEBIAN-CVE-2024-0004",
+            &["CVE-2024-0004"],
+            &[(deb, "git", "9")],
+            r#", "severity": [
+                {"type": "CVSS_V4",
+                "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"},
+                {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}]"#,
+        ),
+    ];
+    let dir = Dir::new();
+    let out = make(&files, dir.path());
+    assert!(out.status.success(), "{out:?}");
+    let made = Made::read(dir.path());
+    assert_eq!(
+        made.has("debian", "12", &[("curl", "8-3"), ("wget", "1")]),
+        ["curl CVE-2024-0001 8-4"]
+    );
+    let all = [("curl", "7.29.0-59.el7"), ("git", "1"), ("wget", "1")];
+    assert_eq!(
+        made.has("rhel", "7.9", &all),
+        ["curl CVE-2024-0001 7.29.0-60.el7"]
+    );
+    // Nobody says of which of two modules it is, so its number has to do.
+    let php = [("php", "8.3.1-1.module_el9.4.0|php:8.3"), ("git", "1")];
+    assert_eq!(
+        made.has("almalinux", "9.4", &php),
+        [
+            "git CVE-2024-0005 2",
+            "php CVE-2024-0003 8.3.9-1.module_el9.4.0"
+        ]
+    );
+    let mut known = Known::new(made.open(ABOUT));
+    let one = known.rated(cve.parse().unwrap()).unwrap().unwrap();
+    assert_eq!((one.level, one.published), (Level::Low, 19_844));
+    let four = known.rated("CVE-2024-0004".parse().unwrap()).unwrap();
+    assert_eq!(four.unwrap().score, 75);
+}
+
+#[test]
+fn a_key_that_no_hub_knows_signs_nothing() {
+    let dir = Dir::new();
+    let files = [enough("UBUNTU-CVE-2024-7777", "Ubuntu:24.04:LTS")];
+    assert!(make(&files, dir.path()).status.success());
+    let (out, key) = (dir.path().join("out"), dir.path().join("key"));
+    let tool = || Command::new(env!("CARGO_BIN_EXE_wardeon-vuln-list"));
+    let made = tool().arg("new-key").arg(&key).output().unwrap();
+    assert!(made.status.success());
+    let before = std::fs::read(out.join(INDEX)).unwrap();
+    let mut sign = tool();
+    let signed = sign
+        .arg("sign")
+        .arg(&out)
+        .env("WARDEON_LIST_KEY", std::fs::read_to_string(&key).unwrap())
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&signed.stderr).into_owned();
+    assert!(
+        !signed.status.success() && why.contains("list-keys.txt"),
+        "{why}"
+    );
+    assert_eq!(std::fs::read(out.join(INDEX)).unwrap(), before);
 }
