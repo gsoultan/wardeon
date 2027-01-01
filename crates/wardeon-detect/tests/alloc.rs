@@ -56,7 +56,7 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 /// How many kinds of line there are.
-const KINDS: usize = 16;
+const KINDS: usize = 19;
 
 /// Lines of every kind the decoders and the built-in rules know, attacks
 /// among them, with a number that changes from round to round.
@@ -128,6 +128,19 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
             }
             write!(text, r#""src_ip":"10.1.0.{ip}"}}"#)
         }
+        // What Suricata and Snort see on the network.
+        16 => write!(
+            text,
+            "01/01/2027-10:59:59.069999  [**] [1:{n}:2] ET EXPLOIT x{n} [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {{TCP}} 2001:0db8:0000:0000:0000:0000:0000:{ip:04}:{n} -> 2001:0db8:0000:0000:0000:0000:0000:0001:80"
+        ),
+        17 => write!(
+            text,
+            r#"{{"timestamp":"2027-01-01T10:59:59.209999+0000","flow_id":{n},"event_type":"alert","src_ip":"10.1.0.{ip}","src_port":{n},"dest_ip":"192.0.2.53","dest_port":53,"proto":"UDP","alert":{{"action":"allowed","gid":1,"signature_id":{n},"rev":1,"signature":"ET MALWARE x{n}","category":"Domain Observed Used for C2 Detected","severity":1}},"dns":{{"query":[{{"type":"query","id":{n},"rrname":"c{n}.example","rrtype":"A"}}]}}}}"#
+        ),
+        18 => write!(
+            text,
+            r#"{{"seconds":1798801199,"action":"would_drop","class":"Attempted User Privilege Gain","priority":1,"gid":1,"sid":{n},"rev":6,"rule":"1:{n}:6","msg":"SERVER-OTHER x{n}","proto":"TCP","src_ap":"10.1.0.{ip}:{n}","dst_ap":"192.0.2.1:80"}}"#
+        ),
         _ => write!(
             text,
             "<14>Dec 29 12:00:01 UDM CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Login failed|7|act=blocked src=10.1.0.{ip} dst=192.0.2.1 dpt={n} suser=u{n} msg=Login failed for u{n}"
@@ -135,7 +148,7 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
     };
     let from = match kind {
         6 => "app",
-        0..6 | 13..=15 => "file",
+        0..6 | 13..=18 => "file",
         _ => "syslog",
     };
     e.reset(i as i64 * 1_000_000_000, from);

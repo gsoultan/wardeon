@@ -8,10 +8,10 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
 or a value in the registry that matters changes, syslog from firewalls, routers
-and switches, events that containers and programs send over HTTP, storage and
-search in TalusDB, detection with Sigma rules (172 come with it), alerts that
-show what they are based on and go to Telegram, email and webhooks, and a
-console for all of it. People sign in, each agent has a key of its own, and both
+and switches, what Suricata and Snort see on the network, events that containers
+and programs send over HTTP, storage and search in TalusDB, detection with Sigma
+rules (181 come with it), alerts that show what they are based on and go to
+Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
 ## Parts
@@ -137,6 +137,42 @@ events are then of the hosts its lines name.
 Over UDP a line is lost when the hub cannot read it in time. Wardeon counts
 those and raises an alert. If that happens in everyday use, send over TCP, or
 give the system more room with `net.core.rmem_default` in `/etc/sysctl.d`.
+
+### Suricata and Snort
+
+Both listen on a network and know attacks in it. Where one runs on a host with
+an agent, have it write its alerts to a file, and name that in
+`/etc/wardeon/agent.env`:
+
+    WARDEON_AGENT_FILES=/var/log/suricata/alerts.json
+
+The file `eve.json` that Suricata writes at first would do, but most of it says
+only who talked to whom. This leaves that out, in `suricata.yaml`:
+
+    outputs:
+      - eve-log:
+          enabled: yes
+          filetype: regular
+          filename: alerts.json
+          types: [alert]
+
+Snort 3 has to be told to write how serious an attack is, in `snort.lua`.
+Without `priority` Wardeon keeps what Snort saw, but raises no alert for it:
+
+    alert_json = { file = true, limit = 100, fields =
+      'timestamp action class priority gid sid rev msg proto src_addr src_port dst_addr dst_port' }
+
+Their lines are read as well: `fast.log` of Suricata, `alert_fast` of Snort, and
+what both write to syslog. On OPNsense turn on "Enable syslog alerts" in the
+settings of Intrusion Detection, and on pfSense "Send Alerts to System Log" at
+the interface of Suricata; then send the system's log to the hub as above.
+JSON over syslog is often cut on the way, and then cannot be read.
+
+A serious attack (priority 1) that was not stopped raises an alert, and so does
+malware that talks over the network, stopped or not. What is less than that
+counts: five different kinds from one address within ten minutes are an alert
+too. And an address that attacked and later logs in over SSH or to Windows is a
+critical one.
 
 ### Containers, functions and your own programs
 

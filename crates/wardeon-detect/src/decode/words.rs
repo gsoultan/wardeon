@@ -31,7 +31,11 @@ pub fn end(s: &str) -> Option<(&str, &str)> {
             None => address(port).map(|a| (a, "")),
         };
     }
-    // `192.0.2.1:22`, and `192.0.2.1:22:X1` of SonicWall.
+    // The port follows one of IPv6 that is written whole.
+    if let Some((a, port)) = s.rsplit_once(':').filter(|(a, _)| is_address(a)) {
+        return Some((a, digits(port)));
+    }
+    // `192.0.2.1:22:X1` of SonicWall.
     match s.split_once(':') {
         Some((a, port)) if is_address(a) => Some((a, digits(port))),
         _ => address(s).map(|a| (a, "")),
@@ -238,6 +242,10 @@ mod tests {
             ("outside/203.0.113.7", Some(("203.0.113.7", ""))),
             ("2001:db8::1", Some(("2001:db8::1", ""))),
             ("[2001:db8::1]:22", Some(("2001:db8::1", "22"))),
+            (
+                "2001:0db8:0000:0000:0000:0000:0000:0001:22",
+                Some(("2001:0db8:0000:0000:0000:0000:0000:0001", "22")),
+            ),
             ("outside:2001:db8::1/22", Some(("2001:db8::1", "22"))),
             ("203.0.113.7:999999", Some(("203.0.113.7", ""))),
             ("203.0.113.777", None),

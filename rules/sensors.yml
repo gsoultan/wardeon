@@ -1,0 +1,388 @@
+# Suricata and Snort, which listen on a network and know attacks in it.
+title: Network sensor knew a serious attack
+id: 7d1f3b52-0e6c-4a97-8b2d-3c5e9f1a4601
+name: sensor_attack
+status: stable
+level: informational
+description: >-
+  Suricata or Snort knew an attack that gives control of a computer where it
+  works, and that does not say by itself that it worked. Not an alert by
+  itself; other rules follow it.
+tags: [attack.initial-access, attack.t1190]
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    log.level: [high, critical]
+  # These say more than that somebody tried, or are about what is allowed at
+  # work. Other rules are for the first.
+  other:
+    rule.category:
+      - A Network Trojan was detected
+      - Malware Command and Control Activity Detected
+      - Domain Observed Used for C2 Detected
+      - Crypto Currency Mining Activity Detected
+      - Exploit Kit Activity Detected
+      - Targeted Malicious Activity was Detected
+      - Successful Administrator Privilege Gain
+      - Successful User Privilege Gain
+      - Successful Credential Theft Detected
+      - Potential Corporate Privacy Violation
+      - Inappropriate Content was Detected
+  condition: selection and not other
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"192.0.2.1","dest_port":80,"proto":"TCP","alert":{"action":"blocked","gid":1,"signature_id":2034567,"rev":2,"signature":"ET EXPLOIT Log4j jndi in the URI","category":"Attempted Administrator Privilege Gain","severity":1}}'
+      - source: syslog
+        message: '<33>Jan  1 15:25:15 fw snort[91]: [1:58722:6] SERVER-OTHER Apache Log4j attempt [Classification: Web Application Attack] [Priority: 1] {TCP} 203.0.113.7:51234 -> 192.0.2.1:80'
+    benign:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":51234,"dest_ip":"192.0.2.1","dest_port":443,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2014726,"rev":2,"signature":"ET POLICY Outdated program","category":"Potential Corporate Privacy Violation","severity":1}}'
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"192.0.2.1","dest_port":3306,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2010937,"rev":3,"signature":"ET SCAN Suspicious inbound to mySQL port 3306","category":"Potentially Bad Traffic","severity":2}}'
+---
+title: Serious attack seen on the network
+id: 1c8e5a90-6f24-4d3b-9a17-e2b04d7c5802
+status: stable
+level: medium
+description: >-
+  Suricata or Snort saw an attack that gives control of a computer where it
+  works, and did not stop it. On the internet such attacks are tried on
+  everybody all day. Look at whether the computer it went to runs what the
+  attack is for, and in the version it is for.
+tags: [attack.initial-access, attack.t1190]
+falsepositives:
+  - A signature that is too general for what you run
+  - Your own vulnerability scanner
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    log.level: [high, critical]
+    rule.name|exists: true
+  stopped:
+    event.type: denied
+  other:
+    rule.category:
+      - A Network Trojan was detected
+      - Malware Command and Control Activity Detected
+      - Domain Observed Used for C2 Detected
+      - Crypto Currency Mining Activity Detected
+      - Exploit Kit Activity Detected
+      - Targeted Malicious Activity was Detected
+      - Successful Administrator Privilege Gain
+      - Successful User Privilege Gain
+      - Successful Credential Theft Detected
+      - Potential Corporate Privacy Violation
+      - Inappropriate Content was Detected
+  # A rule of its own says it louder.
+  ours:
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+      - fc00::/7
+      - fe80::/10
+      - ::1/128
+  condition: selection and not stopped and not other and not ours
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"192.0.2.1","dest_port":80,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2034567,"rev":2,"signature":"ET EXPLOIT Log4j jndi in the URI","category":"Attempted Administrator Privilege Gain","severity":1}}'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} 203.0.113.7:51234 -> 192.0.2.1:80'
+    benign:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"192.0.2.1","dest_port":80,"proto":"TCP","alert":{"action":"blocked","gid":1,"signature_id":2034567,"rev":2,"signature":"ET EXPLOIT Log4j jndi in the URI","category":"Attempted Administrator Privilege Gain","severity":1}}'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [Drop] [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} 203.0.113.7:51234 -> 192.0.2.1:80'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2100384:8] GPL ICMP PING [**] [Classification: Misc activity] [Priority: 3] {ICMP} 203.0.113.7:8 -> 192.0.2.1:0'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} 10.0.0.5:51234 -> 10.0.0.9:80'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2014726:2] ET POLICY Outdated program [**] [Classification: Potential Corporate Privacy Violation] [Priority: 1] {TCP} 192.0.2.1:51234 -> 203.0.113.7:443'
+---
+title: One of your computers attacking others
+id: b4a7d6e3-2f15-4c80-a6d9-5e8b1c0f7303
+status: stable
+level: high
+description: >-
+  Suricata or Snort saw a serious attack come from an address of your own
+  network. Whoever holds that computer uses it to reach the next one. Take it
+  off the network and look at it.
+tags: [attack.lateral-movement, attack.t1210]
+falsepositives:
+  - Your own vulnerability scanner
+  - >-
+    A proxy or a gateway in front of the sensor, whose address then stands for
+    everybody behind it. Let the sensor listen in front of it, or make an
+    exception for its address
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    log.level: [high, critical]
+    rule.name|exists: true
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+      - fc00::/7
+      - fe80::/10
+      - ::1/128
+  other:
+    rule.category:
+      - A Network Trojan was detected
+      - Malware Command and Control Activity Detected
+      - Domain Observed Used for C2 Detected
+      - Crypto Currency Mining Activity Detected
+      - Exploit Kit Activity Detected
+      - Targeted Malicious Activity was Detected
+      - Successful Administrator Privilege Gain
+      - Successful User Privilege Gain
+      - Successful Credential Theft Detected
+      - Potential Corporate Privacy Violation
+      - Inappropriate Content was Detected
+  condition: selection and not other
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":51234,"dest_ip":"10.0.0.9","dest_port":445,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2024218,"rev":4,"signature":"ET EXPLOIT Possible ETERNALBLUE MS17-010 Echo Response","category":"Attempted Administrator Privilege Gain","severity":1}}'
+      - source: file
+        message: '01/01/2027-10:59:59.139999  [Drop] [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} fd00:0000:0000:0000:0000:0000:0000:0007:51235 -> fd00:0000:0000:0000:0000:0000:0000:0001:80'
+    benign:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"10.0.0.9","dest_port":445,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2024218,"rev":4,"signature":"ET EXPLOIT Possible ETERNALBLUE MS17-010 Echo Response","category":"Attempted Administrator Privilege Gain","severity":1}}'
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":51234,"dest_ip":"192.0.2.1","dest_port":443,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2014726,"rev":2,"signature":"ET POLICY Outdated program","category":"Potential Corporate Privacy Violation","severity":1}}'
+---
+title: Malware talking on the network
+id: e96c0b1d-8a43-4f72-b5e8-07d2f6a39c04
+status: stable
+level: high
+description: >-
+  Suricata or Snort knew malware by what it sends: to whoever commands it, to
+  a pool that mines coins, or to the next computer. Even where it was stopped,
+  something on the computer wanted it. Look at the computer that began it.
+tags: [attack.command-and-control, attack.t1071, attack.t1105, attack.impact, attack.t1496]
+falsepositives:
+  - A computer that looks up names for others, such as your own resolver
+  - Somebody who studies malware
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    rule.name|exists: true
+    rule.category:
+      - A Network Trojan was detected
+      - Malware Command and Control Activity Detected
+      - Domain Observed Used for C2 Detected
+      - Crypto Currency Mining Activity Detected
+      - Exploit Kit Activity Detected
+      - Targeted Malicious Activity was Detected
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.209999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":40000,"dest_ip":"192.0.2.53","dest_port":53,"proto":"UDP","alert":{"action":"allowed","gid":1,"signature_id":2034568,"rev":1,"signature":"ET MALWARE Observed DNS Query to C2 Domain","category":"Domain Observed Used for C2 Detected","severity":1},"dns":{"query":[{"type":"query","id":1,"rrname":"evil.example","rrtype":"A"}]}}'
+      - source: syslog
+        message: '<33>Jan  1 15:25:15 fw suricata[91]: [Drop] [1:2024792:5] ET COINMINER Login to a pool [Classification: Crypto Currency Mining Activity Detected] [Priority: 2] {TCP} 192.0.2.1:51234 -> 203.0.113.7:3333'
+    benign:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.209999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":40000,"dest_ip":"192.0.2.53","dest_port":53,"proto":"UDP","alert":{"action":"allowed","gid":1,"signature_id":2027757,"rev":5,"signature":"ET DNS Query for .to TLD","category":"Potentially Bad Traffic","severity":2}}'
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.209999+0000","event_type":"dns","src_ip":"10.0.0.5","src_port":40000,"dest_ip":"192.0.2.53","dest_port":53,"proto":"UDP","dns":{"type":"query","id":1,"rrname":"shop.example","rrtype":"A"}}'
+---
+title: Attack on the network that worked
+id: 5f2d8c47-b9e0-4136-87fa-d1a6e3045b05
+status: stable
+level: high
+description: >-
+  Suricata or Snort knew the answer of a computer that was broken into, a
+  password given to a page made to steal it, or a service brought down. Look
+  at both computers, and change every password that was on them.
+tags: [attack.initial-access, attack.t1190, attack.credential-access, attack.t1566.002]
+falsepositives:
+  - Documentation or a lesson about attacks, which shows the same answer
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    rule.name|exists: true
+    rule.category:
+      - Successful Administrator Privilege Gain
+      - Successful User Privilege Gain
+      - Successful Credential Theft Detected
+      - Denial of Service
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.209999+0000","event_type":"alert","src_ip":"192.0.2.1","src_port":80,"dest_ip":"203.0.113.7","dest_port":51234,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2019284,"rev":3,"signature":"ET ATTACK_RESPONSE Output of id command from HTTP server","category":"Successful Administrator Privilege Gain","severity":1}}'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2029655:2] ET PHISHING Successful Generic Phish [**] [Classification: Successful Credential Theft Detected] [Priority: 1] {TCP} 10.0.0.5:51234 -> 203.0.113.7:80'
+    benign:
+      - source: file
+        message: '{"timestamp":"2027-01-01T10:59:59.209999+0000","event_type":"alert","src_ip":"203.0.113.7","src_port":51234,"dest_ip":"192.0.2.1","dest_port":80,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2034567,"rev":2,"signature":"ET EXPLOIT Log4j jndi in the URI","category":"Unsuccessful User Privilege Gain","severity":1}}'
+---
+title: Network sensor noticed something
+id: 3a9b7e18-4c6d-4e05-9f31-8b2c5d7e0f06
+name: sensor_noticed
+status: stable
+level: informational
+description: >-
+  Suricata or Snort knew what often comes before an attack, or an attack. Not
+  an alert by itself; another rule counts how many kinds come from one address.
+tags: [attack.reconnaissance, attack.t1595]
+logsource:
+  category: network_sensor
+detection:
+  selection:
+    event.category: intrusion_detection
+    source.ip: '*'
+    rule.id: '*'
+  worth:
+    log.level: [medium, high, critical]
+  scan:
+    rule.category: Detection of a Network Scan
+  work:
+    rule.category:
+      - Potential Corporate Privacy Violation
+      - Inappropriate Content was Detected
+  condition: selection and (worth or scan) and not work
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2010937:3] ET SCAN Suspicious inbound to mySQL port 3306 [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 203.0.113.7:51234 -> 192.0.2.1:3306'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2001219:20] ET SCAN Potential SSH Scan [**] [Classification: Detection of a Network Scan] [Priority: 3] {TCP} 203.0.113.7:51234 -> 192.0.2.1:22'
+    benign:
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2210044:2] SURICATA STREAM Packet with invalid timestamp [**] [Classification: Generic Protocol Command Decode] [Priority: 3] {TCP} 203.0.113.7:51234 -> 192.0.2.1:80'
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2014726:2] ET POLICY Outdated program [**] [Classification: Potential Corporate Privacy Violation] [Priority: 1] {TCP} 10.0.0.5:51234 -> 203.0.113.7:443'
+---
+title: One address trying one attack after another
+id: 90d4c2f6-7b1e-4a58-83c0-6f9e5a1d2b07
+status: stable
+level: medium
+description: >-
+  Suricata or Snort knew 5 different attacks or searches from one address
+  within 10 minutes. That is a program looking for anything that is open.
+  Block the address: what it tries next may be something no signature knows.
+tags: [attack.reconnaissance, attack.t1595.002]
+falsepositives:
+  - Your own vulnerability scanner
+  - A computer that asks for many others, such as a resolver, a proxy or a VPN
+correlation:
+  type: value_count
+  rules: [sensor_noticed]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: rule.id
+    gte: 5
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [Drop] [**] [1:201093{n}:3] ET SCAN Suspicious inbound to a database [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 203.0.113.7:51234 -> 192.0.2.1:3306'
+        repeat: 5
+        every: 1m
+    benign:
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:2010937:3] ET SCAN Suspicious inbound to mySQL port 3306 [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 203.0.113.7:51234 -> 192.0.2.1:3306'
+        repeat: 50
+        every: 10s
+      - source: file
+        message: '01/01/2027-10:59:59.069999  [**] [1:201093{n}:3] ET SCAN Suspicious inbound to a database [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 203.0.113.{n}:51234 -> 192.0.2.1:3306'
+        repeat: 9
+        every: 1m
+---
+title: Address that attacked over the network logged in over SSH
+id: c7e1a5b8-0d92-4f6b-b3a4-29f8d6e07c08
+status: stable
+level: critical
+description: >-
+  An address from which a network sensor saw a serious attack later logged in
+  to a server over SSH. Neither log shows this alone. Treat the account as
+  stolen, and look at what it did since.
+tags: [attack.initial-access, attack.lateral-movement, attack.t1078, attack.t1190, attack.t1021.004]
+falsepositives:
+  - Somebody you asked to look for weaknesses
+  - An office or a VPN where many people share one address
+correlation:
+  type: temporal_ordered
+  rules: [sensor_attack, ssh_login]
+  group-by: [source.ip]
+  timespan: 1d
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: file
+            message: '01/01/2027-10:59:59.069999  [Drop] [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} 2001:0db8:0000:0000:0000:0000:0000:0007:51235 -> 2001:0db8:0000:0000:0000:0000:0000:0001:80'
+            every: 2h
+          - source: sshd
+            message: Accepted password for deploy from 2001:db8::7 port 5999 ssh2
+    benign:
+      - events:
+          - source: file
+            message: '01/01/2027-10:59:59.069999  [**] [1:2034567:2] ET EXPLOIT Log4j jndi in the URI [**] [Classification: Attempted Administrator Privilege Gain] [Priority: 1] {TCP} 203.0.113.7:51234 -> 192.0.2.1:80'
+          - source: sshd
+            message: Accepted password for deploy from 198.51.100.4 port 5999 ssh2
+      - events:
+          - source: file
+            message: '01/01/2027-10:59:59.069999  [**] [1:2010937:3] ET SCAN Suspicious inbound to mySQL port 3306 [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 203.0.113.7:51234 -> 192.0.2.1:3306'
+          - source: sshd
+            message: Accepted password for deploy from 203.0.113.7 port 5999 ssh2
+---
+title: Address that attacked over the network signed in to Windows
+id: 28f6b0d3-9e5a-4c17-a8d2-b04c7f3e1a09
+status: stable
+level: critical
+description: >-
+  An address from which a network sensor saw a serious attack later signed in
+  to a Windows computer. Neither log shows this alone. Treat the account as
+  stolen, and look at what it did since.
+tags: [attack.initial-access, attack.lateral-movement, attack.t1078, attack.t1190, attack.t1021]
+falsepositives:
+  - Somebody you asked to look for weaknesses
+  - An office or a VPN where many people share one address
+correlation:
+  type: temporal_ordered
+  rules: [sensor_attack, windows_login]
+  group-by: [source.ip]
+  timespan: 1d
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: file
+            message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":51234,"dest_ip":"10.0.0.9","dest_port":445,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2024218,"rev":4,"signature":"ET EXPLOIT Possible ETERNALBLUE MS17-010 Echo Response","category":"Attempted Administrator Privilege Gain","severity":1}}'
+            every: 1h
+          - windows: {Channel: Security, EventID: 4624, TargetUserName: bob, LogonType: 3, IpAddress: 10.0.0.5}
+    benign:
+      - events:
+          - source: file
+            message: '{"timestamp":"2027-01-01T10:59:59.069999+0000","event_type":"alert","src_ip":"10.0.0.5","src_port":51234,"dest_ip":"10.0.0.9","dest_port":445,"proto":"TCP","alert":{"action":"allowed","gid":1,"signature_id":2024218,"rev":4,"signature":"ET EXPLOIT Possible ETERNALBLUE MS17-010 Echo Response","category":"Attempted Administrator Privilege Gain","severity":1}}'
+          - windows: {Channel: Security, EventID: 4624, TargetUserName: bob, LogonType: 3, IpAddress: 10.0.0.6}

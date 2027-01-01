@@ -572,10 +572,17 @@ const DEVICES: &[(&[&str], &[&str])] = &[
     (&["cef"], &[decode::CEF]),
 ];
 
-/// The sources of `product` if that is a device. Of its services only
-/// Cisco's are told apart: one line of any other holds all there is.
+/// The same of what listens on a network and knows attacks in it.
+const SENSORS: &[(&[&str], &[&str])] = &[
+    (&["suricata"], &[decode::SURICATA]),
+    (&["snort"], &[decode::SNORT]),
+];
+
+/// The sources of `product` if that is a device or a sensor. Of its services
+/// only Cisco's are told apart: one line of any other holds all there is.
 fn devices(product: &str, service: &str) -> Option<Vec<&'static str>> {
-    let (_, sources) = DEVICES.iter().find(|(names, _)| names.contains(&product))?;
+    let mut all = DEVICES.iter().chain(SENSORS);
+    let (_, sources) = all.find(|(names, _)| names.contains(&product))?;
     Some(match (product, service) {
         ("cisco", "asa" | "pix" | "ftd") => vec![decode::ASA],
         ("cisco", "ios" | "bgp" | "ldp") => vec![decode::IOS],
@@ -586,6 +593,12 @@ fn devices(product: &str, service: &str) -> Option<Vec<&'static str>> {
 /// A firewall let it through, or did not.
 fn passed_or_not() -> Expr {
     is(ecs::EVENT_TYPE, &["allowed", "denied"])
+}
+
+/// What any of `makers` wrote.
+fn from_any(makers: &[(&[&str], &[&str])]) -> Expr {
+    let all = makers.iter().flat_map(|(_, sources)| *sources);
+    source_is(&all.copied().collect::<Vec<_>>())
 }
 
 /// The `logsource`, as tests on what wrote the event.
@@ -668,12 +681,11 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             starts(ecs::FILE_PATH, &["/"]),
         ]),
         "webserver" => tests.push(source_is(&[decode::WEB_ACCESS])),
-        "firewall" => tests.push(passed_or_not()),
-        // Wardeon's own: a device of any maker.
-        "network_device" => {
-            let all = DEVICES.iter().flat_map(|(_, sources)| *sources);
-            tests.push(source_is(&all.copied().collect::<Vec<_>>()));
-        }
+        // What a sensor lets through, a firewall behind it may still stop.
+        "firewall" => tests.extend([passed_or_not(), Expr::Not(Box::new(from_any(SENSORS)))]),
+        // Wardeon's own: a device of any maker, and a sensor of any.
+        "network_device" => tests.push(from_any(DEVICES)),
+        "network_sensor" => tests.push(from_any(SENSORS)),
         other => {
             return err(
                 l.line,

@@ -41,6 +41,8 @@ pub const URL_PATH: &str = "url.path";
 pub const RULE_ID: &str = "rule.id";
 /// The name of that rule.
 pub const RULE_NAME: &str = "rule.name";
+/// What kind of thing that rule finds, in the words of whoever wrote it.
+pub const RULE_CATEGORY: &str = "rule.category";
 /// What a device found in what passed it: an attack or a virus, by name.
 pub const THREAT_NAME: &str = "threat.name";
 /// A file by its name alone.
