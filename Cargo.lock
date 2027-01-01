@@ -685,6 +685,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "wardeon-core",
+ "wardeon-update",
 ]
 
 [[package]]
@@ -715,6 +716,14 @@ dependencies = [
  "talus",
  "wardeon-core",
  "wardeon-detect",
+ "wardeon-update",
+]
+
+[[package]]
+name = "wardeon-update"
+version = "0.0.1"
+dependencies = [
+ "aws-lc-rs",
 ]
 
 [[package]]

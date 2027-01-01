@@ -7,10 +7,13 @@
 #
 # The packages ask for the C library of the machine they are built on or a
 # later one, so build them on the oldest system they are for.
+#
+# For a build that is not a release: WARDEON_VERSION gives it another version,
+# and WARDEON_RELEASE_KEYS names a file with the keys it believes updates from.
 set -eu
 cd "$(dirname "$0")/.."
 
-version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+version=${WARDEON_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)}
 arch=$(dpkg --print-architecture)
 out=target/debian
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
@@ -28,7 +31,9 @@ package() {
     rm -rf "$root"
     install -d -m 755 "$root/DEBIAN" "$root/etc/wardeon"
     install -D -m 755 -s "target/release/$name" "$root/usr/bin/$name"
-    install -D -m 644 "$from/$name.service" "$root/usr/lib/systemd/system/$name.service"
+    for unit in "$name.service" "$name-update.path" "$name-update.service"; do
+        install -D -m 644 "$from/$unit" "$root/usr/lib/systemd/system/$unit"
+    done
     install -D -m 644 "$from/sysusers.conf" "$root/usr/lib/sysusers.d/$name.conf"
     install -D -m 644 LICENSE "$root/usr/share/doc/$name/copyright"
     # Only root reads it: the agent's holds its key.

@@ -115,7 +115,7 @@ impl HubService for Api {
         let problem = s.problem();
         let infos = s.rules.infos().iter();
         Ok(GetStatusResponse {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: wardeon_core::VERSION.to_owned(),
             healthy: problem.is_none(),
             workers: count(s.settings.workers),
             events_received: c.events.load(Relaxed),

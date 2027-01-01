@@ -9,6 +9,10 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use wardeon_update::command;
+
+use crate::update::{self, Mode};
+
 /// Loopback by default: nothing is exposed until an operator chooses to.
 const DEFAULT_LISTEN: &str = "127.0.0.1:7880";
 const DEFAULT_DATA: &str = "/var/lib/wardeon";
@@ -35,6 +39,9 @@ const DEFAULT_CONNECTIONS: u64 = 500;
 const CONNECTIONS: RangeInclusive<u64> = 50..=100_000;
 const DEFAULT_CONNECTIONS_EACH: u64 = 100;
 const CONNECTIONS_EACH: RangeInclusive<u64> = 10..=100_000;
+
+/// The newest release and its files, whatever its number.
+const DEFAULT_UPDATES_FROM: &str = "https://github.com/gsoultan/wardeon/releases/latest/download";
 
 /// What the hub speaks TLS with, both in PEM.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +76,16 @@ pub struct Settings {
     /// `WARDEON_HUB_CONNECTIONS_EACH`: the most of them from one address
     /// other than this host's own.
     pub connections_each: usize,
+    /// `WARDEON_HUB_UPDATES`: whether it looks for releases, and installs
+    /// them.
+    pub updates: Mode,
+    /// `WARDEON_HUB_UPDATES_FROM`: where they are published.
+    pub updates_from: String,
+    /// `WARDEON_UPDATE_DIR`: where the service looks that installs them. Set
+    /// by the unit in the package, which comes with that service.
+    pub update_dir: Option<PathBuf>,
+    /// `WARDEON_UPDATE_REPORT`: where that service says what came of it.
+    pub update_report: PathBuf,
 }
 
 impl Settings {
@@ -120,6 +137,26 @@ impl Settings {
                 ));
             }
         };
+        let updates = match file("WARDEON_HUB_UPDATES").as_deref().map(str::trim) {
+            None | Some("tell") => Mode::Tell,
+            Some("off") => Mode::Off,
+            Some("install") => Mode::Install,
+            Some(v) => {
+                let why = format!("WARDEON_HUB_UPDATES must be off, tell or install, got {v:?}");
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+            }
+        };
+        let from = file("WARDEON_HUB_UPDATES_FROM");
+        let updates_from = from.as_deref().map_or(DEFAULT_UPDATES_FROM, str::trim);
+        if !["https://", "http://"]
+            .iter()
+            .any(|s| updates_from.starts_with(s))
+        {
+            let why = format!(
+                "WARDEON_HUB_UPDATES_FROM must begin with https:// or http://, got {updates_from:?}"
+            );
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
         Ok(Settings {
             listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
             workers: usize::try_from(workers).unwrap_or(1),
@@ -130,6 +167,11 @@ impl Settings {
             tls,
             connections: usize::try_from(all).unwrap_or(usize::MAX),
             connections_each: usize::try_from(each).unwrap_or(usize::MAX),
+            updates,
+            updates_from: updates_from.trim_end_matches('/').to_owned(),
+            update_dir: file(command::FOLDER).map(PathBuf::from),
+            update_report: file("WARDEON_UPDATE_REPORT")
+                .map_or_else(|| command::report_of(update::HUB), PathBuf::from),
         })
     }
 }

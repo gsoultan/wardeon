@@ -10,6 +10,8 @@ After=network.target systemd-journald.service
 Type=notify
 ExecStart=/usr/bin/wardeon-agent
 EnvironmentFile=-/etc/wardeon/agent.env
+# Where wardeon-agent-update takes a new version from.
+Environment=WARDEON_UPDATE_DIR=/var/lib/wardeon-agent/update
 User=wardeon-agent
 Group=wardeon-agent
 StateDirectory=wardeon-agent

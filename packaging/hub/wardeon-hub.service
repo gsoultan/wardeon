@@ -10,6 +10,8 @@ After=network.target
 Type=notify
 ExecStart=/usr/bin/wardeon-hub
 EnvironmentFile=-/etc/wardeon/hub.env
+# Where wardeon-hub-update takes a new version from.
+Environment=WARDEON_UPDATE_DIR=/var/lib/wardeon/update
 User=wardeon
 Group=wardeon
 StateDirectory=wardeon

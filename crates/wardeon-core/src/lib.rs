@@ -24,3 +24,10 @@ pub mod wire;
 
 pub use event::{Event, Limits, Push};
 pub use severity::Severity;
+
+/// This build's version, such as `0.1.0`. `WARDEON_VERSION` replaces it when
+/// a package is built only to be updated to in a test.
+pub const VERSION: &str = match option_env!("WARDEON_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};

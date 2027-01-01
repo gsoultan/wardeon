@@ -30,6 +30,8 @@ mod state;
 mod testing;
 #[cfg(test)]
 mod tests;
+mod update;
+mod update_api;
 
 use std::io;
 use std::net::ToSocketAddrs as _;
@@ -49,8 +51,11 @@ pub use config::{Settings, TlsFiles};
 use door::Door;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, HubServiceServer,
+    PackageServiceServer, UpdateServiceServer,
 };
 use state::Shared;
+pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
+use wardeon_update::Keys;
 
 /// The code `build.rs` generates from `proto/`. Generated, so the
 /// workspace's documentation and style lints do not apply to it.
@@ -99,11 +104,12 @@ fn config() -> Config {
 /// hub ran.
 pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
     let access = Arc::new(Access::open(&settings.data)?);
-    run(settings, access, shutdown)
+    run(settings, access, Keys::built_in(), shutdown)
 }
 
-/// The hub in `settings`, for those `access` knows.
-fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Result<()> {
+/// The hub in `settings`, for those `access` knows, which believes releases
+/// that `keys` signed.
+fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) -> io::Result<()> {
     // TalusDB reads and compacts on this pool. One thread, so a long search
     // or a compaction leaves the other core to the gateway. Fails only if
     // the pool is already set, as in the second of two tests.
@@ -133,10 +139,16 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
     if !access.has_accounts() {
         eprintln!("wardeon-hub: nobody can sign in yet; run `wardeon-hub account add NAME`");
     }
-    let (ingest, taker) = ingest::start(Arc::clone(&shared), Arc::clone(&access), door, shutdown)?;
+    let (ingest, taker) = ingest::start(
+        Arc::clone(&shared),
+        Arc::clone(&access),
+        door,
+        keys,
+        shutdown,
+    )?;
     eprintln!(
         "wardeon-hub {} listening on {listen} with {workers} worker(s), {} rules and {} events in {}",
-        env!("CARGO_PKG_VERSION"),
+        wardeon_core::VERSION,
         shared.rules.running(),
         shared.events.stats().file_rows + shared.events.stats().memory_rows,
         shared.settings.data.display(),
@@ -158,6 +170,8 @@ fn run(settings: Settings, access: Arc<Access>, shutdown: Shutdown) -> io::Resul
             .add_service(Guard::new(DetectionServiceServer(api.clone()), &access))
             .add_service(Guard::new(AgentServiceServer(api.clone()), &access))
             .add_service(Guard::new(AccessServiceServer(api.clone()), &access))
+            .add_service(Guard::new(UpdateServiceServer(api.clone()), &access))
+            .add_service(Guard::new(PackageServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain)
     });

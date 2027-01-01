@@ -22,6 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "../../proto/wardeon/v1/detection.proto",
             "../../proto/wardeon/v1/hub.proto",
             "../../proto/wardeon/v1/ingest.proto",
+            "../../proto/wardeon/v1/update.proto",
         ])?;
     console()
 }

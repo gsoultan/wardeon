@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 use wardeon_agent::integrity::Scope;
 use wardeon_agent::tail::Start;
+use wardeon_agent::update::AGENT;
+use wardeon_update::command;
 
 /// Most files one agent follows. Each costs one 64 KiB buffer and two
 /// system calls a poll.
@@ -42,6 +44,11 @@ pub struct Config {
     pub integrity: Option<Scope>,
     /// Where what they were like is saved; `None` to save nothing.
     pub baseline: Option<PathBuf>,
+    /// Where the service looks that installs new versions. Set by the unit
+    /// in the package, which comes with that service.
+    pub updates: Option<PathBuf>,
+    /// Where it says what came of one.
+    pub report: PathBuf,
 }
 
 /// What is checked unless the settings say otherwise: how the host is set
@@ -218,6 +225,9 @@ impl Config {
             state,
             integrity: checks.then_some(integrity),
             baseline,
+            updates: get(command::FOLDER).map(PathBuf::from),
+            report: get("WARDEON_UPDATE_REPORT")
+                .map_or_else(|| command::report_of(AGENT), PathBuf::from),
         })
     }
 }

@@ -534,6 +534,132 @@ wardeon:
       - source: not-wardeon
         fields: {event.action: connections-used-up, source.ip: 203.0.113.7}
 ---
+title: A new version of Wardeon is out
+id: c626bc5e-4834-462d-bd00-c9c62167c737
+status: stable
+level: low
+description: >-
+  A release is out that is later than this hub. Install it on the console's
+  Updates page, or with `wardeon-hub update`. Said once for each version, and
+  not at all when the hub installs releases by itself and that goes well.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: update-available
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'Wardeon 0.2.0 is out, and this hub is 0.1.0'
+        fields: {event.action: update-available}
+    benign:
+      - source: wardeon.hub
+        message: 'The hub was updated from 0.1.0 to 0.2.0'
+        fields: {event.action: hub-updated}
+      - source: not-wardeon
+        message: 'Wardeon 0.2.0 is out, and this hub is 0.1.0'
+        fields: {event.action: update-available}
+---
+title: Update of the hub was undone
+id: dd365a56-77aa-4de6-bfa5-dacf07a7b7ab
+status: stable
+level: high
+description: >-
+  A new version of the hub was installed and did not work on this host, so the
+  one before was put back. If that failed as well, the message says so, and a
+  package has to be installed by hand. The hub does not try the same version
+  again by itself.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: update-undone
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'The update of the hub to 0.2.0 was undone, and it is 0.1.0 again: it did not stay up'
+        fields: {event.action: update-undone}
+    benign:
+      - source: wardeon.hub
+        message: 'The hub was updated from 0.1.0 to 0.2.0'
+        fields: {event.action: hub-updated}
+      - source: not-wardeon
+        message: 'The update of the hub to 0.2.0 was undone'
+        fields: {event.action: update-undone}
+---
+title: Release that is not Wardeon's was refused
+id: 59f4b8db-35fe-48c6-93ae-1979d48f14df
+status: stable
+level: high
+description: >-
+  What was published as a release of Wardeon, or was about to be installed,
+  did not have the right signature or was changed after it was signed, so
+  nothing was installed. Somebody between here and there, or on this host, may
+  have tried to run a program of their own as Wardeon.
+tags: [attack.initial-access, attack.t1195.002]
+falsepositives:
+  - A mirror, or a proxy that answers with a page of its own
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [release-refused, update-refused]
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'What https://mirror.example has for a release of Wardeon was refused: it is not signed with a key of Wardeon''s'
+        fields: {event.action: release-refused}
+      - source: wardeon.hub
+        message: 'The hub was not updated: wardeon-hub_0.2.0_amd64.deb is not what was signed'
+        fields: {event.action: update-refused}
+    benign:
+      - source: wardeon.hub
+        message: 'Wardeon 0.2.0 is out, and this hub is 0.1.0'
+        fields: {event.action: update-available}
+      - source: not-wardeon
+        message: 'The hub was not updated'
+        fields: {event.action: update-refused}
+---
+title: Agent could not be updated
+id: ddf1c467-01b9-4e98-8b86-ea060fb8e037
+status: stable
+level: medium
+description: >-
+  An agent was asked to go to the hub's version and did not come back with it.
+  The message says why, if the agent could. It runs its old version if it
+  calls at all. Once more than one agent in ten fails, no further agent is
+  asked until an administrator says so.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: agent-update-failed
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'The agent web-01 was not updated from 0.1.0 to 0.2.0: it did not stay up'
+        fields: {event.action: agent-update-failed, host.name: web-01}
+    benign:
+      - source: wardeon.hub
+        message: 'The agent web-01 was updated from 0.1.0 to 0.2.0'
+        fields: {event.action: agent-updated, host.name: web-01}
+      - source: not-wardeon
+        message: 'The agent web-01 was not updated'
+        fields: {event.action: agent-update-failed, host.name: web-01}
+---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100
 status: stable
