@@ -74,7 +74,7 @@ password so.
 
 ## Consequences
 
-- Windows is to come, with the same messages.
+- Windows tells the same with the same messages (ADR 0021).
 - Packages of snap, flatpak, pip and npm are not seen, nor what is in containers.
   Accounts of a directory (LDAP, SSSD) are not either: they are not in the files.
 - A hub that is older does not know the call. The agent then waits until a newer one

@@ -7,6 +7,7 @@
 
 use std::net::{TcpListener, UdpSocket};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use kinetio_http::protobuf::Message;
@@ -194,6 +195,13 @@ impl Drop for Key {
     }
 }
 
+/// The registry is one for all tests, and a change that one makes is a change that
+/// the other sees: only one of them at a time.
+fn alone() -> MutexGuard<'static, ()> {
+    static REGISTRY: Mutex<()> = Mutex::new(());
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn me() -> String {
     let me = Running::open(std::process::id()).unwrap();
     me.owner().unwrap().to_string()
@@ -286,6 +294,7 @@ fn this_host_is_found_as_it_is() {
 
 #[test]
 fn a_program_that_comes_and_goes_is_told_once_it_is_settled() {
+    let _alone = alone();
     let id = format!("wardeon-test-{}", std::process::id());
     let path = format!(r"HKU\{}\{}\{id}", me(), packages::UNINSTALL);
     if is_wine() {
@@ -323,6 +332,7 @@ fn a_program_that_comes_and_goes_is_told_once_it_is_settled() {
 
 #[test]
 fn what_somebody_has_who_signed_out_is_still_there() {
+    let _alone = alone();
     let dir = std::env::temp_dir().join(format!("wardeon-people-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let saved = dir.join("programs");

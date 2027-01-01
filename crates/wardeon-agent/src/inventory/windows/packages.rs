@@ -26,8 +26,8 @@ const MAX_PACKAGES: usize = 10_000;
 const MAX_PEOPLE: usize = 1_000;
 /// The most programs of one of them, who can write what they like there.
 const MAX_THEIRS: usize = 500;
-/// The most letters of one text. No name is as long as this.
-const MAX_TEXT: usize = 512;
+/// The most bytes of one text, which is what the hub keeps of it.
+const MAX_TEXT: usize = 256;
 /// The most keys looked through for updates. A server that is ten years old
 /// has twenty thousand.
 const MAX_UPDATES: usize = 100_000;
@@ -200,6 +200,12 @@ fn stamp_of(room: &mut Room, id: &str) -> io::Result<Option<u64>> {
     Ok(Some(hasher.finish()))
 }
 
+/// As much of `text` as is kept.
+fn cut(text: &str) -> &str {
+    let end = (0..=MAX_TEXT).rfind(|i| text.is_char_boundary(*i));
+    text.get(..end.unwrap_or(0)).unwrap_or(text)
+}
+
 /// When something was installed that says `20240315`.
 fn day(text: &str) -> Option<i64> {
     let (year, rest) = text.trim().split_at_checked(4)?;
@@ -219,7 +225,7 @@ fn programs(room: &mut Room, root: &str, most: usize) -> io::Result<Vec<Program>
             };
             let mut text = |name| {
                 let text = key.text(room, name).unwrap_or_default();
-                text.trim().chars().take(MAX_TEXT).collect::<String>()
+                cut(text.trim()).to_owned()
             };
             let name = text("DisplayName");
             if name.is_empty() {
@@ -560,6 +566,15 @@ pub mod tests {
         ] {
             assert_eq!(of(none), None, "{none}");
         }
+    }
+
+    #[test]
+    fn nobody_makes_the_agent_keep_more_than_a_name() {
+        assert_eq!(cut("7-Zip"), "7-Zip");
+        assert_eq!(cut(""), "");
+        assert_eq!(cut(&"a".repeat(300)).len(), MAX_TEXT);
+        // 3 bytes each, of which the last would be cut in two.
+        assert_eq!(cut(&"€".repeat(300)).len(), MAX_TEXT - 1);
     }
 
     #[test]
