@@ -4,11 +4,11 @@
 //! A hub for the agent's tests, that only takes note of what it gets.
 
 // Each test uses what it needs of it.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used)]
 
 use std::net::TcpStream;
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,91 @@ pub const LONG: Duration = Duration::from_secs(20);
 struct PushResponse {
     #[proto(1)]
     accepted: u32,
+    #[proto(3)]
+    update: bool,
+}
+
+#[derive(Message, Default)]
+struct GetOfferRequest {
+    #[proto(2)]
+    attempt: u64,
+    #[proto(3)]
+    problem: String,
+}
+
+#[derive(Message, Default)]
+struct GetOfferResponse {
+    #[proto(1)]
+    attempt: u64,
+    #[proto(2)]
+    release: Vec<u8>,
+    #[proto(3)]
+    signature: Vec<u8>,
+}
+
+#[derive(Message, Default)]
+struct ReadPackageRequest {
+    #[proto(3)]
+    offset: u64,
+}
+
+#[derive(Message, Default)]
+struct ReadPackageResponse {
+    #[proto(1)]
+    data: Vec<u8>,
+}
+
+/// A version that the hub has for agents, and what it heard of it.
+#[derive(Default)]
+pub struct Offer {
+    /// 0 for none.
+    pub attempt: u64,
+    pub version: String,
+    /// The release and its signature.
+    pub signed: (Vec<u8>, Vec<u8>),
+    pub package: Vec<u8>,
+    /// Why it was not taken.
+    pub problem: Option<String>,
+    /// Who sent something last: its key, and the program with its version.
+    pub heard: String,
+}
+
+/// The same, for the hub and the test.
+pub type Offers = Arc<Mutex<Offer>>;
+
+#[derive(Clone, Default)]
+struct Packages(Offers);
+
+impl GrpcService for Packages {
+    const NAME: &'static str = "wardeon.v1.PackageService";
+
+    async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
+        if method == "GetOffer" {
+            return call
+                .unary(async |req: GetOfferRequest| {
+                    let mut offer = self.0.lock().unwrap();
+                    if req.attempt == offer.attempt && !req.problem.is_empty() {
+                        offer.problem = Some(req.problem);
+                        offer.attempt = 0;
+                    }
+                    let (release, signature) = offer.signed.clone();
+                    Ok(GetOfferResponse {
+                        attempt: offer.attempt,
+                        release,
+                        signature,
+                    })
+                })
+                .await;
+        }
+        call.unary(async |req: ReadPackageRequest| {
+            let from = usize::try_from(req.offset).unwrap();
+            let offer = self.0.lock().unwrap();
+            let rest = offer.package.get(from..).unwrap_or_default();
+            let data = rest.get(..256 * 1024).unwrap_or(rest).to_vec();
+            Ok(ReadPackageResponse { data })
+        })
+        .await
+    }
 }
 
 /// What a test gets of what an agent sends.
@@ -38,6 +123,7 @@ struct Ingest {
     to: Sender<(Instant, String)>,
     /// Each as it is.
     whole: Option<Sender<Event>>,
+    offers: Offers,
 }
 
 impl GrpcService for Ingest {
@@ -60,8 +146,12 @@ impl GrpcService for Ingest {
                     let _ = whole.send(e.clone());
                 }
             }
+            let mut offer = self.offers.lock().unwrap();
+            offer.heard.clone_from(&who);
+            let has = who.contains(&format!("wardeon-agent/{} ", offer.version));
             Ok(PushResponse {
                 accepted: batch.len(),
+                update: offer.attempt != 0 && !has,
             })
         })
         .await
@@ -80,15 +170,30 @@ impl Hub {
     }
 
     pub fn with(addr: &str, to: &Sender<(Instant, String)>, tls: Option<ServerConfig>) -> Hub {
-        let to = to.clone();
-        Hub::taking(addr, Ingest { to, whole: None }, tls)
+        let ingest = Ingest {
+            to: to.clone(),
+            whole: None,
+            offers: Offers::default(),
+        };
+        Hub::taking(addr, ingest, tls)
+    }
+
+    /// One that has a version for agents to update to.
+    pub fn offering(addr: &str, to: &Sender<(Instant, String)>, offers: &Offers) -> Hub {
+        let ingest = Ingest {
+            to: to.clone(),
+            whole: None,
+            offers: Arc::clone(offers),
+        };
+        Hub::taking(addr, ingest, None)
     }
 
     /// One that gives each event as it is.
     pub fn watching(addr: &str, to: &Sender<Event>) -> Hub {
         let whole = Some(to.clone());
         let (to, _) = channel();
-        Hub::taking(addr, Ingest { to, whole }, None)
+        let offers = Offers::default();
+        Hub::taking(addr, Ingest { to, whole, offers }, None)
     }
 
     fn taking(addr: &str, ingest: Ingest, tls: Option<ServerConfig>) -> Hub {
@@ -97,7 +202,8 @@ impl Hub {
         let thread = std::thread::spawn(move || {
             let serve = async {
                 let on = TcpListener::bind(at.as_str())?;
-                let routes = Routes::new().add_service(ingest);
+                let packages = Packages(Arc::clone(&ingest.offers));
+                let routes = Routes::new().add_service(ingest).add_service(packages);
                 let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
                 let server = match tls {
                     Some(tls) => server.listen_tls(on, Arc::new(tls)),

@@ -18,9 +18,10 @@ use windows_sys::Win32::Foundation::{
     HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WOW64_64KEY, REG_NOTIFY_CHANGE_LAST_SET,
-    REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_THREAD_AGNOSTIC, RegCloseKey, RegEnumKeyExW, RegEnumValueW,
-    RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ,
+    REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_THREAD_AGNOSTIC, REG_SZ,
+    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
+    RegQueryValueExW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects,
@@ -56,6 +57,60 @@ pub fn is_gone(e: &io::Error) -> bool {
     [ERROR_FILE_NOT_FOUND, ERROR_KEY_DELETED]
         .iter()
         .any(|code| e.raw_os_error() == Some(code.cast_signed()))
+}
+
+/// Where a key at `path` is looked for, and by which name.
+fn part(path: &str) -> io::Result<(HKEY, &str)> {
+    let (root, below) = path.split_once('\\').unwrap_or((path, ""));
+    match root {
+        "HKLM" => Ok((HKEY_LOCAL_MACHINE, below)),
+        "HKU" => Ok((HKEY_USERS, below)),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+/// The text in the value `name` of the key at `path`, with the names of
+/// variables as they are written.
+///
+/// # Errors
+/// If there is none, or it cannot be read.
+pub fn text(path: &str, name: &str) -> io::Result<String> {
+    let mut room = Room::default();
+    let data = Key::open(path)?.value(&mut room, name)?;
+    if ![REG_SZ, REG_EXPAND_SZ].contains(&data.kind) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let (letters, _) = data.bytes.as_chunks::<2>();
+    let letters: Vec<u16> = letters.iter().map(|b| u16::from_le_bytes(*b)).collect();
+    let text = String::from_utf16_lossy(&letters);
+    Ok(text.trim_end_matches('\0').to_owned())
+}
+
+/// Puts `text` in the value `name` of the key at `path`, which is there
+/// already.
+///
+/// # Errors
+/// If there is none, or it may not be changed.
+pub fn set_text(path: &str, name: &str, text: &str) -> io::Result<()> {
+    // Otherwise Windows would make one.
+    drop(Key::open(path)?);
+    let (root, below) = part(path)?;
+    let (mut key, mut value, mut data) = (Vec::new(), Vec::new(), Vec::new());
+    widen(below, &mut key)?;
+    widen(name, &mut value)?;
+    widen(text, &mut data)?;
+    let size = u32::try_from(size_of_val(data.as_slice())).unwrap_or(0);
+    // SAFETY: each text has a 0 at its end, and `data` has `size` bytes.
+    check(unsafe {
+        RegSetKeyValueW(
+            root,
+            key.as_ptr(),
+            value.as_ptr(),
+            REG_SZ,
+            data.as_ptr().cast(),
+            size,
+        )
+    })
 }
 
 /// The room in which keys and values are read. One for all of them, so that
@@ -113,12 +168,7 @@ impl Key {
     }
 
     fn open_in(room: &mut Vec<u16>, path: &str) -> io::Result<Key> {
-        let (root, below) = path.split_once('\\').unwrap_or((path, ""));
-        let root = match root {
-            "HKLM" => HKEY_LOCAL_MACHINE,
-            "HKU" => HKEY_USERS,
-            _ => return Err(io::ErrorKind::InvalidInput.into()),
-        };
+        let (root, below) = part(path)?;
         widen(below, room)?;
         let mut key = null_mut();
         let how = KEY_READ | KEY_WOW64_64KEY;
@@ -542,6 +592,21 @@ mod tests {
         fn drop(&mut self) {
             self.reg("delete", "", &[]);
         }
+    }
+
+    #[test]
+    fn text_is_put_in_a_value_of_a_key_that_is_there() {
+        let mine = Mine::new("text");
+        let at = format!(r"HKU\.DEFAULT\{}", mine.0);
+        mine.reg("add", "", &["/v", "number", "/t", "REG_DWORD", "/d", "7"]);
+        for what in ["1.2.3", "é🦀", ""] {
+            set_text(&at, "version", what).unwrap();
+            assert_eq!(text(&at, "version").unwrap(), what);
+        }
+        assert!(is_gone(&text(&at, "other").unwrap_err()));
+        assert!(text(&at, "number").is_err());
+        assert!(set_text(&format!(r"{at}\none"), "version", "1").is_err());
+        assert!(mine.open(r"\none").is_err());
     }
 
     #[test]

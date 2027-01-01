@@ -9,14 +9,22 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::dpkg::Dpkg;
+use crate::Host;
 use crate::install::{Job, install, undo};
 use crate::release::{Keys, arch};
 use crate::report::{Outcome, Report};
 
-/// The folder of the service that installs. Everybody may read the reports
-/// in it, and nobody but root the packages.
-const STATE: &str = "/var/lib/wardeon-update";
+/// The folder of whoever installs. On Linux everybody may read the reports in
+/// it, and nobody but root the packages. On Windows all of it is for
+/// administrators, as what it is in.
+fn state() -> PathBuf {
+    if cfg!(windows) {
+        let data = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
+        Path::new(&data).join(r"Wardeon\update")
+    } else {
+        "/var/lib/wardeon-update".into()
+    }
+}
 
 /// How long to wait for another update of the same part. One takes seconds,
 /// unless it waits for another package manager.
@@ -30,7 +38,7 @@ pub const FOLDER: &str = "WARDEON_UPDATE_DIR";
 /// Where the report about `part`, such as `wardeon-hub`, is.
 #[must_use]
 pub fn report_of(part: &str) -> PathBuf {
-    Path::new(STATE).join(format!("{part}.report"))
+    state().join(format!("{part}.report"))
 }
 
 /// Installs the release of `part` that is in `from`, or without one puts
@@ -39,22 +47,23 @@ pub fn report_of(part: &str) -> PathBuf {
 /// # Errors
 /// If nothing came of it, or it went wrong. The report says so as well.
 pub fn apply(part: &str, from: Option<&Path>) -> io::Result<String> {
+    let (state, on) = (state(), Host::of(part)?);
     let job = Job {
         part,
         arch: arch(),
         from: from.unwrap_or(Path::new("")).to_owned(),
-        keep: Path::new(STATE).join(part),
+        keep: state.join(part),
         keys: Keys::built_in(),
     };
-    fs::create_dir_all(STATE)?;
+    fs::create_dir_all(&state)?;
     // The service and somebody at the keyboard may both be at it.
-    let _alone = alone(&Path::new(STATE).join(format!("{part}.lock")), BUSY)?;
+    let _alone = alone(&state.join(format!("{part}.lock")), BUSY)?;
     let path = report_of(part);
     let report = if from.is_some() {
-        install(&job, &Dpkg)
+        install(&job, &on)
     } else {
         // What cannot be written now is tried once more below.
-        undo(&job, &Dpkg, |r| drop(r.write(&path)))
+        undo(&job, &on, |r| drop(r.write(&path)))
     };
     report.write(&path)?;
     said(part, &report, from.is_none())

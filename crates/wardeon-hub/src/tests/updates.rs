@@ -10,7 +10,7 @@ use std::net::TcpListener;
 use std::sync::Mutex;
 
 use wardeon_update::testing::{Signer, release};
-use wardeon_update::{Keys, Outcome, RELEASE, Report, SIGNATURE, Signed, Version, arch};
+use wardeon_update::{File, Keys, Outcome, RELEASE, Report, SIGNATURE, Signed, Version, arch};
 
 use super::*;
 use crate::update::{AGENT, HUB, Updates};
@@ -57,7 +57,12 @@ impl Shop {
     fn publish(&self, version: &str, signer: &Signer) {
         let packages = [(HUB, b"the hub".as_slice()), (AGENT, &package())];
         let of = packages.map(|(part, bytes)| (part, arch(), bytes));
-        let text = release(version, &of).to_string();
+        let mut release = release(version, &of);
+        for (name, bytes) in windows(version) {
+            release.files.push(File::of(&name, bytes));
+            self.put(&name, bytes);
+        }
+        let text = release.to_string();
         self.put(RELEASE, text.as_bytes());
         self.put(SIGNATURE, signer.sign(&text).as_bytes());
         for (part, bytes) in packages {
@@ -98,6 +103,13 @@ fn file(part: &str, version: &str) -> String {
 fn agent(name: &str, version: &str) -> String {
     let client = format!("user-agent: wardeon-agent/{version} (linux amd64 deb)\r\n");
     bearer(name) + &client
+}
+
+/// What there is of `version` for Windows: the agent's program, and what
+/// installs it.
+fn windows(version: &str) -> [(String, &'static [u8]); 2] {
+    let name = |ending| format!("{AGENT}_{version}_amd64.{ending}");
+    [(name("exe"), b"program"), (name("msi"), b"installer")]
 }
 
 /// More than fits one answer.
@@ -486,6 +498,10 @@ fn agents_get_packages_of_the_hubs_version_that_are_whole() {
         assert_eq!(signed.release.version.to_string(), "0.0.1");
         let first = hub.part("web-01", &file(AGENT, "0.0.1"), 0).unwrap();
         assert!(package().starts_with(&first) && !first.is_empty());
+        // An agent on Windows gets its program. The installer is for people.
+        let [(program, bytes), (installer, _)] = windows("0.0.1");
+        assert_eq!(hub.part("web-01", &program, 0).unwrap(), bytes);
+        assert!(hub.part("web-01", &installer, 0).is_err());
     };
     let first = hub(&dir, &shop, "tell");
     first

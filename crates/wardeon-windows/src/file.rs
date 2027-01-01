@@ -30,14 +30,15 @@ use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, EqualSid, GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity,
     GetSecurityDescriptorLength, GetSecurityDescriptorOwner, GetTokenInformation, IsWellKnownSid,
     LookupAccountSidW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, SECURITY_QUALITY_OF_SERVICE, SecurityIdentification, SetFileSecurityW,
-    TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_QUALITY_OF_SERVICE, SecurityIdentification,
+    SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
+    WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-    FILE_BASIC_INFO, FILE_GENERIC_READ, FILE_ID_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
-    FileBasicInfo, FileIdInfo, FileStandardInfo, FindClose, FindFirstFileW,
+    CreateDirectoryW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_GENERIC_READ, FILE_ID_INFO, FILE_LIST_DIRECTORY,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
+    FileAttributeTagInfo, FileBasicInfo, FileIdInfo, FileStandardInfo, FindClose, FindFirstFileW,
     GetFileInformationByHandleEx, READ_CONTROL, SYNCHRONIZE, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
@@ -478,36 +479,68 @@ unsafe fn taken(at: *mut u16) -> String {
     text.to_string_lossy().into_owned()
 }
 
+/// Who owns something and who may do what with it, as Windows wants it.
+struct Descriptor(PSECURITY_DESCRIPTOR);
+
+impl Descriptor {
+    /// The one that `sddl` is the text of.
+    fn of(sddl: &str) -> io::Result<Descriptor> {
+        let sddl = wide(sddl)?;
+        let mut to: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: `sddl` has a 0 at its end, and Windows puts at `to` where it
+        // has put the descriptor.
+        check(unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut to,
+                null_mut(),
+            )
+        })?;
+        Ok(Descriptor(to))
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: Windows allocated it for us, and nobody uses it after this.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+/// Makes the folder `path`, which has the rights in `sddl` from the beginning,
+/// so that nobody else can put anything in it before it has.
+///
+/// # Errors
+/// If `sddl` is not one, or the folder cannot be made or is there already.
+pub fn create_dir(path: &Path, sddl: &str) -> io::Result<()> {
+    let (path, rights) = (wide(path)?, Descriptor::of(sddl)?);
+    let with = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: rights.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: `path` has a 0 at its end, and `with` leads to a whole
+    // descriptor.
+    check(unsafe { CreateDirectoryW(path.as_ptr(), &raw const with) })
+}
+
 /// Gives the file or folder at `path` the rights in `sddl`, and none from the
 /// folder it is in. If `sddl` names an owner (`O:`), it is theirs from then on.
 ///
 /// # Errors
 /// If `sddl` is not one, or this may not be done.
 pub fn set_rights(path: &Path, sddl: &str) -> io::Result<()> {
-    let (path, sddl) = (wide(path)?, wide(sddl)?);
-    let mut to: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: `sddl` has a 0 at its end, and Windows puts at `to` where it
-    // has put the descriptor.
-    check(unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &raw mut to,
-            null_mut(),
-        )
-    })?;
+    let (path, rights) = (wide(path)?, Descriptor::of(sddl)?);
     let mut what = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
     let (mut owner, mut default) = (null_mut(), 0);
-    // SAFETY: a whole descriptor is at `to`, and `owner` leads into it.
-    check(unsafe { GetSecurityDescriptorOwner(to, &raw mut owner, &raw mut default) })?;
+    // SAFETY: a whole descriptor is there, and `owner` leads into it.
+    check(unsafe { GetSecurityDescriptorOwner(rights.0, &raw mut owner, &raw mut default) })?;
     if !owner.is_null() {
         what |= OWNER_SECURITY_INFORMATION;
     }
-    // SAFETY: `path` has a 0 at its end and a whole descriptor is at `to`.
-    let done = check(unsafe { SetFileSecurityW(path.as_ptr(), what, to) });
-    // SAFETY: Windows allocated it for us, and nobody uses it after this.
-    unsafe { LocalFree(to) };
-    done
+    // SAFETY: `path` has a 0 at its end and a whole descriptor is there.
+    check(unsafe { SetFileSecurityW(path.as_ptr(), what, rights.0) })
 }
 
 /// What the last part of `path` is called on the disk, if that is something
@@ -627,6 +660,18 @@ mod tests {
         let wine = Path::new(r"C:\windows\system32\winecfg.exe").exists();
         assert_eq!(windows.is_trusted().unwrap(), wine);
         assert!(set_rights(&at, "anybody").is_err());
+        let made = dir.0.join("made");
+        create_dir(&made, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;FA;;;OW)").unwrap();
+        facts_at(&made, &mut after).unwrap();
+        let text = after.rights().unwrap().text;
+        assert!(
+            text.contains(";;;SY)") && !text.contains(";;;WD)"),
+            "{text}"
+        );
+        let again = create_dir(&made, "D:P").unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+        assert!(create_dir(&dir.0.join("none"), "anybody").is_err());
+        assert!(!dir.0.join("none").exists());
         assert_eq!(Security::default().rights(), None);
     }
 

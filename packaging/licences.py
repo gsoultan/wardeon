@@ -37,7 +37,7 @@ TEXT = re.compile(r"(?i)^(licen[cs]e|copying|copyright|notice|unlicen[cs]e)")
 
 
 def run(*command):
-    return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+    return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
 
 def allowed(licence):
@@ -83,8 +83,10 @@ def texts_of_crate(package):
 
 
 def crates(program):
-    # Both programs are built by one call of cargo, so asked about together.
-    tree = run("cargo", "tree", "--locked", "-p", "wardeon-hub", "-p", "wardeon-agent", "--edges", "normal",
+    # Both programs are built by one call of cargo, so asked about together,
+    # but on Windows there is only the agent.
+    programs = ["-p", "wardeon-agent"] if os.name == "nt" else ["-p", "wardeon-hub", "-p", "wardeon-agent"]
+    tree = run("cargo", "tree", "--locked", *programs, "--edges", "normal",
                "--prefix", "depth", "--no-dedupe", "--format", " {p}")
     wanted, inside = set(), False
     for line in filter(None, tree.splitlines()):
@@ -163,6 +165,8 @@ def console(parts):
 
 
 def main():
+    # Some of who holds a copyright has letters that Windows would not write.
+    sys.stdout.reconfigure(encoding="utf-8")
     program, *more = sys.argv[1:]
     groups = [("Rust crates", crates(program)), ("The Rust standard library", standard_library())]
     if more:

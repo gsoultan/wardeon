@@ -331,7 +331,7 @@ impl Config {
             baseline,
             registry: registry(checks, &get)?,
             registry_state,
-            updates: get(command::FOLDER).map(PathBuf::from),
+            updates: get(command::FOLDER).map_or_else(system::updates, |f| Some(f.into())),
             report: get("WARDEON_UPDATE_REPORT")
                 .map_or_else(|| command::report_of(AGENT), PathBuf::from),
         })

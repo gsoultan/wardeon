@@ -87,7 +87,8 @@ fn sign(dir: &Path, version: &str, needs: Option<&str>) -> io::Result<()> {
     };
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".deb") {
+        // Also the installer for Windows: people check it before they run it.
+        if [".deb", ".exe", ".msi"].iter().any(|e| name.ends_with(e)) {
             if !name.contains(&format!("_{version}_")) {
                 return Err(wrong(format!("{name} is not of {version}")));
             }

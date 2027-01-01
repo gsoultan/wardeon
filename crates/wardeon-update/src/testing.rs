@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 
-use crate::release::{File, Keys, Release, Version, hex};
+use crate::release::{ENDING, File, Keys, Release, Version, hex, unhex};
 
 /// Somebody who signs releases.
 pub struct Signer(Ed25519KeyPair);
@@ -19,6 +19,12 @@ impl Signer {
     /// One of 256.
     pub fn new(seed: u8) -> Signer {
         Signer(Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap())
+    }
+
+    /// The one with the key that `wardeon-release new-key` wrote to a file.
+    pub fn of(key: &str) -> Signer {
+        let seed = unhex::<32>(key.trim()).unwrap();
+        Signer(Ed25519KeyPair::from_seed_unchecked(&seed).unwrap())
     }
 
     /// The key that `release-keys.txt` would list.
@@ -41,7 +47,7 @@ impl Signer {
 /// in them.
 pub fn release(version: &str, packages: &[(&str, &str, &[u8])]) -> Release {
     let of = |(part, arch, bytes): &(&str, &str, &[u8])| {
-        File::of(&format!("{part}_{version}_{arch}.deb"), bytes)
+        File::of(&format!("{part}_{version}_{arch}{ENDING}"), bytes)
     };
     Release {
         version: Version::parse(version).unwrap(),

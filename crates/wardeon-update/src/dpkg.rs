@@ -27,6 +27,16 @@ const CONTROL: &str = "DEBIAN";
 /// A system with `dpkg` and `systemd`.
 pub struct Dpkg;
 
+impl Dpkg {
+    /// The one this host has, for a part that is installed there.
+    ///
+    /// # Errors
+    /// None: what is missing is found out when it is asked.
+    pub fn of(_: &str) -> io::Result<Dpkg> {
+        Ok(Dpkg)
+    }
+}
+
 /// Runs a program and gives what it printed.
 fn run(program: &str, args: &[&str]) -> io::Result<String> {
     let done = Command::new(program)
@@ -185,26 +195,14 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::copy(from, to).map(|_| ())
 }
 
-#[cfg(unix)]
 fn link(target: &PathBuf, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, to)
 }
 
-#[cfg(not(unix))]
-fn link(_: &PathBuf, _: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
-}
-
 /// `dpkg-deb` wants the folder of a package to be open to all.
-#[cfg(unix)]
 fn readable(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
-}
-
-#[cfg(not(unix))]
-fn readable(_: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

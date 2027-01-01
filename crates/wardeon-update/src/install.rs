@@ -16,8 +16,14 @@ use crate::ask::{Signed, empty, read};
 use crate::release::{Keys, Version};
 use crate::report::{Outcome, Report};
 
-/// The version before, as it was installed.
-const BEFORE: &str = "before.deb";
+/// The version before, as it was installed, and the one that is to take its
+/// place.
+const BEFORE: &str = if cfg!(windows) {
+    "before.exe"
+} else {
+    "before.deb"
+};
+const NEW: &str = if cfg!(windows) { "new.exe" } else { "new.deb" };
 
 /// What an update is of, and where its files are.
 pub struct Job<'a> {
@@ -137,7 +143,7 @@ fn take(job: &Job<'_>, on: &impl System) -> Result<PathBuf, String> {
     if !file.is(&bytes) {
         return Err(format!("{} is not what was signed", file.name));
     }
-    let new = job.keep.join("new.deb");
+    let new = job.keep.join(NEW);
     empty(&job.keep)
         .and_then(|()| std::fs::write(&new, bytes))
         .map_err(|e| format!("{}: {e}", job.keep.display()))?;
@@ -185,6 +191,7 @@ mod tests {
 
     use super::*;
     use crate::ask::ask;
+    use crate::release::ENDING;
     use crate::testing::{Dir, Signer, release};
 
     /// A host where a package is a file that says its version, and whether
@@ -404,7 +411,7 @@ mod tests {
     fn nothing_is_installed_that_was_not_signed_or_is_not_later() {
         let dir = Dir::new();
         let ours = Signer::new(1);
-        let package = "wardeon-hub_1.1.0_amd64.deb";
+        let package = &format!("wardeon-hub_1.1.0_amd64{ENDING}");
         let refused = |job: &Job<'_>, has: &str| {
             let on = Host::new(has);
             let r = install(job, &on);

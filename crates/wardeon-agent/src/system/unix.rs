@@ -4,7 +4,7 @@
 //! On Linux: systemd starts and stops it, and its unit reads the settings.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -24,6 +24,33 @@ wardeon-agent update --undo   as root: puts back the version before the last upd
 /// Runs a command there is only on this system. `None` if `args` is none.
 pub fn command(_: &[&str], _: fn() -> u8) -> Option<ExitCode> {
     None
+}
+
+/// Where a new version is that is to be installed: the units say.
+pub fn fetched() -> PathBuf {
+    PathBuf::new()
+}
+
+/// Where the agent puts one. The same.
+pub fn updates() -> Option<PathBuf> {
+    None
+}
+
+/// Whether what is kept for an update is to be believed: only root can change
+/// it here.
+///
+/// # Errors
+/// None.
+pub fn may_update() -> io::Result<()> {
+    Ok(())
+}
+
+/// Has systemd start the service that installs what is in `dir`.
+///
+/// # Errors
+/// If the file it waits for cannot be written.
+pub fn install(dir: &Path) -> io::Result<()> {
+    wardeon_update::ask(dir)
 }
 
 /// The settings in a file that the agent reads by itself.

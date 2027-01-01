@@ -3,12 +3,13 @@
 
 // Adding an agent, giving one another key, and removing one.
 
-import { Alert, Button, Code, CopyButton, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Anchor, Button, Code, CopyButton, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
 import { useForm } from '@tanstack/react-form'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { agentSettings, isLoopback, MAX_NAME, nameProblem } from '../lib/agents'
-import { agents, call } from '../lib/hub'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { agentSettings, isLoopback, MAX_NAME, nameProblem, RELEASES, windowsInstall } from '../lib/agents'
+import { agents, call, hub } from '../lib/hub'
 
 /** What the Agents page is asked to do, and to which agent. */
 export type Task = { do: 'add' } | { do: 'replace' | 'remove'; name: string }
@@ -41,7 +42,7 @@ function useChange<T, R>(run: (input: T) => Promise<R>, onSuccess?: () => void) 
 function Add({ close }: { close: () => void }) {
   const add = useChange((name: string) => agents.addAgent({ name }, { timeoutMs: 10_000 }))
   const form = useForm({ defaultValues: { name: '' }, onSubmit: ({ value }) => add.mutate(value.name.trim()) })
-  if (add.data) return <Key name={add.variables} value={add.data.key} close={close} />
+  if (add.data) return <Key name={add.variables} value={add.data.key} isNew close={close} />
 
   return (
     <form
@@ -108,21 +109,62 @@ function Remove({ name, close }: { name: string; close: () => void }) {
   )
 }
 
-function Key({ name, value, close }: { name: string; value: string; close: () => void }) {
+/** What the host of an agent runs. */
+type System = 'linux' | 'windows'
+
+const SYSTEMS: { value: System; label: string }[] = [
+  { value: 'linux', label: 'Linux' },
+  { value: 'windows', label: 'Windows' },
+]
+
+/** How to have Windows write down more than it does by itself. */
+const WINDOWS_LOGS = 'https://github.com/gsoultan/wardeon#windows'
+
+/** Where its settings are, and what has it read them again. */
+const SETTINGS = {
+  linux: { file: '/etc/wardeon/agent.env', restart: 'sudo systemctl restart wardeon-agent' },
+  windows: { file: 'C:\\ProgramData\\Wardeon\\agent.env', restart: 'Restart-Service wardeon-agent' },
+}
+
+function Key({ name, value, isNew = false, close }: { name: string; value: string; isNew?: boolean; close: () => void }) {
+  const [system, setSystem] = useState<System>('linux')
+  const status = useQuery({
+    queryKey: ['hub', 'status'],
+    queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
+    enabled: isNew,
+  })
   const origin = window.location.origin
-  const settings = agentSettings(origin, name, value)
+  const installs = isNew && system === 'windows'
+  const waits = installs && status.isPending
+  const lines = installs ? windowsInstall(status.data?.version ?? 'VERSION', origin, name, value) : agentSettings(origin, name, value)
+  const { file, restart } = SETTINGS[system]
 
   return (
     <Stack gap="md">
-      <Text>Put these lines in <Code>/etc/wardeon/agent.env</Code> on <Text span fw={600}>{name}</Text>, then run <Code>sudo systemctl restart wardeon-agent</Code> there. For Gateon, use the same address, name and key.</Text>
-      <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{settings}</Code>
+      <SegmentedControl aria-label="System of the host" fullWidth value={system} onChange={(v) => setSystem(v as System)} data={SYSTEMS} />
+      {installs ? (
+        <Text>Run this line on <Text span fw={600}>{name}</Text> as an administrator. It downloads the installer from <Anchor href={RELEASES} target="_blank" rel="noreferrer">Wardeon's releases</Anchor>; on a host without internet, put the path of a copy in place of the installer's address. Then have Windows <Anchor href={WINDOWS_LOGS} target="_blank" rel="noreferrer">write down which programs are started</Anchor>, which many rules look at.</Text>
+      ) : (
+        <Text>Put these lines in <Code>{file}</Code> on <Text span fw={600}>{name}</Text>, then run <Code>{restart}</Code> there{system === 'windows' && ', in PowerShell as an administrator'}. For Gateon, use the same address, name and key.</Text>
+      )}
+      {waits ? (
+        <Group gap="xs" role="status"><Loader size="xs" /><Text>Asking the hub for its version…</Text></Group>
+      ) : (
+        <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{lines}</Code>
+      )}
+      {installs && status.isError && !status.data && (
+        <>
+          <Alert color="red" title="The hub did not say its version" role="alert">{status.error.message} Try again, or replace VERSION with it in the line, both times.</Alert>
+          <Button variant="default" loading={status.isFetching} onClick={() => void status.refetch()}>Try again</Button>
+        </>
+      )}
       {isLoopback(origin) && (
         <Alert color="yellow" title="Only this computer reaches that address">On any other host, put the address at which it reaches the hub.</Alert>
       )}
       <Alert color="gray" title="The key is not shown again">The hub keeps only a hash of it. If it is lost, give the agent another one.</Alert>
       <Group justify="flex-end">
-        <CopyButton value={settings}>
-          {({ copied, copy }) => <Button variant="default" onClick={copy}>{copied ? 'Copied' : 'Copy the lines'}</Button>}
+        <CopyButton value={lines}>
+          {({ copied, copy }) => <Button variant="default" disabled={waits} onClick={copy}>{copied ? 'Copied' : installs ? 'Copy the line' : 'Copy the lines'}</Button>}
         </CopyButton>
         <Button onClick={close}>I have the key</Button>
       </Group>

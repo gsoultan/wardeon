@@ -5,13 +5,13 @@ detection, file integrity, inventory, vulnerability detection, configuration
 checks, active response, compliance) that runs in full on a 2 core / 2 GB
 host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 
-Status: pre-alpha. Working today: agents that ship log files and the systemd
-journal and tell when a file that matters changes, storage and search in
-TalusDB, detection with Sigma rules (82 come with it), alerts that show what
+Status: pre-alpha. Working today: agents for Linux and Windows that ship log
+files, the systemd journal and the event logs of Windows, and tell when a file
+or a value in the registry that matters changes, storage and search in
+TalusDB, detection with Sigma rules (147 come with it), alerts that show what
 they are based on and go to Telegram, email and webhooks, and a console for
 all of it. People sign in, each agent has a key of its own, and both can use
-TLS. The hub and the agents update
-themselves from signed releases.
+TLS. The hub and the agents update themselves from signed releases.
 
 ## Parts
 
@@ -20,7 +20,8 @@ themselves from signed releases.
 | `wardeon-core` | The event model every part shares: ECS-named fields, severity, and the bounds that keep hostile input from growing memory |
 | `wardeon-detect` | Detection: names what is in a log line, and runs Sigma rules on each event in one pass |
 | `wardeon-hub` | The server: takes events from agents and Gateon, runs the rules, stores events and alerts in TalusDB, serves the API |
-| `wardeon-agent` | Runs on each monitored host: ships its log files, its journal and what changes about files that matter. Inventory and responses are to come |
+| `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, and what changes about files and registry values that matter. Inventory and responses are to come |
+| `wardeon-windows` | What the agent asks of Windows |
 | `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
 
 The rules are in [rules](rules), each with the events that test it. The
@@ -66,6 +67,40 @@ recovery codes sets up a new second factor after
     sudo wardeon-hub account reset-2fa gembit
 
 `wardeon-hub --help` lists what else can be done from a shell.
+
+### Windows
+
+The agent runs on Windows Server 2016, Windows 10 and later. Add the host on
+the Agents page, and as an administrator run this where the installer is, with
+the address, the name and the key from there:
+
+    msiexec /i wardeon-agent_VERSION_amd64.msi /qb WARDEON_AGENT_HUB=https://siem.example.com WARDEON_AGENT_NAME=web-01 WARDEON_AGENT_KEY=...
+
+The page shows the line with all of that in it, and with the address of the
+installer, for a host that reaches GitHub. If the hub's certificate is your
+own, add `WARDEON_AGENT_CA=` and the whole path to it. With `/qn` in place of
+`/qb` nothing is shown. The agent is a service, *Wardeon agent*; its settings
+are in `C:\ProgramData\Wardeon\agent.env` and what it says is in `agent.log`
+next to them. After a change, run
+`Restart-Service wardeon-agent` in PowerShell, as an administrator.
+
+By default Windows does not write down which programs are started, and many
+rules look at that. Turn it on, unless you use Sysmon, which says more and is
+read as well:
+
+    auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+    auditpol /set /subcategory:"{0CCE9227-69AE-11D9-BED3-505054503030}" /success:enable
+    reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
+    reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging /v EnableScriptBlockLogging /t REG_DWORD /d 1 /f
+
+The first is for programs, the second for scheduled tasks, the third adds what
+a program was started with, and the last what PowerShell runs. Passwords that
+somebody types into a command line are then in the Security log, and in
+Wardeon. In a domain, set the same in a group policy, which wins over these.
+
+If an antivirus stops the agent, exclude `C:\Program Files\Wardeon`. An agent
+that was stopped raises an alert at the hub after three minutes. Uninstalling
+keeps `C:\ProgramData\Wardeon`, with the key in it.
 
 ## Notifications
 
@@ -139,7 +174,8 @@ secret `WARDEON_RELEASE_KEY` of the environment `release` on GitHub.
 ## Settings
 
 Installed from a package, they are in `/etc/wardeon/hub.env` and
-`/etc/wardeon/agent.env`. A value that makes no sense stops the program and names the setting.
+`/etc/wardeon/agent.env`, and on Windows in
+`C:\ProgramData\Wardeon\agent.env`. A value that makes no sense stops the program and names the setting.
 
 | Hub | Default | |
 | :--- | :--- | :--- |
@@ -184,6 +220,19 @@ through it count for all its clients together.
 | `WARDEON_AGENT_START` | `end` | Where to begin a file it has not seen: `end` or `beginning` |
 | `WARDEON_AGENT_MAX_LINE` | `16384` | The longest line kept, in bytes; longer ones are cut |
 | `WARDEON_AGENT_STATE` | `/var/lib/wardeon-agent/positions` | Where it saves how far it has read, or `off`. What files were like is saved next to it, in `baseline` |
+
+On Windows there are these as well, no journal, and other defaults for what is
+checked:
+
+| Agent on Windows | Default | |
+| :--- | :--- | :--- |
+| `WARDEON_AGENT_EVENT_LOGS` | Security, System, Application, PowerShell, Defender, the firewall, Sysmon, tasks, Remote Desktop, WMI, AppLocker and OpenSSH | The event logs to send, by the names `Get-WinEvent -ListLog *` shows |
+| `WARDEON_AGENT_EVENT_SKIP` | what Windows writes again and again | The events to leave out, as `Security:4634,4658,System:7036` |
+| `WARDEON_AGENT_INTEGRITY_PATHS` | drivers, scheduled tasks, the programs Windows starts with and those that can be started before anybody signs in, what runs when somebody signs in, PowerShell's profiles and the keys of SSH | As above |
+| `WARDEON_AGENT_REGISTRY` | `on` | Whether to tell of values in the registry that are created, changed or deleted, where files are checked |
+| `WARDEON_AGENT_REGISTRY_PATHS` | `usual`: what starts by itself, services, how people sign in, and the switches of Defender, the firewall and Remote Desktop | Which: a key, `KEY:value\|value` for some of its values, or `KEY\**` for all below it |
+| `WARDEON_AGENT_REGISTRY_SKIP` | none | Which of those not |
+| `WARDEON_AGENT_STATE` | `C:\ProgramData\Wardeon\positions` | As above |
 
 ## License
 

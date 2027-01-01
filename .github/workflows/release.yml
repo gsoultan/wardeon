@@ -39,8 +39,71 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows-program:
+    runs-on: windows-latest
+    env:
+      # There is no NASM here, so what it would make comes with aws-lc.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo build --release --locked -p wardeon-agent
+          mkdir program
+          cp target/release/wardeon-agent.exe program
+          python packaging/licences.py wardeon-agent >program/LICENSE.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-program
+          path: program
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-installer:
+    # What makes it is a program for Linux.
+    needs: windows-program
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends wixl msitools
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-program
+          path: program
+      - run: packaging/msi.sh program/wardeon-agent.exe program/LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: target/msi/wardeon-agent_*
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-install:
+    needs: windows-installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-windows
+      # What it does then, CI tested with the same sources.
+      - name: It installs, as the version of the tag, and goes away again
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $agent = "$env:ProgramFiles\Wardeon\wardeon-agent.exe"
+          function Installer($what) {
+            $done = Start-Process msiexec -Wait -PassThru -ArgumentList $what, "wardeon-agent_${version}_amd64.msi", '/qn'
+            if ($done.ExitCode) { throw "msiexec $what ended with $($done.ExitCode)" }
+          }
+          Installer /i
+          if ((& $agent --version) -ne "wardeon-agent $version") { throw "$agent is not $version" }
+          Get-Service wardeon-agent
+          Installer /x
+          if (Test-Path $agent) { throw "$agent is still there" }
+
   publish:
-    needs: packages
+    needs: [packages, windows-install]
     runs-on: ubuntu-latest
     # Its secret is the private key. Nothing else runs here.
     environment: release

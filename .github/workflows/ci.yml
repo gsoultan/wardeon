@@ -33,7 +33,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p wardeon-windows -p wardeon-detect -p wardeon-agent --all-targets -- -D warnings
+      - run: cargo clippy -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-detect -p wardeon-agent --all-targets -- -D warnings
       - run: cargo test -p wardeon-windows -p wardeon-core -p wardeon-update -p wardeon-agent --no-fail-fast
       - name: What a look at the registry of a real host finds and costs
         run: cargo test -p wardeon-agent --bins this_host -- --nocapture
@@ -41,6 +41,61 @@ jobs:
       - name: What attackers do is found on a real host
         run: cargo test -p wardeon-agent --test attack -- --ignored --nocapture
         timeout-minutes: 20
+
+  windows-programs:
+    # The agent as two versions, with a key made for the test.
+    runs-on: windows-latest
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/windows/test-programs.sh "$(cygpath -u "$RUNNER_TEMP")/made"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-programs
+          path: ${{ runner.temp }}/made
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-installers:
+    # What makes an installer is a program for Linux.
+    needs: windows-programs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends wixl msitools
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-programs
+          path: made
+      - run: packaging/windows/test-installers.sh made
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: made
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-install:
+    needs: windows-installers
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.system }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installers
+          path: made
+      - name: Install the agent, update it, undo a broken version, refuse a forged one, remove it
+        run: made\install.exe --ignored --nocapture
+        env:
+          WARDEON_MADE: ${{ github.workspace }}\made
+        timeout-minutes: 15
 
   console:
     runs-on: ubuntu-latest

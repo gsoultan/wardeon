@@ -11,6 +11,10 @@ repository.workspace = true
 # Signatures and hashes, from the library rustls uses already.
 aws-lc-rs.workspace = true
 
+# The service of the agent there, and the programs that are installed.
+[target.'cfg(windows)'.dependencies]
+wardeon-windows = { path = "../wardeon-windows" }
+
 [features]
 # Signs releases with throwaway keys, for the tests of the hub and the agent.
 testing = []

@@ -6,13 +6,16 @@
 
 use std::fs::File;
 use std::io;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wardeon_agent::{os, say};
 use wardeon_core::service::BAD_SETTINGS;
+use wardeon_update::command::FOLDER;
+use wardeon_windows::control::Service;
 use wardeon_windows::file::{self, Security};
 use wardeon_windows::{console, service};
 
@@ -29,20 +32,30 @@ const SERVICE: &str = "wardeon-agent";
 /// What `--help` says of the commands there are only here.
 pub const HELP: &str = "\
 wardeon-agent service         the same as a service, for Windows to run
-wardeon-agent setup [NAME=VALUE ...]
+wardeon-agent setup [--given] [NAME=VALUE ...]
                               as an administrator: makes the folder the agent keeps its
-                              settings in, for administrators only, and puts these there
+                              settings in, for administrators only, and puts these there;
+                              with --given, not those that have no value
+wardeon-agent update --undo   as an administrator: puts back the version before the last update
 ";
 
 /// Who may do what in the agent's folder: the system and administrators all,
 /// and nobody else anything, for its key is there.
 const RIGHTS: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
+/// The setting that names the certificate of the hub.
+const CA: &str = "WARDEON_AGENT_CA";
+
 /// Most bytes in the log. With more it begins again, and the one before is
 /// kept beside it.
 const MAX_LOG: u64 = 1024 * 1024;
 
+/// A process of a console program that is not given a console.
+const NO_WINDOW: u32 = 0x0800_0000;
+
 static IS_SERVICE: AtomicBool = AtomicBool::new(false);
+/// Whether no version before this one is left beside it.
+static TIDY: AtomicBool = AtomicBool::new(false);
 
 /// The folder at the path in the environment variable `name`.
 fn folder(name: &str, or: &str) -> PathBuf {
@@ -61,7 +74,10 @@ pub fn command(args: &[&str], agent: fn() -> u8) -> Option<ExitCode> {
             RUN.get_or_init(|| agent);
             service::run(SERVICE, as_service)
         }
-        ["setup", given @ ..] => setup(&home(), given),
+        ["setup", "--given", given @ ..] => {
+            setup(&home(), &with_value(given)).and_then(|()| keep())
+        }
+        ["setup", given @ ..] => setup(&home(), given).and_then(|()| keep()),
         _ => return None,
     };
     Some(match done {
@@ -89,6 +105,53 @@ fn as_service() -> u8 {
     code
 }
 
+/// Those of `given` that have a value. An installer that was not told one
+/// gives it empty, and then the one there is stays.
+fn with_value<'a>(given: &[&'a str]) -> Vec<&'a str> {
+    let all = given.iter().copied();
+    all.filter(|g| !g.trim_end().ends_with('=')).collect()
+}
+
+/// Has Windows keep the service up, if it is there.
+fn keep() -> io::Result<()> {
+    Service::open(SERVICE)?.map_or(Ok(()), |s| s.keep())
+}
+
+/// Where a new version is that is to be installed.
+pub fn fetched() -> PathBuf {
+    home().join("fetched")
+}
+
+/// Where the agent puts one. None that somebody runs by hand does.
+pub fn updates() -> Option<PathBuf> {
+    IS_SERVICE.load(Ordering::Acquire).then(fetched)
+}
+
+/// Whether what is kept for an update is to be believed.
+///
+/// # Errors
+/// If anybody but an administrator can change it.
+pub fn may_update() -> io::Result<()> {
+    trust(&home())
+}
+
+/// Starts another process that installs what is in `dir`: this one is
+/// stopped for it.
+///
+/// # Errors
+/// If it cannot be started.
+pub fn install(dir: &Path) -> io::Result<()> {
+    Command::new(std::env::current_exe()?)
+        .arg("apply-update")
+        .env(FOLDER, dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .map(drop)
+}
+
 /// Has the agent say what it says in its log, in another one if that has
 /// become long or if it is the `first` time.
 fn tidy_log(home: &Path, first: bool) -> io::Result<()> {
@@ -103,10 +166,16 @@ fn tidy_log(home: &Path, first: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Does what is to be done now and then: sees to it that the log ends.
+/// Does what is to be done now and then: sees to it that the log ends, and
+/// deletes the version before an update once it runs no longer.
 pub fn tidy() {
-    if IS_SERVICE.load(Ordering::Acquire) {
-        let _ = tidy_log(&home(), false);
+    if !IS_SERVICE.load(Ordering::Acquire) {
+        return;
+    }
+    let _ = tidy_log(&home(), false);
+    if !TIDY.load(Ordering::Relaxed) {
+        let none = std::env::current_exe().is_ok_and(|p| wardeon_update::tidy(&p));
+        TIDY.store(none, Ordering::Relaxed);
     }
 }
 
@@ -149,12 +218,23 @@ pub fn settings() -> io::Result<Vec<(String, String)>> {
 /// Makes the folder `home` with the settings `given`, each as `NAME=VALUE`.
 /// What it has already stays, but for those.
 fn setup(home: &Path, given: &[&str]) -> io::Result<()> {
-    let given = settings::parse(given.join("\n").as_bytes())?;
-    match std::fs::create_dir(home) {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => trust(home)?,
+    let mut given = settings::parse(given.join("\n").as_bytes())?;
+    match file::create_dir(home, RIGHTS) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            trust(home)?;
+            file::set_rights(home, RIGHTS)?;
+        }
         made => made?,
     }
-    file::set_rights(home, RIGHTS)?;
+    for (_, ca) in given.iter_mut().filter(|(n, v)| n == CA && !v.is_empty()) {
+        // Where it is now, anybody may be able to put another one in its
+        // place, and then be believed to be the hub.
+        let own = home.join("hub-ca.pem");
+        let pem =
+            std::fs::read(&*ca).map_err(|e| io::Error::new(e.kind(), format!("{ca}: {e}")))?;
+        std::fs::write(&own, pem)?;
+        *ca = own.display().to_string();
+    }
     let at = home.join("agent.env");
     let before = match std::fs::read(&at) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => settings::EXAMPLE.into(),
@@ -366,7 +446,23 @@ mod tests {
         assert!(!has("WARDEON_AGENT_KEY=one"));
         setup(&home, &[]).unwrap();
         assert!(has("WARDEON_AGENT_KEY=two"));
+        let given = ["WARDEON_AGENT_HUB=https://hub?a=b", "WARDEON_AGENT_KEY="];
+        setup(&home, &with_value(&given)).unwrap();
+        assert!(has(given[0]) && has("WARDEON_AGENT_KEY=two"));
         assert!(setup(&home, &["--help"]).is_err());
+        let ca = home.with_extension("pem");
+        std::fs::write(&ca, "certificate").unwrap();
+        let given = format!("WARDEON_AGENT_CA={}", ca.display());
+        setup(&home, &[&given]).unwrap();
+        std::fs::remove_file(&ca).unwrap();
+        let own = home.join("hub-ca.pem");
+        assert!(has(&format!("WARDEON_AGENT_CA={}", own.display())));
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "certificate");
+        // Given again from there, and one that is not there.
+        setup(&home, &[&format!("WARDEON_AGENT_CA={}", own.display())]).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "certificate");
+        let e = setup(&home, &[&given]).unwrap_err().to_string();
+        assert!(e.contains(&ca.display().to_string()), "{e}");
         std::fs::remove_dir_all(&home).unwrap();
     }
 

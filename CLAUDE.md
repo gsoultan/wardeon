@@ -25,7 +25,7 @@ without an ADR that says why the project's own crates cannot do it.
 
 | Rule | Check |
 | :--- | :--- |
-| **No unsafe, no panic, no crash** | `#![forbid(unsafe_code)]` at the root of every library and binary (the workspace denies it, so only the counting allocator in a `tests/alloc.rs` may opt out), and the clippy `deny` list in the workspace `Cargo.toml` (`unwrap`, `expect`, `panic!`, unchecked indexing...). What can fail returns an error. Release builds abort on panic, so a missed one is a visible crash, never a half-run state. |
+| **No unsafe, no panic, no crash** | `#![forbid(unsafe_code)]` at the root of every library and binary (the workspace denies it, so only the counting allocator in a `tests/alloc.rs` and `wardeon-windows`, which makes the calls of Windows and nothing else, may opt out), and the clippy `deny` list in the workspace `Cargo.toml` (`unwrap`, `expect`, `panic!`, unchecked indexing...). What can fail returns an error. Release builds abort on panic, so a missed one is a visible crash, never a half-run state. |
 | **Zero allocation on the event path** | Once warm, building, parsing, matching and storing an event allocates nothing (a push costs the same few allocations however many events are in it): buffers are reused (`Event::reset`, `wire::Batch`, the agent's file and journal readers and its integrity checker) and bounded by `Limits`, so keeping them is not a leak. `tests/alloc.rs` in `wardeon-core`, `wardeon-detect`, `wardeon-hub` and `wardeon-agent` counts with a global allocator and a new hot path gets a case there. Control calls from the console (`GetStatus`) may allocate their few response bytes. |
 | **No hang** | Every wait has a bound set explicitly, never inherited: the hub's `config()` sets request, keep-alive and shutdown timeouts, and a test proves a stalled client cannot stop shutdown. Tests wait with a timeout, so a hang fails them instead of freezing CI. |
 | **No memory leak** | A test makes thousands of calls and fails if resident memory grows past 1 MiB once warm; it fails with a 256-byte leak per call. |
@@ -43,7 +43,7 @@ without an ADR that says why the project's own crates cannot do it.
 
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - `cd ui && bun install --frozen-lockfile && bun run build && bun test`.
-- What changes how it is installed or started: `packaging/deb.sh`, then `packaging/smoke.sh` in a virtual machine (CI does both).
+- What changes how it is installed or started: `packaging/deb.sh`, then `packaging/smoke.sh` in a virtual machine (CI does both). On Windows CI installs, updates and removes the agent (`packaging/windows`, `tests/install.rs`).
 - A bug fix ships a test that fails before and passes after, with the root cause in one sentence. Check that a new test cannot pass vacuously by breaking the code and watching it fail.
 - Anything structural has an ADR in `doc/adr/NNNN-*.md`.
 

@@ -26,7 +26,7 @@ mod state;
 mod system;
 
 use std::io;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -47,7 +47,7 @@ use wardeon_agent::tail::{Position, Tail};
 use wardeon_agent::update::{self, AGENT, Updates};
 use wardeon_agent::watch::{LOOK_EVERY, Watch};
 use wardeon_core::winlog::Place;
-use wardeon_update::{Keys, Version, arch, command};
+use wardeon_update::{ENDING, Keys, Version, arch, command};
 
 /// Files the system cannot watch (on Windows, or with no more watches to be
 /// had on this host) are looked at instead: again at once after any activity,
@@ -165,11 +165,12 @@ fn main() -> ExitCode {
             println!("wardeon-agent {}", wardeon_core::VERSION);
             ExitCode::SUCCESS
         }
-        ["update", "--undo"] => said(command::apply(AGENT, None)),
-        // Run by the service that installs what the agent fetched.
+        ["update", "--undo"] => said(system::may_update().and_then(|()| command::apply(AGENT, None))),
+        // Run by whoever installs what the agent fetched.
         ["apply-update"] => {
-            let dir = std::env::var_os(command::FOLDER).unwrap_or_default();
-            said(command::apply(AGENT, Some(Path::new(&dir))))
+            let dir = std::env::var_os(command::FOLDER).map(PathBuf::from);
+            let dir = dir.unwrap_or_else(system::fetched);
+            said(system::may_update().and_then(|()| command::apply(AGENT, Some(&dir))))
         }
         more => system::command(more, agent).unwrap_or_else(|| {
             eprint!(
@@ -221,6 +222,7 @@ fn updates(config: &Config) -> Option<update::Settings> {
         dir: config.updates.clone()?,
         report: config.report.clone(),
         keys,
+        install: system::install,
     })
 }
 
@@ -305,7 +307,7 @@ fn connect(config: &Config) -> io::Result<Channel> {
         })?),
     };
     // The hub reads from this whether to offer a new version.
-    let kind = updates(config).map_or("", |_| " deb");
+    let kind = updates(config).map_or(String::new(), |_| ENDING.replace('.', " "));
     let agent = format!(
         "wardeon-agent/{} ({} {}{kind})",
         wardeon_core::VERSION,
