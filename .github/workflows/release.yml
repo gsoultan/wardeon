@@ -47,11 +47,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked -p wardeon-agent
+      - run: |
+          cargo build --release --locked -p wardeon-agent
+          mkdir program
+          cp target/release/wardeon-agent.exe program
+          python packaging/licences.py wardeon-agent >program/LICENSE.txt
+        shell: bash
       - uses: actions/upload-artifact@v4
         with:
           name: windows-program
-          path: target/release/wardeon-agent.exe
+          path: program
           if-no-files-found: error
           retention-days: 1
 
@@ -66,7 +71,7 @@ jobs:
         with:
           name: windows-program
           path: program
-      - run: packaging/msi.sh program/wardeon-agent.exe
+      - run: packaging/msi.sh program/wardeon-agent.exe program/LICENSE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: packages-windows

@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 # Makes what the test of an installation on Windows needs, in the new folder
-# $1: the agent as 0.0.1 and as 0.0.2, which believe a key made here, and the
-# test. Run it on Windows, in the bash that comes with git, and then
+# $1: the agent as 0.0.1 and as 0.0.2, which believe a key made here, the
+# licences of what is in it, and the test. Run it on Windows, in the bash that comes with git, and then
 # test-installers.sh on Linux.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -19,6 +19,7 @@ cargo test --locked -p wardeon-agent --test install --no-run --message-format=js
     sed -n 's/.*"name":"install".*"executable":"\([^"]*\)".*/\1/p' | tr -s '\\' / >"$to/test"
 cp "$(cat "$to/test")" "$to/install.exe"
 rm "$to/test"
+python packaging/licences.py wardeon-agent >"$to/LICENSE.txt"
 
 export WARDEON_RELEASE_KEYS=$to/keys
 for version in 0.0.1 0.0.2; do

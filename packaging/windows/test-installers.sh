@@ -9,6 +9,6 @@ cd "$(dirname "$0")/../.."
 
 made=$(realpath "$1")
 for version in 0.0.1 0.0.2; do
-    WARDEON_VERSION=$version packaging/msi.sh "$made/$version/wardeon-agent.exe"
+    WARDEON_VERSION=$version packaging/msi.sh "$made/$version/wardeon-agent.exe" "$made/LICENSE.txt"
     mv "target/msi/wardeon-agent_${version}_amd64".* "$made/$version"
 done

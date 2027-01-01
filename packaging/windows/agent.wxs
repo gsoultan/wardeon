@@ -50,7 +50,7 @@
 
     <!-- Puts the settings in a folder for administrators only, and has Windows
          start the service again when it falls over. -->
-    <CustomAction Id="Setup" FileKey="Program" ExeCommand="setup --given &quot;WARDEON_AGENT_HUB=[WARDEON_AGENT_HUB]&quot; &quot;WARDEON_AGENT_NAME=[WARDEON_AGENT_NAME]&quot; &quot;WARDEON_AGENT_KEY=[WARDEON_AGENT_KEY]&quot; &quot;WARDEON_AGENT_CA=[WARDEON_AGENT_CA]&quot;" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes"/>
+    <CustomAction Id="Setup" FileKey="Program" ExeCommand="setup --given &quot;WARDEON_AGENT_HUB=[WARDEON_AGENT_HUB]&quot; &quot;WARDEON_AGENT_NAME=[WARDEON_AGENT_NAME]&quot; &quot;WARDEON_AGENT_KEY=[WARDEON_AGENT_KEY]&quot; &quot;WARDEON_AGENT_CA=[WARDEON_AGENT_CA]&quot;" Execute="deferred" Impersonate="no" Return="check"/>
     <InstallExecuteSequence>
       <Custom Action="Setup" After="InstallServices">NOT REMOVE</Custom>
     </InstallExecuteSequence>

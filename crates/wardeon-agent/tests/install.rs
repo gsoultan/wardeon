@@ -76,8 +76,10 @@ fn installer(what: &str, package: &Path, more: &[String]) -> i32 {
         println!("{text}");
     }
     // Wine knows of nothing that it should not say.
-    let hidden = eventlog::is_wine() || !text.contains(KEY);
-    assert!(hidden, "the key is in the log");
+    if !eventlog::is_wine() {
+        let telling: Vec<&str> = text.lines().filter(|l| l.contains(KEY)).collect();
+        assert!(telling.is_empty(), "the key is in the log: {telling:?}");
+    }
     code
 }
 
