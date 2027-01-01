@@ -764,6 +764,7 @@ dependencies = [
  "mailo-mime",
  "mailo-smtp",
  "talus",
+ "wardeon-agent",
  "wardeon-core",
  "wardeon-detect",
  "wardeon-update",

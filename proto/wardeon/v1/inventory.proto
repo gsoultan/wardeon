@@ -1,0 +1,254 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/access.proto";
+
+// What is on each host: what it is, what is installed and runs there, who can
+// sign in and what can be reached. Agents tell it and the hub keeps how it is
+// now. What changes in packages, ports and accounts is an event too.
+service InventoryService {
+  // Called by an agent with its key: one part of its host as it is now, in
+  // place of what the hub has. UNAVAILABLE means that the hub could not keep
+  // it now: send it again later.
+  rpc ReportInventory(ReportInventoryRequest) returns (ReportInventoryResponse);
+  // Every host there is an inventory of, by name.
+  rpc ListHosts(ListHostsRequest) returns (ListHostsResponse);
+  // All there is to know of one host except its long lists. Nothing is filled
+  // in if there is no inventory of it.
+  rpc GetHost(GetHostRequest) returns (GetHostResponse);
+  // One of the long lists, of one host or of all.
+  rpc SearchInventory(SearchInventoryRequest) returns (SearchInventoryResponse);
+  // Has the agent of a host look at all of it again, which it does within a
+  // minute or two.
+  rpc RefreshHost(RefreshHostRequest) returns (RefreshHostResponse);
+}
+
+enum InventoryPart {
+  INVENTORY_PART_UNSPECIFIED = 0;
+  INVENTORY_PART_SYSTEM = 1;
+  INVENTORY_PART_NETWORK = 2;
+  INVENTORY_PART_PACKAGES = 3;
+  INVENTORY_PART_PORTS = 4;
+  INVENTORY_PART_PROCESSES = 5;
+  INVENTORY_PART_ACCOUNTS = 6;
+}
+
+// One part of a host, as the agent sends it and the hub keeps it. Only what is
+// of that part is filled in.
+message Inventory {
+  // When the hub was told. Set by the hub.
+  int64 told_unix_nanos = 1;
+  // How many more there were than fit.
+  uint32 left_out = 2;
+  System system = 3;
+  Network network = 4;
+  repeated Package packages = 5;
+  repeated Port ports = 6;
+  repeated Process processes = 7;
+  repeated LocalAccount accounts = 8;
+}
+
+message System {
+  // What it calls itself, such as "Ubuntu 24.04.1 LTS".
+  string os = 1;
+  // The same for programs, such as "ubuntu" and "24.04".
+  string os_id = 2;
+  string os_version = 3;
+  string kernel = 4;
+  // Such as "x86_64".
+  string architecture = 5;
+  // The processor's name, and how many of its threads there are.
+  string cpu = 6;
+  uint32 cpus = 7;
+  uint64 memory_bytes = 8;
+  // Who made the machine, what they call it, and its number. Of a virtual
+  // machine, what runs it.
+  string vendor = 9;
+  string model = 10;
+  string serial = 11;
+  int64 started_unix_nanos = 12;
+  repeated Disk disks = 13;
+}
+
+message Disk {
+  string name = 1;
+  string model = 2;
+  uint64 bytes = 3;
+}
+
+message Network {
+  repeated NetworkInterface interfaces = 1;
+  // Where it sends what is for other networks.
+  repeated string gateways = 2;
+  // Whom it asks for names.
+  repeated string dns_servers = 3;
+}
+
+message NetworkInterface {
+  string name = 1;
+  string mac = 2;
+  // Each with the size of its network, such as "10.0.0.5/24".
+  repeated string addresses = 3;
+  bool up = 4;
+  // It takes in what is for others too, as a program does that listens in on
+  // the network.
+  bool promiscuous = 5;
+}
+
+message Package {
+  string name = 1;
+  string version = 2;
+  string architecture = 3;
+  // Who made it.
+  string vendor = 4;
+  // What it was built from, if that has another name.
+  string source = 5;
+  // "deb" or "rpm".
+  string format = 6;
+  // 0 if that is not known.
+  int64 installed_unix_nanos = 7;
+}
+
+// A port somebody listens on.
+message Port {
+  // "tcp" or "udp".
+  string transport = 1;
+  // "0.0.0.0" or "::" is every address of the host.
+  string address = 2;
+  uint32 port = 3;
+  // The account that opened it.
+  string user = 4;
+  // The program, if the agent may see it.
+  string process = 5;
+}
+
+message Process {
+  uint32 pid = 1;
+  uint32 parent_pid = 2;
+  string name = 3;
+  string user = 4;
+  // With its arguments. What looks like a password is left out.
+  string command = 5;
+  int64 started_unix_nanos = 6;
+}
+
+enum PasswordState {
+  PASSWORD_STATE_UNSPECIFIED = 0;
+  // Nobody is asked for one.
+  PASSWORD_STATE_NONE = 1;
+  // None opens the account. A key may.
+  PASSWORD_STATE_LOCKED = 2;
+  PASSWORD_STATE_SET = 3;
+}
+
+// An account of the host itself.
+message LocalAccount {
+  string name = 1;
+  // The number the system knows it by.
+  string id = 2;
+  string full_name = 3;
+  string home = 4;
+  string shell = 5;
+  repeated string groups = 6;
+  PasswordState password = 7;
+  // It can become root, or is.
+  bool administrator = 8;
+  // Its shell lets somebody sign in.
+  bool can_sign_in = 9;
+}
+
+message ReportInventoryRequest {
+  // The agent's name.
+  string sender = 1;
+  InventoryPart part = 2;
+  // An Inventory as protobuf. Bytes, so that the hub counts what is in it
+  // before it makes anything of it.
+  bytes inventory = 3;
+}
+
+message ReportInventoryResponse {}
+
+message Host {
+  string name = 1;
+  System system = 2;
+  // What its agent is doing now. What is listed of a silent one may be old.
+  AgentState state = 3;
+}
+
+message ListHostsRequest {
+  // How many to return: 1 to 500, and 100 when unset.
+  uint32 limit = 1;
+  // How many to leave out first.
+  uint32 offset = 2;
+  // Only hosts of which each of these words is in the name or in what the
+  // system is, whatever its capitals; at most 128 bytes.
+  string filter = 3;
+}
+
+message ListHostsResponse {
+  repeated Host hosts = 1;
+  // How many there are with the filter, on every page.
+  uint32 total = 2;
+}
+
+message GetHostRequest {
+  string name = 1;
+}
+
+// What the hub has of one part.
+message InventoryList {
+  InventoryPart part = 1;
+  // When the agent told it last, which it does when something changed.
+  int64 told_unix_nanos = 2;
+  uint32 count = 3;
+  uint32 left_out = 4;
+}
+
+message GetHostResponse {
+  Host host = 1;
+  Network network = 2;
+  repeated InventoryList lists = 3;
+}
+
+message SearchInventoryRequest {
+  // Packages, ports, processes or accounts.
+  InventoryPart part = 1;
+  // Of this host only, or of all if empty.
+  string host = 2;
+  // Only what has each of these words in it or in the name of its host,
+  // whatever its capitals; at most 128 bytes.
+  string filter = 3;
+  // How many to return: 1 to 500, and 100 when unset.
+  uint32 limit = 4;
+  // How many to leave out first.
+  uint32 offset = 5;
+}
+
+message SearchInventoryResponse {
+  // By host, then as the part is sorted.
+  repeated InventoryItem items = 1;
+  // How many there are, on every page.
+  uint32 total = 2;
+  // Whether the hub ran out of time before it had looked at every host. Then
+  // there may be more.
+  bool partial = 3;
+}
+
+message InventoryItem {
+  string host = 1;
+  // One of these.
+  Package package = 2;
+  Port port = 3;
+  Process process = 4;
+  LocalAccount account = 5;
+}
+
+message RefreshHostRequest {
+  string name = 1;
+}
+
+message RefreshHostResponse {}

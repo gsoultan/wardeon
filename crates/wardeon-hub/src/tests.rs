@@ -30,6 +30,7 @@ use wardeon_update::testing::Signer;
 
 mod exceptions;
 mod intake;
+mod inventory;
 mod notify;
 #[path = "../tests/ports/mod.rs"]
 mod ports;
@@ -275,7 +276,29 @@ fn answer<T: Message + Default>(res: &[u8]) -> Result<T, String> {
     if !res.starts_with(b"HTTP/1.1 200") {
         return Err(text());
     }
-    T::decode(res.get(head + 4..).unwrap_or_default()).map_err(|e| format!("{e:?}"))
+    let (head, body) = res.split_at(head + 4);
+    let chunked = String::from_utf8_lossy(head).contains("transfer-encoding: chunked");
+    let body = if chunked {
+        joined(body).ok_or("a chunk is cut off")?
+    } else {
+        body.to_vec()
+    };
+    T::decode(&body).map_err(|e| format!("{e:?}"))
+}
+
+/// The body an answer of more than 64 KiB comes in chunks of.
+fn joined(mut chunks: &[u8]) -> Option<Vec<u8>> {
+    let mut all = Vec::new();
+    loop {
+        let end = chunks.windows(2).position(|w| w == b"\r\n")?;
+        let len = str::from_utf8(chunks.get(..end)?).ok()?;
+        let len = usize::from_str_radix(len, 16).ok()?;
+        if len == 0 {
+            return Some(all);
+        }
+        all.extend_from_slice(chunks.get(end + 2..end + 2 + len)?);
+        chunks = chunks.get(end + 2 + len + 2..)?;
+    }
 }
 
 /// The header that sends the cookie of an answer back.
@@ -1061,7 +1084,7 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             let res = text(&hub.post_as(who, &path, "json", b"{}"));
             res.contains("permission_denied")
         };
-        let works = ["WorkOnAlerts", "ListOwners"].contains(&method.as_str());
+        let works = ["WorkOnAlerts", "ListOwners", "RefreshHost"].contains(&method.as_str());
         let changes = [
             "AddAgent",
             "ReplaceAgentKey",

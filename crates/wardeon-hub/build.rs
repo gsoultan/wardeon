@@ -24,6 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "../../proto/wardeon/v1/exception.proto",
             "../../proto/wardeon/v1/hub.proto",
             "../../proto/wardeon/v1/ingest.proto",
+            "../../proto/wardeon/v1/inventory.proto",
             "../../proto/wardeon/v1/notify.proto",
             "../../proto/wardeon/v1/update.proto",
         ])?;

@@ -12,6 +12,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use kinetio::sync::mpsc::Sender;
+use kinetio_http::grpc::Channel;
 use wardeon_agent::{os, say};
 use wardeon_core::service::BAD_SETTINGS;
 use wardeon_update::command::FOLDER;
@@ -376,6 +378,11 @@ Microsoft-Windows-AppLocker/EXE and DLL:8002";
 /// If the thread that does cannot be started.
 pub fn read_logs(shared: &Arc<Shared>, config: &Config, state: &mut State) -> io::Result<()> {
     eventlog::spawn(Arc::clone(shared), config, state)
+}
+
+/// Begins to tell the hub what is on this host. Not on Windows yet.
+pub fn inventory(_: &Channel, _: &Config) -> Option<Sender<()>> {
+    None
 }
 
 /// Nothing to do before a thread is started, here.

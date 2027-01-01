@@ -558,6 +558,7 @@ impl AgentService for Api {
     ) -> Result<RemoveAgentResponse, Status> {
         let name = req.name.clone();
         self.change(move |b| b.remove_agent(&name)).await?;
+        self.forget(&req.name).await;
         let what = format!("removed the agent {}", req.name);
         self.changed(&ctx, "agent-removed", what).await;
         Ok(RemoveAgentResponse {})

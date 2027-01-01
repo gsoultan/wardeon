@@ -92,6 +92,9 @@ struct PushResponse {
     /// Whether the hub has a new version for this agent.
     #[proto(3)]
     update: bool,
+    /// Whether it is to be told all that is on this host.
+    #[proto(4)]
+    inventory: bool,
 }
 
 /// What sources have read and the hub has not yet been sent.
@@ -344,6 +347,7 @@ async fn run(
         say!("{why}");
     }
     let updates = updates(&config).map(|u| Updates::new(channel.clone(), u));
+    let ask = system::inventory(&channel, &config);
     let mut look_at = Instant::now() + LOOK_EVERY;
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);
@@ -397,6 +401,9 @@ async fn run(
                 Ok(res) if res.accepted == inflight.len() => {
                     if let Some(u) = updates.as_ref().filter(|_| res.update) {
                         u.begin();
+                    }
+                    if let Some(a) = ask.as_ref().filter(|_| res.inventory) {
+                        let _ = a.try_send(());
                     }
                     if retry_at.take().is_some() {
                         say!("the hub takes events again");

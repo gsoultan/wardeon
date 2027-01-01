@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/ingest.proto.
  */
 export const file_wardeon_v1_ingest: GenFile = /*@__PURE__*/
-  fileDesc("Chd3YXJkZW9uL3YxL2luZ2VzdC5wcm90bxIKd2FyZGVvbi52MSIkCgVGaWVsZBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgJIqYBCgVFdmVudBIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSDgoGc291cmNlGAIgASgJEiYKCHNldmVyaXR5GAMgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIPCgdtZXNzYWdlGAQgASgJEiEKBmZpZWxkcxgFIAMoCzIRLndhcmRlb24udjEuRmllbGQSDAoEbG9zdBgGIAEoDRIKCgJpZBgHIAEoBCJACgtQdXNoUmVxdWVzdBIOCgZzZW5kZXIYASABKAkSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudCJBCgxQdXNoUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKA0SDwoHdHJpbW1lZBgCIAEoDRIOCgZ1cGRhdGUYAyABKAgqiAEKCFNldmVyaXR5EhgKFFNFVkVSSVRZX1VOU1BFQ0lGSUVEEAASEQoNU0VWRVJJVFlfSU5GTxABEhAKDFNFVkVSSVRZX0xPVxACEhMKD1NFVkVSSVRZX01FRElVTRADEhEKDVNFVkVSSVRZX0hJR0gQBBIVChFTRVZFUklUWV9DUklUSUNBTBAFMkoKDUluZ2VzdFNlcnZpY2USOQoEUHVzaBIXLndhcmRlb24udjEuUHVzaFJlcXVlc3QaGC53YXJkZW9uLnYxLlB1c2hSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("Chd3YXJkZW9uL3YxL2luZ2VzdC5wcm90bxIKd2FyZGVvbi52MSIkCgVGaWVsZBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgJIqYBCgVFdmVudBIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSDgoGc291cmNlGAIgASgJEiYKCHNldmVyaXR5GAMgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIPCgdtZXNzYWdlGAQgASgJEiEKBmZpZWxkcxgFIAMoCzIRLndhcmRlb24udjEuRmllbGQSDAoEbG9zdBgGIAEoDRIKCgJpZBgHIAEoBCJACgtQdXNoUmVxdWVzdBIOCgZzZW5kZXIYASABKAkSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudCJUCgxQdXNoUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKA0SDwoHdHJpbW1lZBgCIAEoDRIOCgZ1cGRhdGUYAyABKAgSEQoJaW52ZW50b3J5GAQgASgIKogBCghTZXZlcml0eRIYChRTRVZFUklUWV9VTlNQRUNJRklFRBAAEhEKDVNFVkVSSVRZX0lORk8QARIQCgxTRVZFUklUWV9MT1cQAhITCg9TRVZFUklUWV9NRURJVU0QAxIRCg1TRVZFUklUWV9ISUdIEAQSFQoRU0VWRVJJVFlfQ1JJVElDQUwQBTJKCg1Jbmdlc3RTZXJ2aWNlEjkKBFB1c2gSFy53YXJkZW9uLnYxLlB1c2hSZXF1ZXN0Ghgud2FyZGVvbi52MS5QdXNoUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * One named value. Names follow the Elastic Common Schema where one fits,
@@ -147,6 +147,14 @@ export type PushResponse = Message<"wardeon.v1.PushResponse"> & {
    * @generated from field: bool update = 3;
    */
   update: boolean;
+
+  /**
+   * True when an agent is to send its whole inventory: the hub has none of
+   * its host, or somebody asked for a new one.
+   *
+   * @generated from field: bool inventory = 4;
+   */
+  inventory: boolean;
 };
 
 /**
