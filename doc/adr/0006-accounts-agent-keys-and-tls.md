@@ -22,6 +22,7 @@ and an audit of what people do in the console (C3).
   other site can use it. A session lasts 12 hours, or 2 hours unused, and is
   in memory only: a hub that restarts asks people to sign in again.
 - **Two roles**: a viewer sees everything, an administrator can also change it.
+  (ADR 0015 added a third between them, the analyst.)
 - **The first account is made on the hub's host**, with `wardeon-hub account
   add NAME`. There is no page on which whoever finds a new hub first takes it
   over, and no password it starts with.

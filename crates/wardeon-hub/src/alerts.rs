@@ -12,11 +12,13 @@
 //! behind them. Its rows cannot be changed, so each row is a whole version
 //! of an alert and the newest one counts. A version is written when the
 //! alert opens, whenever its count has doubled, and when it closes: about
-//! twenty rows for a million events.
+//! twenty rows for a million events. What people do about an alert is kept
+//! next to them, see [`work`]; one that somebody closed is closed at once.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use kinetio_http::protobuf::Message;
@@ -29,6 +31,9 @@ use wardeon_detect::sigma::Field;
 
 use crate::events::{open_with, severity};
 use crate::proto::wardeon::v1 as pb;
+use work::{Show, Worked, least, number};
+
+pub mod work;
 
 /// How long after its last event an alert is closed.
 pub const QUIET: i64 = 10 * 60 * 1_000_000_000;
@@ -121,22 +126,25 @@ pub struct Raise<'a> {
 
 impl Alerts {
     /// Takes up the alerts still open when the hub last stopped, so that a
-    /// restart does not raise them again.
+    /// restart does not raise them again. Those that somebody closed stay so.
     ///
     /// # Errors
     /// If the store cannot be read.
-    pub fn load(db: &Talus, rules: &Ruleset, now: i64) -> talus::Result<Alerts> {
+    pub fn load(db: &Talus, rules: &Ruleset, worked: &Worked, now: i64) -> talus::Result<Alerts> {
         let mut all = Alerts::default();
         let mut seen = HashSet::new();
         let since = u64::try_from(now.saturating_sub(QUIET)).unwrap_or(0);
-        let query = Query::range(since, u64::MAX).newest_first();
+        let alerts = severity_at_least(work::LEAST);
+        let query = Query::range(since, u64::MAX).filter(&alerts).newest_first();
         db.scan(&query, &mut db.scanner(), |row| {
             if let Ok(alert) = pb::Alert::decode(row.body)
                 && seen.insert(alert.id)
             {
                 all.last_updated = all.last_updated.max(alert.updated_unix_nanos);
                 all.last_id = all.last_id.max(alert.id);
-                all.take_up(alert, rules);
+                if !worked.is_closed(alert.id) {
+                    all.take_up(alert, rules);
+                }
             }
             all.open.len() < MAX_OPEN
         })?;
@@ -290,7 +298,7 @@ impl Alerts {
 
     /// The `limit` most recently active open alerts, and the ids of all
     /// open ones.
-    fn newest(&self, q: &List) -> (Vec<pb::Alert>, HashSet<u64>) {
+    fn newest(&self, q: &List, worked: &Worked) -> (Vec<pb::Alert>, HashSet<u64>) {
         let mut found: Vec<&pb::Alert> = self
             .open
             .values()
@@ -299,6 +307,7 @@ impl Alerts {
                 rank(a.severity) >= rank(q.min_severity)
                     && (q.before == 0 || a.updated_unix_nanos < q.before)
                     && a.updated_unix_nanos >= q.after
+                    && worked.fits(&q.show, a.id)
             })
             .collect();
         found.sort_unstable_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
@@ -456,7 +465,6 @@ impl Versions {
 }
 
 /// Which alerts to list.
-#[derive(Clone, Copy)]
 pub struct List {
     /// The most returned.
     pub limit: usize,
@@ -466,6 +474,8 @@ pub struct List {
     pub before: i64,
     /// Only those last active at or after this.
     pub after: i64,
+    /// Only those that are like this.
+    pub show: Show,
 }
 
 /// Lists alerts, open and closed, the most recently active first.
@@ -473,24 +483,28 @@ pub struct List {
 /// # Errors
 /// If the store cannot be read.
 pub fn list(
-    open: &std::sync::Mutex<Alerts>,
+    worked: &RwLock<Worked>,
+    open: &Mutex<Alerts>,
     db: &Talus,
-    q: List,
+    q: &List,
 ) -> talus::Result<pb::ListAlertsResponse> {
-    let (mut alerts, mut seen) = lock(open).newest(&q);
+    let worked = work::read(worked);
+    let (mut alerts, mut seen) = lock(open).newest(q, &worked);
     let end = u64::try_from(q.before)
         .ok()
         .filter(|b| *b > 0)
         .unwrap_or(u64::MAX);
     let start = u64::try_from(q.after).unwrap_or(0);
-    let severe = severity_at_least(u8::try_from(rank(q.min_severity)).unwrap_or(0));
+    let severe = severity_at_least(least(q.min_severity));
     let query = Query::range(start, end).filter(&severe).newest_first();
     let mut closed = 0;
     db.scan(&query, &mut db.scanner(), |row| {
         // The first version met is the newest; an open alert is newer in
-        // memory than in any.
-        if let Ok(a) = pb::Alert::decode(row.body)
-            && seen.insert(a.id)
+        // memory than in any. Most rows are left out by their number alone.
+        if let Some(id) = number(row.fields.get(ID))
+            && worked.fits(&q.show, id)
+            && seen.insert(id)
+            && let Ok(a) = pb::Alert::decode(row.body)
         {
             alerts.push(a);
             closed += 1;
@@ -500,6 +514,9 @@ pub fn list(
     alerts.sort_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
     let more = alerts.len() > q.limit;
     alerts.truncate(q.limit);
+    for a in &mut alerts {
+        a.work = Some(worked.of(a.id));
+    }
     Ok(pb::ListAlertsResponse {
         next_before_unix_nanos: alerts
             .last()
@@ -514,16 +531,15 @@ pub fn list(
 /// # Errors
 /// If the store cannot be read.
 pub fn get(
-    open: &std::sync::Mutex<Alerts>,
+    worked: &RwLock<Worked>,
+    open: &Mutex<Alerts>,
     db: &Talus,
     id: u64,
 ) -> talus::Result<Option<pb::Alert>> {
     let mut found = lock(open).get(id);
     if found.is_none() {
         let is = field(ID).eq(i64::try_from(id).unwrap_or(i64::MAX));
-        // Its number says when it was opened, up to a clock set back.
-        let since = (id >> 20).saturating_mul(1_000_000);
-        let query = Query::range(since.saturating_sub(86_400_000_000_000), u64::MAX)
+        let query = Query::range(opened_at(id), u64::MAX)
             .filter(&is)
             .newest_first()
             .limit(1);
@@ -532,7 +548,17 @@ pub fn get(
             false
         })?;
     }
-    Ok(found)
+    Ok(found.map(|a| pb::Alert {
+        work: Some(work::read(worked).of(id)),
+        ..a
+    }))
+}
+
+/// A time before anything was stored about the alert `id`. Its number says
+/// when it opened, up to a clock that was set back.
+fn opened_at(id: u64) -> u64 {
+    let opened = (id >> 20).saturating_mul(1_000_000);
+    opened.saturating_sub(86_400_000_000_000)
 }
 
 /// The id of an alert that opens at `now`, or one before the first.
@@ -573,7 +599,7 @@ pub fn since(db: &Talus, id: u64, min: pb::Severity, now: i64, pick: Pick) -> ta
     // The clock may have been set back since. No alert is stored with a time
     // before the one its number was made of, for both only ever grow.
     let from = opened.min(now).max(now.saturating_sub(NEWS)).max(0);
-    let severe = severity_at_least(u8::try_from(rank(min)).unwrap_or(0));
+    let severe = severity_at_least(least(min));
     let newer = field(ID).gt(i64::try_from(id).unwrap_or(i64::MAX));
     let filter = severe.and(newer);
     let query = Query::range(u64::try_from(from).unwrap_or(0), u64::MAX)
@@ -620,7 +646,7 @@ fn keep(to: &mut Vec<pb::Alert>, a: pb::Alert, pick: Pick) {
 
 /// Locks the open alerts. A panic aborts the hub, so the lock is never
 /// left poisoned outside a test.
-pub fn lock(m: &std::sync::Mutex<Alerts>) -> std::sync::MutexGuard<'_, Alerts> {
+pub fn lock(m: &Mutex<Alerts>) -> std::sync::MutexGuard<'_, Alerts> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -629,31 +655,31 @@ pub fn lock(m: &std::sync::Mutex<Alerts>) -> std::sync::MutexGuard<'_, Alerts> {
 mod tests {
     use super::*;
     use crate::testing::Dir;
-    use std::sync::Mutex;
     use wardeon_core::Limits;
     use wardeon_detect::correlate::EventRef;
     use wardeon_detect::ruleset::Source;
 
-    const MIN: i64 = 60 * 1_000_000_000;
-    const NOW: i64 = 1_800_000_000 * 1_000_000_000;
+    pub(super) const MIN: i64 = 60 * 1_000_000_000;
+    pub(super) const NOW: i64 = 1_800_000_000 * 1_000_000_000;
 
     const RULES: &str = "title: Failed login\nid: failed\nlevel: medium\ndescription: d\n\
         tags: [attack.t1110]\nlogsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: failed\n  condition: sel\n\
         wardeon:\n  group-by: [source.ip]\n---\n\
         title: Loud\nid: loud\nlevel: critical\nlogsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: loud\n  condition: sel\n";
 
-    struct World {
+    pub(super) struct World {
         _dir: Dir,
-        rules: Ruleset,
-        db: Talus,
-        open: Mutex<Alerts>,
-        versions: Versions,
+        pub rules: Ruleset,
+        pub db: Talus,
+        pub open: Mutex<Alerts>,
+        pub worked: RwLock<Worked>,
+        pub versions: Versions,
         scratch: Scratch,
         id: u64,
     }
 
     impl World {
-        fn new() -> World {
+        pub fn new() -> World {
             let dir = Dir::new();
             let rules = Ruleset::load(&[Source {
                 origin: "test",
@@ -665,13 +691,14 @@ mod tests {
                 _dir: dir,
                 rules,
                 open: Mutex::default(),
+                worked: RwLock::default(),
                 versions: Versions::default(),
                 scratch: Scratch::new(),
                 id: 0,
             }
         }
 
-        fn event(&mut self, message: &str, ip: &str, now: i64) {
+        pub fn event(&mut self, message: &str, ip: &str, now: i64) {
             let mut e = Event::new(now, "sshd", Limits::DEFAULT);
             e.set_message(message);
             e.push_field("source.ip", ip);
@@ -701,24 +728,42 @@ mod tests {
             self.versions.write(&self.db).unwrap();
         }
 
-        fn close(&mut self, now: i64) {
+        pub fn close(&mut self, now: i64) {
             lock(&self.open)
                 .close_quiet(now, &mut self.versions)
                 .unwrap();
             self.versions.write(&self.db).unwrap();
         }
 
-        fn list(&self, limit: usize, before: i64) -> pb::ListAlertsResponse {
+        pub fn list(&self, limit: usize, before: i64) -> pb::ListAlertsResponse {
             let q = List {
                 limit,
                 min_severity: pb::Severity::Unspecified,
                 before,
                 after: 0,
+                show: Show::default(),
             };
-            list(&self.open, &self.db, q).unwrap()
+            self.list_of(&q)
         }
 
-        fn rows(&self) -> u64 {
+        pub fn list_of(&self, q: &List) -> pb::ListAlertsResponse {
+            list(&self.worked, &self.open, &self.db, q).unwrap()
+        }
+
+        pub fn get(&self, id: u64) -> Option<pb::Alert> {
+            get(&self.worked, &self.open, &self.db, id).unwrap()
+        }
+
+        /// Stops, and starts again at `now`.
+        pub fn restart(&mut self, now: i64) {
+            lock(&self.open).save_all(&mut self.versions).unwrap();
+            self.versions.write(&self.db).unwrap();
+            let worked = Worked::load(&self.db).unwrap();
+            let open = Alerts::load(&self.db, &self.rules, &worked, now).unwrap();
+            (self.worked, self.open) = (RwLock::new(worked), Mutex::new(open));
+        }
+
+        pub fn rows(&self) -> u64 {
             let s = self.db.stats();
             s.memory_rows + s.file_rows
         }
@@ -810,7 +855,7 @@ mod tests {
         let told = lock(&w.open).last_id();
         // As after a restart, with a clock that is an hour behind.
         let before = NOW - 60 * MIN;
-        w.open = Mutex::new(Alerts::load(&w.db, &w.rules, before).unwrap());
+        w.open = Mutex::new(Alerts::load(&w.db, &w.rules, &Worked::default(), before).unwrap());
         assert_eq!(lock(&w.open).last_id(), told);
         w.event("failed", "b", before);
         let all = since(&w.db, told, pb::Severity::Info, before, Pick::First(9)).unwrap();
@@ -846,9 +891,9 @@ mod tests {
         w.event("failed", "a", NOW + 12 * MIN);
         let got = w.list(10, 0).alerts;
         assert_eq!(got.iter().map(|a| a.count).collect::<Vec<_>>(), [1, 3]);
-        let old = get(&w.open, &w.db, got.last().unwrap().id).unwrap();
+        let old = w.get(got.last().unwrap().id);
         assert_eq!(old.unwrap().count, 3);
-        assert!(get(&w.open, &w.db, 5).unwrap().is_none());
+        assert!(w.get(5).is_none());
     }
 
     #[test]
@@ -878,18 +923,16 @@ mod tests {
         for i in 0..5 {
             w.event("failed", "a", NOW + i);
         }
-        lock(&w.open).save_all(&mut w.versions).unwrap();
-        w.versions.write(&w.db).unwrap();
         let before = w.list(1, 0).alerts.remove(0);
-        w.open = Mutex::new(Alerts::load(&w.db, &w.rules, NOW + MIN).unwrap());
+        w.restart(NOW + MIN);
         w.event("failed", "a", NOW + MIN);
         let after = w.list(10, 0).alerts;
         assert_eq!(after.len(), 1);
         let after = after.first().unwrap();
         assert_eq!((after.id, after.count), (before.id, 6));
         // One that went quiet while the hub was away is not taken up.
-        let late = Alerts::load(&w.db, &w.rules, NOW + 30 * MIN).unwrap();
-        assert_eq!(late.len(), 0);
+        w.restart(NOW + 30 * MIN);
+        assert_eq!(lock(&w.open).len(), 0);
     }
 
     #[test]
@@ -920,17 +963,19 @@ mod tests {
             min_severity: pb::Severity::High,
             before: 0,
             after: 0,
+            show: Show::default(),
         };
         let late = List {
             limit: 100,
             min_severity: pb::Severity::Unspecified,
             before: 0,
             after: NOW + 15 * MIN,
+            show: Show::default(),
         };
         // Those active since then: open ones and closed ones alike.
-        let late = list(&w.open, &w.db, late).unwrap().alerts;
+        let late = w.list_of(&late).alerts;
         assert_eq!(late.len(), 13);
-        let high = list(&w.open, &w.db, q).unwrap().alerts;
+        let high = w.list_of(&q).alerts;
         assert_eq!(high.len(), 1);
         assert_eq!(high.first().unwrap().title, "Loud");
     }

@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/detection.proto.
  */
 export const file_wardeon_v1_detection: GenFile = /*@__PURE__*/
-  fileDesc("Chp3YXJkZW9uL3YxL2RldGVjdGlvbi5wcm90bxIKd2FyZGVvbi52MSKjAwoFQWxlcnQSCgoCaWQYASABKAQSDwoHcnVsZV9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRImCghzZXZlcml0eRgFIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDAoEdGFncxgGIAMoCRIXCg9mYWxzZV9wb3NpdGl2ZXMYByADKAkSIAoFYWJvdXQYCCADKAsyES53YXJkZW9uLnYxLkZpZWxkEgwKBG1hbnkYCSABKAgSJAoHbWF0Y2hlZBgKIAMoCzITLndhcmRlb24udjEuTWF0Y2hlZBIPCgdtZXNzYWdlGAsgASgJEg4KBnNvdXJjZRgMIAEoCRIPCgdzZW5kZXJzGA0gAygJEg0KBWNvdW50GA4gASgEEhgKEGZpcnN0X3VuaXhfbmFub3MYDyABKAMSFwoPbGFzdF91bml4X25hbm9zGBAgASgDEiQKBmV2ZW50cxgRIAMoCzIULndhcmRlb24udjEuRXZlbnRSZWYSGgoSdXBkYXRlZF91bml4X25hbm9zGBIgASgDIjUKB01hdGNoZWQSDQoFZmllbGQYASABKAkSDQoFdmFsdWUYAiABKAkSDAoEdGVzdBgDIAEoCSIvCghFdmVudFJlZhIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSCgoCaWQYAiABKAQigwEKEUxpc3RBbGVydHNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEioKDG1pbl9zZXZlcml0eRgCIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSGQoRYmVmb3JlX3VuaXhfbmFub3MYAyABKAMSGAoQYWZ0ZXJfdW5peF9uYW5vcxgEIAEoAyJXChJMaXN0QWxlcnRzUmVzcG9uc2USIQoGYWxlcnRzGAEgAygLMhEud2FyZGVvbi52MS5BbGVydBIeChZuZXh0X2JlZm9yZV91bml4X25hbm9zGAIgASgDIh0KD0dldEFsZXJ0UmVxdWVzdBIKCgJpZBgBIAEoBCJXChBHZXRBbGVydFJlc3BvbnNlEiAKBWFsZXJ0GAEgASgLMhEud2FyZGVvbi52MS5BbGVydBIhCgZldmVudHMYAiADKAsyES53YXJkZW9uLnYxLkV2ZW50IpwCCgRSdWxlEgoKAmlkGAEgASgJEg0KBXRpdGxlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEiYKCHNldmVyaXR5GAQgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIMCgR0YWdzGAUgAygJEhcKD2ZhbHNlX3Bvc2l0aXZlcxgGIAMoCRIOCgZvcmlnaW4YByABKAkSJAoFc3RhdGUYCCABKA4yFS53YXJkZW9uLnYxLlJ1bGVTdGF0ZRIOCgZyZWFzb24YCSABKAkSFAoMYXR0YWNrX3Rlc3RzGAogASgNEhQKDGJlbmlnbl90ZXN0cxgLIAEoDRITCgtjb3JyZWxhdGlvbhgMIAEoCBIOCgZyYWlzZXMYDSABKAgiQQoQTGlzdFJ1bGVzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIOCgZvZmZzZXQYAiABKA0SDgoGZmlsdGVyGAMgASgJIkMKEUxpc3RSdWxlc1Jlc3BvbnNlEh8KBXJ1bGVzGAEgAygLMhAud2FyZGVvbi52MS5SdWxlEg0KBXRvdGFsGAIgASgNKmoKCVJ1bGVTdGF0ZRIaChZSVUxFX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSUlVMRV9TVEFURV9SVU5OSU5HEAESEgoOUlVMRV9TVEFURV9PRkYQAhIVChFSVUxFX1NUQVRFX0ZBSUxFRBADMvABChBEZXRlY3Rpb25TZXJ2aWNlEksKCkxpc3RBbGVydHMSHS53YXJkZW9uLnYxLkxpc3RBbGVydHNSZXF1ZXN0Gh4ud2FyZGVvbi52MS5MaXN0QWxlcnRzUmVzcG9uc2USRQoIR2V0QWxlcnQSGy53YXJkZW9uLnYxLkdldEFsZXJ0UmVxdWVzdBocLndhcmRlb24udjEuR2V0QWxlcnRSZXNwb25zZRJICglMaXN0UnVsZXMSHC53YXJkZW9uLnYxLkxpc3RSdWxlc1JlcXVlc3QaHS53YXJkZW9uLnYxLkxpc3RSdWxlc1Jlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_ingest]);
+  fileDesc("Chp3YXJkZW9uL3YxL2RldGVjdGlvbi5wcm90bxIKd2FyZGVvbi52MSLDAwoFQWxlcnQSCgoCaWQYASABKAQSDwoHcnVsZV9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRImCghzZXZlcml0eRgFIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDAoEdGFncxgGIAMoCRIXCg9mYWxzZV9wb3NpdGl2ZXMYByADKAkSIAoFYWJvdXQYCCADKAsyES53YXJkZW9uLnYxLkZpZWxkEgwKBG1hbnkYCSABKAgSJAoHbWF0Y2hlZBgKIAMoCzITLndhcmRlb24udjEuTWF0Y2hlZBIPCgdtZXNzYWdlGAsgASgJEg4KBnNvdXJjZRgMIAEoCRIPCgdzZW5kZXJzGA0gAygJEg0KBWNvdW50GA4gASgEEhgKEGZpcnN0X3VuaXhfbmFub3MYDyABKAMSFwoPbGFzdF91bml4X25hbm9zGBAgASgDEiQKBmV2ZW50cxgRIAMoCzIULndhcmRlb24udjEuRXZlbnRSZWYSGgoSdXBkYXRlZF91bml4X25hbm9zGBIgASgDEh4KBHdvcmsYEyABKAsyEC53YXJkZW9uLnYxLldvcmsiowEKBFdvcmsSJwoGc3RhdHVzGAEgASgOMhcud2FyZGVvbi52MS5BbGVydFN0YXR1cxIkCgd2ZXJkaWN0GAIgASgOMhMud2FyZGVvbi52MS5WZXJkaWN0Eg0KBW93bmVyGAMgASgJEg0KBW5vdGVzGAQgASgNEhIKCmNoYW5nZWRfYnkYBSABKAkSGgoSY2hhbmdlZF91bml4X25hbm9zGAYgASgDIpwBCglXb3JrRW50cnkSFwoPdGltZV91bml4X25hbm9zGAEgASgDEgoKAmJ5GAIgASgJEicKBnN0YXR1cxgDIAEoDjIXLndhcmRlb24udjEuQWxlcnRTdGF0dXMSJAoHdmVyZGljdBgEIAEoDjITLndhcmRlb24udjEuVmVyZGljdBINCgVvd25lchgFIAEoCRIMCgRub3RlGAYgASgJIjUKB01hdGNoZWQSDQoFZmllbGQYASABKAkSDQoFdmFsdWUYAiABKAkSDAoEdGVzdBgDIAEoCSIvCghFdmVudFJlZhIXCg90aW1lX3VuaXhfbmFub3MYASABKAMSCgoCaWQYAiABKAQivQEKEUxpc3RBbGVydHNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEioKDG1pbl9zZXZlcml0eRgCIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSGQoRYmVmb3JlX3VuaXhfbmFub3MYAyABKAMSGAoQYWZ0ZXJfdW5peF9uYW5vcxgEIAEoAxIpCghzdGF0dXNlcxgFIAMoDjIXLndhcmRlb24udjEuQWxlcnRTdGF0dXMSDQoFb3duZXIYBiABKAkiVwoSTGlzdEFsZXJ0c1Jlc3BvbnNlEiEKBmFsZXJ0cxgBIAMoCzIRLndhcmRlb24udjEuQWxlcnQSHgoWbmV4dF9iZWZvcmVfdW5peF9uYW5vcxgCIAEoAyIdCg9HZXRBbGVydFJlcXVlc3QSCgoCaWQYASABKAQifwoQR2V0QWxlcnRSZXNwb25zZRIgCgVhbGVydBgBIAEoCzIRLndhcmRlb24udjEuQWxlcnQSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudBImCgdoaXN0b3J5GAMgAygLMhUud2FyZGVvbi52MS5Xb3JrRW50cnkinQEKE1dvcmtPbkFsZXJ0c1JlcXVlc3QSCwoDaWRzGAEgAygEEicKBnN0YXR1cxgCIAEoDjIXLndhcmRlb24udjEuQWxlcnRTdGF0dXMSJAoHdmVyZGljdBgDIAEoDjITLndhcmRlb24udjEuVmVyZGljdBISCgVvd25lchgEIAEoCUgAiAEBEgwKBG5vdGUYBSABKAlCCAoGX293bmVyIjYKFFdvcmtPbkFsZXJ0c1Jlc3BvbnNlEh4KBHdvcmsYASADKAsyEC53YXJkZW9uLnYxLldvcmsiEwoRTGlzdE93bmVyc1JlcXVlc3QiIwoSTGlzdE93bmVyc1Jlc3BvbnNlEg0KBW5hbWVzGAEgAygJIpwCCgRSdWxlEgoKAmlkGAEgASgJEg0KBXRpdGxlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEiYKCHNldmVyaXR5GAQgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIMCgR0YWdzGAUgAygJEhcKD2ZhbHNlX3Bvc2l0aXZlcxgGIAMoCRIOCgZvcmlnaW4YByABKAkSJAoFc3RhdGUYCCABKA4yFS53YXJkZW9uLnYxLlJ1bGVTdGF0ZRIOCgZyZWFzb24YCSABKAkSFAoMYXR0YWNrX3Rlc3RzGAogASgNEhQKDGJlbmlnbl90ZXN0cxgLIAEoDRITCgtjb3JyZWxhdGlvbhgMIAEoCBIOCgZyYWlzZXMYDSABKAgiQQoQTGlzdFJ1bGVzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIOCgZvZmZzZXQYAiABKA0SDgoGZmlsdGVyGAMgASgJIkMKEUxpc3RSdWxlc1Jlc3BvbnNlEh8KBXJ1bGVzGAEgAygLMhAud2FyZGVvbi52MS5SdWxlEg0KBXRvdGFsGAIgASgNKngKC0FsZXJ0U3RhdHVzEhwKGEFMRVJUX1NUQVRVU19VTlNQRUNJRklFRBAAEhQKEEFMRVJUX1NUQVRVU19ORVcQARIcChhBTEVSVF9TVEFUVVNfSU5fUFJPR1JFU1MQAhIXChNBTEVSVF9TVEFUVVNfQ0xPU0VEEAMqZgoHVmVyZGljdBIXChNWRVJESUNUX1VOU1BFQ0lGSUVEEAASEwoPVkVSRElDVF9IQU5ETEVEEAESFAoQVkVSRElDVF9FWFBFQ1RFRBACEhcKE1ZFUkRJQ1RfRkFMU0VfQUxBUk0QAypqCglSdWxlU3RhdGUSGgoWUlVMRV9TVEFURV9VTlNQRUNJRklFRBAAEhYKElJVTEVfU1RBVEVfUlVOTklORxABEhIKDlJVTEVfU1RBVEVfT0ZGEAISFQoRUlVMRV9TVEFURV9GQUlMRUQQAzKQAwoQRGV0ZWN0aW9uU2VydmljZRJLCgpMaXN0QWxlcnRzEh0ud2FyZGVvbi52MS5MaXN0QWxlcnRzUmVxdWVzdBoeLndhcmRlb24udjEuTGlzdEFsZXJ0c1Jlc3BvbnNlEkUKCEdldEFsZXJ0Ehsud2FyZGVvbi52MS5HZXRBbGVydFJlcXVlc3QaHC53YXJkZW9uLnYxLkdldEFsZXJ0UmVzcG9uc2USUQoMV29ya09uQWxlcnRzEh8ud2FyZGVvbi52MS5Xb3JrT25BbGVydHNSZXF1ZXN0GiAud2FyZGVvbi52MS5Xb3JrT25BbGVydHNSZXNwb25zZRJLCgpMaXN0T3duZXJzEh0ud2FyZGVvbi52MS5MaXN0T3duZXJzUmVxdWVzdBoeLndhcmRlb24udjEuTGlzdE93bmVyc1Jlc3BvbnNlEkgKCUxpc3RSdWxlcxIcLndhcmRlb24udjEuTGlzdFJ1bGVzUmVxdWVzdBodLndhcmRlb24udjEuTGlzdFJ1bGVzUmVzcG9uc2ViBnByb3RvMw", [file_wardeon_v1_ingest]);
 
 /**
  * A rule that matched, once or many times, about one thing: one address,
@@ -135,6 +135,13 @@ export type Alert = Message<"wardeon.v1.Alert"> & {
    * @generated from field: int64 updated_unix_nanos = 18;
    */
   updatedUnixNanos: bigint;
+
+  /**
+   * What people did about it.
+   *
+   * @generated from field: wardeon.v1.Work work = 19;
+   */
+  work?: Work | undefined;
 };
 
 /**
@@ -143,6 +150,102 @@ export type Alert = Message<"wardeon.v1.Alert"> & {
  */
 export const AlertSchema: GenMessage<Alert> = /*@__PURE__*/
   messageDesc(file_wardeon_v1_detection, 0);
+
+/**
+ * @generated from message wardeon.v1.Work
+ */
+export type Work = Message<"wardeon.v1.Work"> & {
+  /**
+   * @generated from field: wardeon.v1.AlertStatus status = 1;
+   */
+  status: AlertStatus;
+
+  /**
+   * Given when it was closed.
+   *
+   * @generated from field: wardeon.v1.Verdict verdict = 2;
+   */
+  verdict: Verdict;
+
+  /**
+   * The account that looks after it; empty for none.
+   *
+   * @generated from field: string owner = 3;
+   */
+  owner: string;
+
+  /**
+   * @generated from field: uint32 notes = 4;
+   */
+  notes: number;
+
+  /**
+   * The last change, and who made it; empty and 0 for none yet.
+   *
+   * @generated from field: string changed_by = 5;
+   */
+  changedBy: string;
+
+  /**
+   * @generated from field: int64 changed_unix_nanos = 6;
+   */
+  changedUnixNanos: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.Work.
+ * Use `create(WorkSchema)` to create a new message.
+ */
+export const WorkSchema: GenMessage<Work> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 1);
+
+/**
+ * One thing somebody did about an alert.
+ *
+ * @generated from message wardeon.v1.WorkEntry
+ */
+export type WorkEntry = Message<"wardeon.v1.WorkEntry"> & {
+  /**
+   * @generated from field: int64 time_unix_nanos = 1;
+   */
+  timeUnixNanos: bigint;
+
+  /**
+   * The account that did it.
+   *
+   * @generated from field: string by = 2;
+   */
+  by: string;
+
+  /**
+   * What holds from then on.
+   *
+   * @generated from field: wardeon.v1.AlertStatus status = 3;
+   */
+  status: AlertStatus;
+
+  /**
+   * @generated from field: wardeon.v1.Verdict verdict = 4;
+   */
+  verdict: Verdict;
+
+  /**
+   * @generated from field: string owner = 5;
+   */
+  owner: string;
+
+  /**
+   * @generated from field: string note = 6;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message wardeon.v1.WorkEntry.
+ * Use `create(WorkEntrySchema)` to create a new message.
+ */
+export const WorkEntrySchema: GenMessage<WorkEntry> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 2);
 
 /**
  * One value that made a rule match.
@@ -173,7 +276,7 @@ export type Matched = Message<"wardeon.v1.Matched"> & {
  * Use `create(MatchedSchema)` to create a new message.
  */
 export const MatchedSchema: GenMessage<Matched> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 1);
+  messageDesc(file_wardeon_v1_detection, 3);
 
 /**
  * A stored event, by when it happened and its id.
@@ -197,7 +300,7 @@ export type EventRef = Message<"wardeon.v1.EventRef"> & {
  * Use `create(EventRefSchema)` to create a new message.
  */
 export const EventRefSchema: GenMessage<EventRef> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 2);
+  messageDesc(file_wardeon_v1_detection, 4);
 
 /**
  * @generated from message wardeon.v1.ListAlertsRequest
@@ -232,6 +335,20 @@ export type ListAlertsRequest = Message<"wardeon.v1.ListAlertsRequest"> & {
    * @generated from field: int64 after_unix_nanos = 4;
    */
   afterUnixNanos: bigint;
+
+  /**
+   * Only alerts with one of these; all when there is none.
+   *
+   * @generated from field: repeated wardeon.v1.AlertStatus statuses = 5;
+   */
+  statuses: AlertStatus[];
+
+  /**
+   * Only alerts this account looks after; all when empty.
+   *
+   * @generated from field: string owner = 6;
+   */
+  owner: string;
 };
 
 /**
@@ -239,7 +356,7 @@ export type ListAlertsRequest = Message<"wardeon.v1.ListAlertsRequest"> & {
  * Use `create(ListAlertsRequestSchema)` to create a new message.
  */
 export const ListAlertsRequestSchema: GenMessage<ListAlertsRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 3);
+  messageDesc(file_wardeon_v1_detection, 5);
 
 /**
  * @generated from message wardeon.v1.ListAlertsResponse
@@ -263,7 +380,7 @@ export type ListAlertsResponse = Message<"wardeon.v1.ListAlertsResponse"> & {
  * Use `create(ListAlertsResponseSchema)` to create a new message.
  */
 export const ListAlertsResponseSchema: GenMessage<ListAlertsResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 4);
+  messageDesc(file_wardeon_v1_detection, 6);
 
 /**
  * @generated from message wardeon.v1.GetAlertRequest
@@ -280,7 +397,7 @@ export type GetAlertRequest = Message<"wardeon.v1.GetAlertRequest"> & {
  * Use `create(GetAlertRequestSchema)` to create a new message.
  */
 export const GetAlertRequestSchema: GenMessage<GetAlertRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 5);
+  messageDesc(file_wardeon_v1_detection, 7);
 
 /**
  * @generated from message wardeon.v1.GetAlertResponse
@@ -297,6 +414,13 @@ export type GetAlertResponse = Message<"wardeon.v1.GetAlertResponse"> & {
    * @generated from field: repeated wardeon.v1.Event events = 2;
    */
   events: Event[];
+
+  /**
+   * What people did about it, oldest first: the latest 200 of them.
+   *
+   * @generated from field: repeated wardeon.v1.WorkEntry history = 3;
+   */
+  history: WorkEntry[];
 };
 
 /**
@@ -304,7 +428,108 @@ export type GetAlertResponse = Message<"wardeon.v1.GetAlertResponse"> & {
  * Use `create(GetAlertResponseSchema)` to create a new message.
  */
 export const GetAlertResponseSchema: GenMessage<GetAlertResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 6);
+  messageDesc(file_wardeon_v1_detection, 8);
+
+/**
+ * @generated from message wardeon.v1.WorkOnAlertsRequest
+ */
+export type WorkOnAlertsRequest = Message<"wardeon.v1.WorkOnAlertsRequest"> & {
+  /**
+   * 1 to 200 of them.
+   *
+   * @generated from field: repeated uint64 ids = 1;
+   */
+  ids: bigint[];
+
+  /**
+   * What they are to be. Unspecified leaves it, but for a new one that gets
+   * an owner: that is then in progress.
+   *
+   * @generated from field: wardeon.v1.AlertStatus status = 2;
+   */
+  status: AlertStatus;
+
+  /**
+   * Needed to close them, and only then.
+   *
+   * @generated from field: wardeon.v1.Verdict verdict = 3;
+   */
+  verdict: Verdict;
+
+  /**
+   * An account that may work on alerts, or empty for nobody. Unset leaves it,
+   * but for one nobody has that is taken up or closed: whoever does that gets
+   * it.
+   *
+   * @generated from field: optional string owner = 4;
+   */
+  owner?: string | undefined;
+
+  /**
+   * At most 4096 bytes.
+   *
+   * @generated from field: string note = 5;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message wardeon.v1.WorkOnAlertsRequest.
+ * Use `create(WorkOnAlertsRequestSchema)` to create a new message.
+ */
+export const WorkOnAlertsRequestSchema: GenMessage<WorkOnAlertsRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 9);
+
+/**
+ * @generated from message wardeon.v1.WorkOnAlertsResponse
+ */
+export type WorkOnAlertsResponse = Message<"wardeon.v1.WorkOnAlertsResponse"> & {
+  /**
+   * How they stand now, in the order of ids.
+   *
+   * @generated from field: repeated wardeon.v1.Work work = 1;
+   */
+  work: Work[];
+};
+
+/**
+ * Describes the message wardeon.v1.WorkOnAlertsResponse.
+ * Use `create(WorkOnAlertsResponseSchema)` to create a new message.
+ */
+export const WorkOnAlertsResponseSchema: GenMessage<WorkOnAlertsResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 10);
+
+/**
+ * @generated from message wardeon.v1.ListOwnersRequest
+ */
+export type ListOwnersRequest = Message<"wardeon.v1.ListOwnersRequest"> & {
+};
+
+/**
+ * Describes the message wardeon.v1.ListOwnersRequest.
+ * Use `create(ListOwnersRequestSchema)` to create a new message.
+ */
+export const ListOwnersRequestSchema: GenMessage<ListOwnersRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 11);
+
+/**
+ * @generated from message wardeon.v1.ListOwnersResponse
+ */
+export type ListOwnersResponse = Message<"wardeon.v1.ListOwnersResponse"> & {
+  /**
+   * At most 200: there are no more accounts.
+   *
+   * @generated from field: repeated string names = 1;
+   */
+  names: string[];
+};
+
+/**
+ * Describes the message wardeon.v1.ListOwnersResponse.
+ * Use `create(ListOwnersResponseSchema)` to create a new message.
+ */
+export const ListOwnersResponseSchema: GenMessage<ListOwnersResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 12);
 
 /**
  * @generated from message wardeon.v1.Rule
@@ -390,7 +615,7 @@ export type Rule = Message<"wardeon.v1.Rule"> & {
  * Use `create(RuleSchema)` to create a new message.
  */
 export const RuleSchema: GenMessage<Rule> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 7);
+  messageDesc(file_wardeon_v1_detection, 13);
 
 /**
  * @generated from message wardeon.v1.ListRulesRequest
@@ -424,7 +649,7 @@ export type ListRulesRequest = Message<"wardeon.v1.ListRulesRequest"> & {
  * Use `create(ListRulesRequestSchema)` to create a new message.
  */
 export const ListRulesRequestSchema: GenMessage<ListRulesRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 8);
+  messageDesc(file_wardeon_v1_detection, 14);
 
 /**
  * @generated from message wardeon.v1.ListRulesResponse
@@ -450,7 +675,81 @@ export type ListRulesResponse = Message<"wardeon.v1.ListRulesResponse"> & {
  * Use `create(ListRulesResponseSchema)` to create a new message.
  */
 export const ListRulesResponseSchema: GenMessage<ListRulesResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 9);
+  messageDesc(file_wardeon_v1_detection, 15);
+
+/**
+ * Where people are with an alert.
+ *
+ * @generated from enum wardeon.v1.AlertStatus
+ */
+export enum AlertStatus {
+  /**
+   * @generated from enum value: ALERT_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Nobody has taken it up.
+   *
+   * @generated from enum value: ALERT_STATUS_NEW = 1;
+   */
+  NEW = 1,
+
+  /**
+   * @generated from enum value: ALERT_STATUS_IN_PROGRESS = 2;
+   */
+  IN_PROGRESS = 2,
+
+  /**
+   * @generated from enum value: ALERT_STATUS_CLOSED = 3;
+   */
+  CLOSED = 3,
+}
+
+/**
+ * Describes the enum wardeon.v1.AlertStatus.
+ */
+export const AlertStatusSchema: GenEnum<AlertStatus> = /*@__PURE__*/
+  enumDesc(file_wardeon_v1_detection, 0);
+
+/**
+ * What an alert turned out to be.
+ *
+ * @generated from enum wardeon.v1.Verdict
+ */
+export enum Verdict {
+  /**
+   * @generated from enum value: VERDICT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * An attack or a fault, and it was dealt with.
+   *
+   * @generated from enum value: VERDICT_HANDLED = 1;
+   */
+  HANDLED = 1,
+
+  /**
+   * It happened, and it was meant to, such as a test or planned work.
+   *
+   * @generated from enum value: VERDICT_EXPECTED = 2;
+   */
+  EXPECTED = 2,
+
+  /**
+   * What the rule says did not happen.
+   *
+   * @generated from enum value: VERDICT_FALSE_ALARM = 3;
+   */
+  FALSE_ALARM = 3,
+}
+
+/**
+ * Describes the enum wardeon.v1.Verdict.
+ */
+export const VerdictSchema: GenEnum<Verdict> = /*@__PURE__*/
+  enumDesc(file_wardeon_v1_detection, 1);
 
 /**
  * @generated from enum wardeon.v1.RuleState
@@ -485,7 +784,7 @@ export enum RuleState {
  * Describes the enum wardeon.v1.RuleState.
  */
 export const RuleStateSchema: GenEnum<RuleState> = /*@__PURE__*/
-  enumDesc(file_wardeon_v1_detection, 0);
+  enumDesc(file_wardeon_v1_detection, 2);
 
 /**
  * What the hub's rules found, and the rules themselves.
@@ -512,6 +811,28 @@ export const DetectionService: GenService<{
     methodKind: "unary";
     input: typeof GetAlertRequestSchema;
     output: typeof GetAlertResponseSchema;
+  },
+  /**
+   * Takes up alerts, hands them to someone, closes them or adds a note, all
+   * of them or none. An alert that is closed is added to no longer: what its
+   * rule finds next about the same thing raises another.
+   *
+   * @generated from rpc wardeon.v1.DetectionService.WorkOnAlerts
+   */
+  workOnAlerts: {
+    methodKind: "unary";
+    input: typeof WorkOnAlertsRequestSchema;
+    output: typeof WorkOnAlertsResponseSchema;
+  },
+  /**
+   * The accounts an alert can be handed to, by name.
+   *
+   * @generated from rpc wardeon.v1.DetectionService.ListOwners
+   */
+  listOwners: {
+    methodKind: "unary";
+    input: typeof ListOwnersRequestSchema;
+    output: typeof ListOwnersResponseSchema;
   },
   /**
    * Every rule the hub knows, those that cannot run included.

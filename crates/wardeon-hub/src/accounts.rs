@@ -42,6 +42,8 @@ pub const HUB: &str = "wardeon-hub";
 pub enum Role {
     /// See everything.
     Viewer,
+    /// See everything, and work on alerts.
+    Analyst,
     /// See everything, and change it.
     Admin,
 }
@@ -51,12 +53,14 @@ impl Role {
     pub fn word(self) -> &'static str {
         match self {
             Role::Viewer => "viewer",
+            Role::Analyst => "analyst",
             Role::Admin => "admin",
         }
     }
 
-    fn parse(word: &str) -> Option<Role> {
-        [Role::Viewer, Role::Admin]
+    /// The role with this word.
+    pub fn parse(word: &str) -> Option<Role> {
+        [Role::Viewer, Role::Analyst, Role::Admin]
             .into_iter()
             .find(|r| r.word() == word)
     }
@@ -146,6 +150,15 @@ impl Book {
     /// If there is no such account.
     pub fn set_password(&mut self, name: &str, password: Password) -> Result<(), String> {
         self.account_mut(name)?.password = password;
+        Ok(())
+    }
+
+    /// Lets an account do something else than before, from now on.
+    ///
+    /// # Errors
+    /// If there is no such account.
+    pub fn set_role(&mut self, name: &str, role: Role) -> Result<(), String> {
+        self.account_mut(name)?.role = role;
         Ok(())
     }
 

@@ -17,13 +17,16 @@ use wardeon_detect::correlate::EventRef;
 use wardeon_detect::ruleset::{Info, State};
 
 use crate::access::Access;
+use crate::accounts::{MAX_NAME_BYTES, Role};
+use crate::alerts::work::{self, Ask, MAX_AT_ONCE, MAX_NOTE_BYTES, Show, Undone};
 use crate::alerts::{self, List};
 use crate::events::{self, MAX_QUERY_BYTES, Search, SearchError, severity};
 use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
-    DetectionService, GetAlertRequest, GetAlertResponse, GetStatusRequest, GetStatusResponse,
-    HubService, ListAlertsRequest, ListAlertsResponse, ListRulesRequest, ListRulesResponse, Rule,
-    RuleState, SearchEventsRequest, SearchEventsResponse,
+    AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetStatusRequest,
+    GetStatusResponse, HubService, ListAlertsRequest, ListAlertsResponse, ListOwnersRequest,
+    ListOwnersResponse, ListRulesRequest, ListRulesResponse, Rule, RuleState, SearchEventsRequest,
+    SearchEventsResponse, Verdict, WorkOnAlertsRequest, WorkOnAlertsResponse,
 };
 use crate::state::{Shared, now};
 
@@ -172,14 +175,25 @@ impl DetectionService for Api {
         _ctx: Context<'_>,
         req: ListAlertsRequest,
     ) -> Result<ListAlertsResponse, Status> {
+        if req.owner.len() > MAX_NAME_BYTES {
+            return Err(Status::invalid_argument(format!(
+                "a name is at most {MAX_NAME_BYTES} bytes"
+            )));
+        }
         let q = List {
             limit: limit(req.limit, 50, 200),
             min_severity: req.min_severity,
             before: req.before_unix_nanos.max(0),
             after: req.after_unix_nanos.max(0),
+            show: Show {
+                statuses: req.statuses,
+                owner: req.owner,
+            },
         };
-        self.read(move |s| alerts::list(&s.open, &s.alerts, q).map_err(SearchError::Store))
-            .await
+        self.read(move |s| {
+            alerts::list(&s.worked, &s.open, &s.alerts, &q).map_err(SearchError::Store)
+        })
+        .await
     }
 
     async fn get_alert(
@@ -188,7 +202,8 @@ impl DetectionService for Api {
         req: GetAlertRequest,
     ) -> Result<GetAlertResponse, Status> {
         self.read(move |s| {
-            let alert = alerts::get(&s.open, &s.alerts, req.id).map_err(SearchError::Store)?;
+            let alert = alerts::get(&s.worked, &s.open, &s.alerts, req.id);
+            let alert = alert.map_err(SearchError::Store)?;
             let mut events = Vec::new();
             for r in alert.iter().flat_map(|a| &a.events) {
                 let at = EventRef {
@@ -197,12 +212,80 @@ impl DetectionService for Api {
                 };
                 events.extend(events::find(&s.events, at).map_err(SearchError::Store)?);
             }
-            Ok(GetAlertResponse { alert, events })
+            let history = if alert.is_some() {
+                work::history(&s.alerts, req.id).map_err(SearchError::Store)?
+            } else {
+                Vec::new()
+            };
+            Ok(GetAlertResponse {
+                alert,
+                events,
+                history,
+            })
         })
         .await
         .and_then(|r| match r.alert {
             Some(_) => Ok(r),
             None => Err(Status::not_found("no such alert; it may have been deleted")),
+        })
+    }
+
+    async fn work_on_alerts(
+        &self,
+        ctx: Context<'_>,
+        req: WorkOnAlertsRequest,
+    ) -> Result<WorkOnAlertsResponse, Status> {
+        let who = self.access.who(&ctx, Role::Analyst)?;
+        let owner = req.owner.as_deref().filter(|o| !o.is_empty());
+        if let Some(why) = wrong(&req) {
+            return Err(Status::invalid_argument(why));
+        }
+        if let Some(owner) = owner
+            && !self.access.analysts().iter().any(|a| a == owner)
+        {
+            return Err(Status::invalid_argument(format!(
+                "{owner} is no account that may work on alerts"
+            )));
+        }
+        let message = said(&req, &who.name);
+        let done = self.read(move |s| {
+            let ask = Ask {
+                ids: &req.ids,
+                status: req.status,
+                verdict: req.verdict,
+                owner: req.owner.as_deref(),
+                note: req.note.trim(),
+                by: &who.name,
+                now: now(),
+            };
+            let done = work::change(&s.worked, &s.open, &s.alerts, &ask);
+            s.counts.open.store(alerts::lock(&s.open).len(), Relaxed);
+            Ok(done)
+        });
+        let work = done.await?.map_err(|e| match e {
+            Undone::Missing(id) => Status::not_found(format!(
+                "there is no alert {id} any more; nothing was changed"
+            )),
+            Undone::Names => Status::resource_exhausted(
+                "alerts were handled by too many different accounts within a year",
+            ),
+            Undone::Store(e) => {
+                eprintln!("wardeon-hub: what was done about alerts could not be stored: {e}");
+                Status::internal("the hub could not store this; its log says why")
+            }
+        })?;
+        self.did(&ctx, "intrusion_detection", "alerts-handled", message)
+            .await;
+        Ok(WorkOnAlertsResponse { work })
+    }
+
+    async fn list_owners(
+        &self,
+        _ctx: Context<'_>,
+        _req: ListOwnersRequest,
+    ) -> Result<ListOwnersResponse, Status> {
+        Ok(ListOwnersResponse {
+            names: self.access.analysts(),
         })
     }
 
@@ -235,6 +318,53 @@ impl DetectionService for Api {
             Ok(res)
         })
         .await
+    }
+}
+
+/// What is wrong with what somebody asks to be done about alerts.
+fn wrong(req: &WorkOnAlertsRequest) -> Option<String> {
+    let note = req.note.trim();
+    if req.ids.is_empty() || req.ids.len() > MAX_AT_ONCE {
+        return Some(format!("name 1 to {MAX_AT_ONCE} alerts"));
+    }
+    if note.len() > MAX_NOTE_BYTES {
+        return Some(format!("a note is at most {MAX_NOTE_BYTES} bytes"));
+    }
+    let closes = req.status == AlertStatus::Closed;
+    if closes && req.verdict == Verdict::Unspecified {
+        return Some("say what the alerts turned out to be, to close them".into());
+    }
+    if !closes && req.verdict != Verdict::Unspecified {
+        return Some("only an alert that is closed turned out to be something".into());
+    }
+    if req.status == AlertStatus::Unspecified && req.owner.is_none() && note.is_empty() {
+        return Some("say what is to be done about the alerts".into());
+    }
+    None
+}
+
+/// What `by` did about alerts, after their name.
+fn said(req: &WorkOnAlertsRequest, by: &str) -> String {
+    let n = req.ids.len();
+    let alerts = if n == 1 {
+        "an alert".to_owned()
+    } else {
+        format!("{n} alerts")
+    };
+    match (req.status, req.owner.as_deref()) {
+        (AlertStatus::Closed, _) => {
+            let verdict = match req.verdict {
+                Verdict::Expected => "expected",
+                Verdict::FalseAlarm => "a false alarm",
+                Verdict::Handled | Verdict::Unspecified => "handled",
+            };
+            format!("closed {alerts} as {verdict}")
+        }
+        (AlertStatus::New, _) => format!("put {alerts} back among the new"),
+        (_, Some("")) => format!("took {alerts} from whoever had it"),
+        (_, Some(owner)) if owner != by => format!("handed {alerts} to {owner}"),
+        (_, Some(_)) | (AlertStatus::InProgress, None) => format!("took up {alerts}"),
+        (AlertStatus::Unspecified, None) => format!("wrote a note on {alerts}"),
     }
 }
 

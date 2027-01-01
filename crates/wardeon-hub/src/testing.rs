@@ -29,15 +29,19 @@ pub fn code(next: bool) -> String {
     )
 }
 
-/// Adds an administrator, a viewer and some agents to the hub in `dir`,
-/// unless they are there. Their passwords take no time to check.
+/// Adds an administrator, an analyst, a viewer and some agents to the hub in
+/// `dir`, unless they are there. Their passwords take no time to check.
 pub fn people(dir: &Path) {
     let done = Store::new(dir).change(|b: &mut Book| {
         if !b.accounts.is_empty() {
             return Ok(());
         }
         let password = Password::with(PASSWORD, NonZeroU32::MIN).map_err(|e| e.to_string())?;
-        for (name, role) in [("gembit", Role::Admin), ("eve", Role::Viewer)] {
+        for (name, role) in [
+            ("gembit", Role::Admin),
+            ("ann", Role::Analyst),
+            ("eve", Role::Viewer),
+        ] {
             b.add_account(Account {
                 name: name.into(),
                 role,

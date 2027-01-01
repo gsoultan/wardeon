@@ -8,8 +8,8 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 Status: pre-alpha. Working today: agents that ship log files and the systemd
 journal and tell when a file that matters changes, storage and search in
 TalusDB, detection with Sigma rules (82 come with it), alerts that show what
-they are based on and go to Telegram, email and webhooks, and a console for
-all of it. People sign in, each agent has a key of its own, and both can use
+they are based on, go to Telegram, email and webhooks and are worked on by
+people, and a console for all of it. People sign in, each agent has a key of its own, and both can use
 TLS. The hub and the agents update
 themselves from signed releases.
 
@@ -65,7 +65,23 @@ recovery codes sets up a new second factor after
 
     sudo wardeon-hub account reset-2fa gembit
 
+An account can change everything unless it is added with less: `--analyst`
+sees everything and works on alerts, `--viewer` only sees. What an account may
+do is changed with
+
+    sudo wardeon-hub account role ann analyst
+
 `wardeon-hub --help` lists what else can be done from a shell.
+
+## Working on alerts
+
+A new alert is nobody's. Take it, and it is in progress with your name on it;
+hand it over, and it is with somebody else; close it, and say whether it was
+handled, expected or a false alarm. Notes stay with it, and its page shows who
+did what and when. On the Alerts page you select several and do the same for
+all of them. What happens again after an alert was closed is another alert.
+[ADR 0015](doc/adr/0015-what-people-do-about-an-alert-is-kept-with-it.md) says
+how it works.
 
 ## Notifications
 

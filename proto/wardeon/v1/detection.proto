@@ -13,6 +13,12 @@ service DetectionService {
   rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
   // One alert with the events behind it.
   rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+  // Takes up alerts, hands them to someone, closes them or adds a note, all
+  // of them or none. An alert that is closed is added to no longer: what its
+  // rule finds next about the same thing raises another.
+  rpc WorkOnAlerts(WorkOnAlertsRequest) returns (WorkOnAlertsResponse);
+  // The accounts an alert can be handed to, by name.
+  rpc ListOwners(ListOwnersRequest) returns (ListOwnersResponse);
   // Every rule the hub knows, those that cannot run included.
   rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
 }
@@ -50,6 +56,52 @@ message Alert {
   repeated EventRef events = 17;
   // When the hub last added to the alert.
   int64 updated_unix_nanos = 18;
+  // What people did about it.
+  Work work = 19;
+}
+
+// Where people are with an alert.
+enum AlertStatus {
+  ALERT_STATUS_UNSPECIFIED = 0;
+  // Nobody has taken it up.
+  ALERT_STATUS_NEW = 1;
+  ALERT_STATUS_IN_PROGRESS = 2;
+  ALERT_STATUS_CLOSED = 3;
+}
+
+// What an alert turned out to be.
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  // An attack or a fault, and it was dealt with.
+  VERDICT_HANDLED = 1;
+  // It happened, and it was meant to, such as a test or planned work.
+  VERDICT_EXPECTED = 2;
+  // What the rule says did not happen.
+  VERDICT_FALSE_ALARM = 3;
+}
+
+message Work {
+  AlertStatus status = 1;
+  // Given when it was closed.
+  Verdict verdict = 2;
+  // The account that looks after it; empty for none.
+  string owner = 3;
+  uint32 notes = 4;
+  // The last change, and who made it; empty and 0 for none yet.
+  string changed_by = 5;
+  int64 changed_unix_nanos = 6;
+}
+
+// One thing somebody did about an alert.
+message WorkEntry {
+  int64 time_unix_nanos = 1;
+  // The account that did it.
+  string by = 2;
+  // What holds from then on.
+  AlertStatus status = 3;
+  Verdict verdict = 4;
+  string owner = 5;
+  string note = 6;
 }
 
 // One value that made a rule match.
@@ -77,6 +129,10 @@ message ListAlertsRequest {
   int64 before_unix_nanos = 3;
   // Only alerts last active at or after this time; 0 for all.
   int64 after_unix_nanos = 4;
+  // Only alerts with one of these; all when there is none.
+  repeated AlertStatus statuses = 5;
+  // Only alerts this account looks after; all when empty.
+  string owner = 6;
 }
 
 message ListAlertsResponse {
@@ -93,6 +149,36 @@ message GetAlertResponse {
   Alert alert = 1;
   // The stored events alert.events names, those since deleted left out.
   repeated Event events = 2;
+  // What people did about it, oldest first: the latest 200 of them.
+  repeated WorkEntry history = 3;
+}
+
+message WorkOnAlertsRequest {
+  // 1 to 200 of them.
+  repeated uint64 ids = 1;
+  // What they are to be. Unspecified leaves it, but for a new one that gets
+  // an owner: that is then in progress.
+  AlertStatus status = 2;
+  // Needed to close them, and only then.
+  Verdict verdict = 3;
+  // An account that may work on alerts, or empty for nobody. Unset leaves it,
+  // but for one nobody has that is taken up or closed: whoever does that gets
+  // it.
+  optional string owner = 4;
+  // At most 4096 bytes.
+  string note = 5;
+}
+
+message WorkOnAlertsResponse {
+  // How they stand now, in the order of ids.
+  repeated Work work = 1;
+}
+
+message ListOwnersRequest {}
+
+message ListOwnersResponse {
+  // At most 200: there are no more accounts.
+  repeated string names = 1;
 }
 
 enum RuleState {
