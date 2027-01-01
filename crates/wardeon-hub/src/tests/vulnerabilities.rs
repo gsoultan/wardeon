@@ -151,6 +151,24 @@ fn what_is_known_to_be_wrong_with_a_host_is_found_shown_and_told() {
     assert_eq!((one.name.as_str(), one.total), ("web-01", 2));
     assert_eq!((one.critical, one.fixable, one.exploited), (1, 1, 0));
     assert_eq!(two.state, VulnerableHostState::NotListed);
+    let some = |filter: &str, offset: u32| {
+        let req = pb::ListVulnerableHostsRequest {
+            filter: filter.into(),
+            offset,
+            ..Default::default()
+        };
+        let res: pb::ListVulnerableHostsResponse = hub.call(HOSTS, &req.encode_to_vec()).unwrap();
+        let names: Vec<String> = res.hosts.into_iter().map(|h| h.name).collect();
+        (names, res.total)
+    };
+    assert_eq!(some("WEB 02", 0), (vec!["web-02".to_owned()], 1));
+    assert_eq!(some("", 1), (vec!["web-02".to_owned()], 2));
+    let long = pb::ListVulnerabilitiesRequest {
+        filter: "a".repeat(5_000),
+        ..Default::default()
+    };
+    let long = hub.call::<pb::ListVulnerabilitiesResponse>(LIST, &long.encode_to_vec());
+    assert!(long.unwrap_err().contains("invalid_argument"));
     let any = pb::ListVulnerabilitiesRequest::default();
     let all = hub.weak(&any);
     let worst = &all[0];

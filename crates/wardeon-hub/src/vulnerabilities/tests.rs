@@ -488,6 +488,38 @@ fn a_host_is_compared_again_when_it_or_its_list_changed() {
 }
 
 #[test]
+fn what_is_over_or_has_nothing_to_do_with_it_is_not_looked_at() {
+    let hub = Hub::new();
+    hub.host("web-1", DEBIAN, &PACKAGES);
+    hub.publish(&first());
+    hub.compare("web-1", NOW);
+    hub.all.take_stock().unwrap();
+    hub.all.live().due.clear();
+    hub.tell("web-1", InventoryPart::Ports, &Inventory::default());
+    assert!(hub.all.live().due.is_empty());
+
+    // The same list, and something else is known of what is in it.
+    let mut next = first();
+    next.index.lists.retain(|(name, _)| name != ABOUT);
+    hub.publish(&next.about(&[("CVE-2026-1001", 98, true)]));
+    assert!(hub.all.live().due.contains("web-1"));
+    hub.all.remove("web-1").unwrap();
+    assert!(hub.all.live().due.is_empty());
+
+    hub.all.check().unwrap();
+    assert_eq!(hub.all.check().unwrap_err(), "the hub is at it already");
+
+    // A host that was removed while its file was written leaves it behind.
+    let (data, kept) = (hub.dir.path().join("data"), hub.all.path("web-1"));
+    hub.compare("web-1", NOW);
+    let left = hub.all.path("ghost");
+    std::fs::copy(&kept, &left).unwrap();
+    let inventory = Arc::clone(&hub.inventory);
+    Vulnerabilities::open(&data, Source::Off, Keys::default(), inventory).unwrap();
+    assert!(kept.exists() && !left.exists());
+}
+
+#[test]
 fn a_host_waits_for_what_its_agent_has_not_told_and_for_its_list() {
     let hub = Hub::new();
     hub.publish(&first());
@@ -550,6 +582,43 @@ fn only_the_lists_that_are_needed_are_kept() {
 }
 
 #[test]
+fn what_several_packages_of_a_host_have_is_counted_once() {
+    let hub = Hub::new();
+    let packages = [
+        ("curl", "1", ""),
+        ("libssl3t64", "1", "openssl"),
+        ("zlib1g", "1", "zlib"),
+    ];
+    hub.host("web-1", DEBIAN, &packages);
+    hub.host("web-2", DEBIAN, &packages);
+    let list = Published::new(1_798_000_000)
+        .about(&[("CVE-2026-1001", 98, false), ("CVE-2026-1002", 55, false)])
+        .list(
+            "debian-13",
+            &[
+                ("curl", "CVE-2026-1001", ""),
+                ("openssl", "CVE-2026-1001", "2"),
+                ("zlib", "CVE-2026-1001", "2"),
+                ("zlib", "CVE-2026-1002", "2"),
+            ],
+        );
+    hub.publish(&list);
+    hub.compare("web-1", NOW + 5 * SEC);
+    hub.compare("web-2", NOW);
+    let both = ["web-1", "web-2"];
+    let all = [
+        "CVE-2026-1001 curl,openssl,zlib on 2, 2 fixable",
+        "CVE-2026-1002 zlib on 2, 2 fixable",
+    ];
+    assert_eq!(hub.find(&both, &[], |_| {}), page(&all));
+    let of = hub.find(&both, &["openssl"], |_| {});
+    assert_eq!(of.all, ["CVE-2026-1001 openssl on 2, 2 fixable"]);
+    let cve = "CVE-2026-1001".parse().unwrap();
+    let (sum, ..) = hub.all.one(cve, &both.map(str::to_owned), 9).unwrap();
+    assert_eq!(i64::from(sum.unwrap().since) * SEC, NOW);
+}
+
+#[test]
 fn what_is_on_the_hosts_is_found_by_any_word_and_the_worst_first() {
     let hub = Hub::new();
     hub.host("web-1", DEBIAN, &PACKAGES);
@@ -599,10 +668,7 @@ fn what_is_on_the_hosts_is_found_by_any_word_and_the_worst_first() {
     let (sum, on, total) = hub.all.one(cve, &hosts, 10).unwrap();
     let sum = sum.unwrap();
     assert_eq!(line(&sum), of_1);
-    assert_eq!(
-        sum.about.text,
-        "What CVE-2026-1001 is, in a parser of Größen"
-    );
+    assert_eq!(sum.about.text, "A flaw of 98 tenths, in a parser of Größen");
     assert_eq!((total, i64::from(sum.since) * SEC), (2, NOW));
     let on: Vec<_> = on
         .iter()

@@ -49,7 +49,7 @@ impl Published {
                 ransom: false,
                 likely: u16::from(*score) * 10,
                 published: 20_000,
-                text: format!("What {name} is, in a parser of Größen"),
+                text: format!("A flaw of {score} tenths, in a parser of Größen"),
             };
             (name.parse().unwrap(), about)
         });
