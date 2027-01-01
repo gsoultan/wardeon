@@ -13,6 +13,7 @@ pub mod builtin;
 pub mod correlate;
 pub mod decode;
 pub mod engine;
+pub mod json;
 pub mod network;
 pub mod pattern;
 pub mod ruleset;

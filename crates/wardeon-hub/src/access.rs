@@ -17,6 +17,7 @@
 
 mod confirm;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::io;
@@ -32,7 +33,7 @@ use kinetio_http::grpc::{Call, GrpcService, Status};
 
 use crate::accounts::{Account, Agent, Book, Failed, Role, Stamp, Store};
 use crate::factor::Secret;
-use crate::secret::{Digest, Password, digest, token};
+use crate::secret::{Digest, Password, digest, token, unbase64};
 use crate::silence::Seen;
 
 use confirm::Half;
@@ -107,6 +108,14 @@ pub fn need(service: &str, method: &str) -> Need {
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners") => Need::Role(Role::Analyst),
         _ => Need::Role(Role::Admin),
     }
+}
+
+/// Why [`Access::program`] does not know who sends a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    NoKey,
+    /// It has a key that nobody has.
+    Key,
 }
 
 /// A service behind a check of who calls it.
@@ -525,8 +534,7 @@ impl Access {
         let key = bearer(req).map(digest);
         let mut live = self.live();
         if key.is_none_or(|k| !live.keys.contains_key(&k)) {
-            live.stranger = address(req).or(live.stranger);
-            self.strangers.fetch_add(1, Relaxed);
+            self.strange(&mut live, req);
             return Err(Status::unauthenticated(if key.is_some() {
                 "the hub does not know this key; add the agent on the console's Agents page and \
                  set WARDEON_AGENT_KEY to the key it gives"
@@ -538,6 +546,36 @@ impl Access {
         Ok(())
     }
 
+    /// Who sends this request, which is no call but what a program sends by
+    /// itself, by its key; and records that it did.
+    ///
+    /// # Errors
+    /// If it has no key, or one nobody has.
+    pub fn program(&self, req: &Request<'_>) -> Result<String, Unknown> {
+        let key = any_key(req).map(|k| digest(&k));
+        let mut live = self.live();
+        let name = key
+            .and_then(|k| live.keys.get(&k))
+            .and_then(|i| live.book.agents.get(*i))
+            .map(|a| a.name.clone());
+        let Some(name) = name else {
+            self.strange(&mut live, req);
+            return Err(if key.is_some() {
+                Unknown::Key
+            } else {
+                Unknown::NoKey
+            });
+        };
+        live.called(&name, req);
+        Ok(name)
+    }
+
+    /// Counts a request with a key nobody has, or none.
+    fn strange(&self, live: &mut Live, req: &Request<'_>) {
+        live.stranger = address(req).or(live.stranger);
+        self.strangers.fetch_add(1, Relaxed);
+    }
+
     /// Checks that what came with a call's key is from the agent the key is
     /// of, and records that the agent called.
     ///
@@ -546,16 +584,9 @@ impl Access {
     pub fn sender(&self, req: &Request<'_>, sender: &str) -> Result<(), Status> {
         let key = bearer(req).map(digest);
         let mut live = self.live();
-        let Live {
-            keys,
-            book,
-            seen,
-            tell,
-            ..
-        } = &mut *live;
         let agent = key
-            .and_then(|k| keys.get(&k))
-            .and_then(|i| book.agents.get(*i))
+            .and_then(|k| live.keys.get(&k))
+            .and_then(|i| live.book.agents.get(*i))
             .ok_or_else(|| Status::unauthenticated("the hub does not know this key"))?;
         if agent.name != sender {
             return Err(Status::permission_denied(format!(
@@ -565,22 +596,7 @@ impl Access {
                 sender.escape_debug()
             )));
         }
-        // Allocates the first time an agent calls, and never again.
-        if !seen.contains_key(sender) {
-            seen.insert(sender.to_owned(), Seen::default());
-        }
-        if let Some(s) = seen.get_mut(sender) {
-            let client = cut(
-                req.header("user-agent").unwrap_or_default(),
-                MAX_CLIENT_BYTES,
-            );
-            if s.called(client, crate::state::now(), Instant::now())
-                && let Some(t) = tell
-            {
-                // Full means it is about to look.
-                let _ = t.try_send(());
-            }
-        }
+        live.called(sender, req);
         Ok(())
     }
 
@@ -658,6 +674,26 @@ impl Live {
         });
         self.used.retain(|n, _| book.account(n).is_some());
         (self.book, self.stamp) = (book, stamp);
+    }
+
+    /// Records that `agent` called with `req`.
+    fn called(&mut self, agent: &str, req: &Request<'_>) {
+        // Allocates the first time an agent calls, and never again.
+        if !self.seen.contains_key(agent) {
+            self.seen.insert(agent.to_owned(), Seen::default());
+        }
+        if let Some(s) = self.seen.get_mut(agent) {
+            let client = cut(
+                req.header("user-agent").unwrap_or_default(),
+                MAX_CLIENT_BYTES,
+            );
+            if s.called(client, crate::state::now(), Instant::now())
+                && let Some(t) = &self.tell
+            {
+                // Full means it is about to look.
+                let _ = t.try_send(());
+            }
+        }
     }
 
     /// Counts a try to sign in from `from`.
@@ -776,6 +812,18 @@ pub fn set_cookie(req: &Request<'_>, tls: bool, secret: Option<(&str, Duration)>
 fn bearer<'a>(req: &Request<'a>) -> Option<&'a str> {
     let (scheme, key) = req.header("authorization")?.split_once(' ')?;
     scheme.eq_ignore_ascii_case("bearer").then_some(key.trim())
+}
+
+/// The same where a program sends it that was not made for this hub: as a
+/// bearer token, as Splunk's collector takes one, or as a password.
+fn any_key<'a>(req: &Request<'a>) -> Option<Cow<'a, str>> {
+    let (scheme, key) = req.header("authorization")?.split_once(' ')?;
+    let (is, key) = (|s| scheme.eq_ignore_ascii_case(s), key.trim());
+    if is("basic") {
+        let text = String::from_utf8(unbase64(key)?).ok()?;
+        return Some(Cow::Owned(text.split_once(':')?.1.to_owned()));
+    }
+    (is("bearer") || is("splunk")).then_some(Cow::Borrowed(key))
 }
 
 /// Where the request came from.

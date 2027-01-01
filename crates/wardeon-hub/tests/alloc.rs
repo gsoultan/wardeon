@@ -57,6 +57,8 @@ from 127.0.0.1
 /// How often lines are written in each of so many runs.
 const WRITES: u64 = 20;
 const RUNS: u64 = 5;
+/// How often a program sends the same.
+const SENT: u64 = 40;
 
 /// The fewest allocations in several runs of `send`. Nobody answers a line, so
 /// each run ends when nothing has allocated for a while; and the store writes
@@ -126,6 +128,32 @@ fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
         "POST /wardeon.v1.IngestService/Push HTTP/1.1\r\nhost: x\r\n\
          authorization: Bearer {}\r\nuser-agent: wardeon-agent/0.0.1\r\n\
          content-type: application/proto\r\ncontent-length: {}\r\n\r\n",
+        key.trim_end(),
+        body.len()
+    )
+    .into_bytes();
+    req.extend_from_slice(&body);
+    req
+}
+
+/// The same as a program sends it, as JSON.
+fn sent(key: &str, events: u32, pad: usize) -> Vec<u8> {
+    let mut body = Vec::new();
+    for i in 0..events {
+        let ip = ["203.0.113.7", "198.51.100.9"]
+            .get(usize::from(i % 2 == 1))
+            .unwrap();
+        let _ = writeln!(
+            body,
+            "{{\"ident\":\"sshd\",\"level\":\"info\",\"n\":{i},\"log\":\"Failed password for root \
+             from {ip} port {} ssh2{}\"}}",
+            1000 + i,
+            " ".repeat(pad)
+        );
+    }
+    let mut req = format!(
+        "POST /intake HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\n\r\n",
         key.trim_end(),
         body.len()
     )
@@ -225,6 +253,33 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     assert!(few < 10, "a push allocated {few} times");
     println!("{few} allocations a push, whatever is in it");
 
+    // The same for what programs send. It is read a few times, so what it
+    // allocates depends on how much it is, and not on how many events.
+    let (few, many) = (sent(&key, 5, 8000), sent(&key, 400, 0));
+    assert!(few.len().abs_diff(many.len()) < 8000);
+    let mut least = |req: &[u8]| {
+        let mut least = u64::MAX;
+        for _ in 0..SENT {
+            let before = ALLOCS.load(SeqCst);
+            c.write_all(req).unwrap();
+            let mut n = 0;
+            while !answer.get(..n).unwrap().ends_with(b"}") {
+                n += c.read(answer.get_mut(n..).unwrap()).unwrap();
+            }
+            assert!(answer.get(..n).unwrap().starts_with(b"HTTP/1.1 200"));
+            least = least.min(ALLOCS.load(SeqCst) - before);
+        }
+        least
+    };
+    least(&many);
+    let (few, many) = (least(&few), least(&many));
+    println!("{few} allocations for 5 events of a program, {many} for 400");
+    assert!(
+        many <= few + 10,
+        "5 events of a program allocated {few} times, 400 events {many} times"
+    );
+    assert!(few < 60, "5 events of a program allocated {few} times");
+
     // The same for the lines of devices. They come in one read, so they are
     // stored in one write, if the machine has time for it.
     let mut device = TcpStream::connect(&syslog).unwrap();
@@ -261,8 +316,9 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
 
     stop.shutdown();
     assert!(hub.join().unwrap());
-    // All of it was stored: 680 pushes, and what came over TCP of the lines.
-    let pushed = 600 * 500 + 40 * 8 + 40 * 500;
+    // All of it was stored: 680 pushes, what programs sent, and what came
+    // over TCP of the lines.
+    let pushed = 600 * 500 + 40 * 8 + 40 * 500 + SENT * (400 + 5 + 400);
     let stats = Talus::open(dir.join("events"));
     let stats = stats.unwrap().stats();
     let of_device = stats.memory_rows + stats.file_rows - pushed;

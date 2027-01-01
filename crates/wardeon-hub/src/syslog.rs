@@ -127,6 +127,6 @@ fn kind(line: &str) -> &'static str {
     use wardeon_core::{Event, Limits, source};
     let mut e = Event::new(crate::state::now(), source::SYSLOG, Limits::DEFAULT);
     e.set_message(line);
-    wardeon_detect::decode::decode(&mut e);
+    wardeon_detect::decode::decode(&mut e, &mut Default::default());
     device(e.source())
 }

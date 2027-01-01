@@ -69,14 +69,14 @@ export default function Agents() {
       ) : last === undefined || last.total === 0 ? (
         filter === '' ? (
           <Alert color="gray" title="No agents yet">
-            {mayChange ? 'Add one for each host you want to watch, and one for each Gateon gateway. Each gets a key of its own.' : 'An administrator can add one for each host to watch.'}
+            {mayChange ? 'Add one for each host you want to watch, each Gateon gateway, and each program that sends its own events. Each gets a key of its own.' : 'An administrator can add one for each host, gateway and program to watch.'}
           </Alert>
         ) : (
           <Alert color="gray" title="No agents match">Try part of a name, or clear the filter.</Alert>
         )
       ) : (
         <>
-          <Text size="sm" c="dimmed">{count(last.total, 'agent')}. An agent calls every minute, even with nothing to send, and one that has not for 3 minutes raises an alert. Events are counted from when the hub started.</Text>
+          <Text size="sm" c="dimmed">{count(last.total, 'agent')}. A Wardeon agent calls every minute, even with nothing to send, and one that has not for 3 minutes raises an alert. Events are counted from when the hub started.</Text>
           <AgentTable agents={list.data.pages.flatMap((p) => p.agents)} act={mayChange ? setTask : undefined} />
           {list.hasNextPage && (
             <Group>

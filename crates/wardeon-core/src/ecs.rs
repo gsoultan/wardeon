@@ -102,6 +102,10 @@ pub const PARENT_COMMAND_LINE: &str = "process.parent.command_line";
 pub const PARENT_PID: &str = "process.parent.pid";
 /// A service, as the system knows it.
 pub const SERVICE_NAME: &str = "service.name";
+/// The container that wrote it.
+pub const CONTAINER_NAME: &str = "container.name";
+/// The part of a program that wrote it, as the program calls it.
+pub const LOG_LOGGER: &str = "log.logger";
 /// A value in the registry of Windows, with its whole path.
 pub const REGISTRY_PATH: &str = "registry.path";
 /// What was put there.

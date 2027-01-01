@@ -29,6 +29,7 @@ use ports::free_address;
 use wardeon_update::testing::Signer;
 
 mod exceptions;
+mod intake;
 mod notify;
 #[path = "../tests/ports/mod.rs"]
 mod ports;

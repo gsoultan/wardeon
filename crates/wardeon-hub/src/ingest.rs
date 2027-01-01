@@ -25,7 +25,7 @@ use talus::{Durability, WriteBatch};
 use wardeon_core::wire::{Batch, decode_event};
 use wardeon_core::{Event, Limits, ecs, source};
 use wardeon_detect::correlate::EventRef;
-use wardeon_detect::decode::decode;
+use wardeon_detect::decode::{Spare, decode};
 use wardeon_detect::engine::Scratch;
 use wardeon_detect::ruleset::Memory;
 
@@ -315,6 +315,7 @@ struct Work {
     notices: Arc<Notices>,
     shutdown: Shutdown,
     event: Event,
+    spare: Spare,
     text: String,
     scratch: Scratch,
     memory: Memory,
@@ -339,6 +340,7 @@ impl Work {
             notices,
             shutdown,
             event: Event::new(0, "", Limits::DEFAULT),
+            spare: Spare::default(),
             text: String::new(),
             scratch: Scratch::new(),
             jobs: Vec::with_capacity(MAX_TOGETHER),
@@ -462,7 +464,7 @@ impl Work {
         let mut fresh = true;
         for (n, raw) in (0u32..).zip(batch.events()) {
             let raw = raw.map_err(|_| Refused::Bad("malformed batch"))?;
-            let (cut, given) = prepare(raw, &mut self.event, sender, now)?;
+            let (cut, given) = prepare(raw, &mut self.event, &mut self.spare, sender, now)?;
             trimmed += u32::from(cut > 0);
             if fresh || self.rows_full() {
                 fresh = false;
@@ -579,9 +581,9 @@ impl Work {
                 }
                 // Read again rather than kept: most events match nothing,
                 // and a copy of each would cost more than this.
-                let ready = raw
-                    .ok()
-                    .and_then(|r| prepare(r, &mut self.event, sender, read.now).ok());
+                let ready = raw.ok().and_then(|r| {
+                    prepare(r, &mut self.event, &mut self.spare, sender, read.now).ok()
+                });
                 let shown = ready.is_some() && !shared.exceptions.cover_all(&self.event, read.now);
                 let at = EventRef {
                     time: self.event.time_unix_nanos(),
@@ -682,12 +684,13 @@ fn sender(batch: &Batch) -> &str {
 fn prepare(
     raw: &[u8],
     event: &mut Event,
+    spare: &mut Spare,
     sender: &str,
     now: i64,
 ) -> Result<(u32, Option<i64>), Refused> {
     let cut = decode_event(raw, event).map_err(|_| Refused::Bad("malformed event"))?;
     let ours = source::is_ours(event.source());
-    decode(event);
+    decode(event, spare);
     // A log line may say in its header that it is from the hub or from an
     // agent's own checks. Whoever can write to the log wrote that.
     let from = event.source();

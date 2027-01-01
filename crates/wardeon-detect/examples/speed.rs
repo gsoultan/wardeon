@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use wardeon_core::{Event, Limits, ecs, source};
 use wardeon_detect::builtin;
-use wardeon_detect::decode::decode;
+use wardeon_detect::decode::{Spare, decode};
 use wardeon_detect::engine::Scratch;
 use wardeon_detect::ruleset::{Ruleset, Source};
 
@@ -68,6 +68,14 @@ const DEVICES: &[(&str, &str)] = &[
         "UniFi",
         "<14>Dec 29 12:00:01 UDM CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Admin Accessed UniFi Network|1|UNIFIcategory=Audit UNIFIsubCategory=Access UNIFIhost=Office UDM UNIFIaccessMethod=web UNIFIadmin=Ann B src=10.0.0.5 msg=Ann B accessed UniFi Network using the web. Source IP: 10.0.0.5",
     ),
+    (
+        "JSON of Caddy",
+        r#"{"level":"info","ts":1798801199.5,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"203.0.113.7","remote_port":"51234","client_ip":"203.0.113.7","proto":"HTTP/2.0","method":"GET","host":"shop.example","uri":"/index.php?id=1","headers":{"User-Agent":["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"],"Accept":["*/*"],"Referer":["https://shop.example/"]},"tls":{"resumed":false,"version":772,"cipher_suite":4865,"proto":"h2","server_name":"shop.example"}},"bytes_read":0,"user_id":"","duration":0.002,"size":1234,"status":200,"resp_headers":{"Server":["Caddy"],"Content-Type":["text/html"]}}"#,
+    ),
+    (
+        "JSON of Docker with JSON in it",
+        r#"{"log":"{\"level\":30,\"time\":1798801199000,\"pid\":12,\"hostname\":\"api-1\",\"msg\":\"user logged in\",\"user\":\"ann\",\"ip\":\"203.0.113.7\"}\n","stream":"stdout","time":"2027-01-01T10:59:59.123456789Z"}"#,
+    ),
 ];
 
 /// `n` rules shaped like Sigma's public ones for commands and web requests.
@@ -94,12 +102,12 @@ fn main() {
         events.push(e);
     }
     const ROUNDS: usize = 200_000;
-    let mut e = Event::new(0, "", Limits::DEFAULT);
+    let (mut e, mut spare) = (Event::new(0, "", Limits::DEFAULT), Spare::default());
     let start = Instant::now();
     for _ in 0..ROUNDS {
         for src in &events {
             e.clone_from(src);
-            decode(&mut e);
+            decode(&mut e, &mut spare);
         }
     }
     let each = start.elapsed().as_nanos() as f64 / (ROUNDS * events.len()) as f64;
@@ -112,7 +120,7 @@ fn main() {
         let start = Instant::now();
         for _ in 0..ROUNDS {
             e.clone_from(&src);
-            decode(&mut e);
+            decode(&mut e, &mut spare);
         }
         let named = start.elapsed().as_nanos() as f64 / ROUNDS as f64;
         let start = Instant::now();
@@ -147,7 +155,7 @@ fn main() {
         for _ in 0..ROUNDS {
             for src in &events {
                 e.clone_from(src);
-                decode(&mut e);
+                decode(&mut e, &mut spare);
                 hits += set.matches(&e, &mut scratch).len();
             }
         }
