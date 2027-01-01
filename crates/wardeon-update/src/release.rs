@@ -4,6 +4,7 @@
 //! What a release says of itself, and whether to believe it.
 
 use std::fmt;
+use std::io::{self, Read, Write};
 
 use aws_lc_rs::digest::{Context, SHA256, digest};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
@@ -22,6 +23,8 @@ pub const MAX_RELEASE_BYTES: usize = 64 * 1024;
 /// The most one of its files takes.
 pub const MAX_FILE_BYTES: u64 = 64 << 20;
 const MAX_FILES: usize = 64;
+/// How much of a file is copied at once.
+const PIECE: usize = 64 * 1024;
 const MAX_NAME_BYTES: usize = 128;
 
 /// A version, such as 1.2.3. Later ones are greater.
@@ -97,6 +100,30 @@ impl File {
             c.update(bytes);
             c
         })
+    }
+
+    /// Copies `from` to `to` and says whether that is what the release says
+    /// it is. It stops at what is longer, so that is not copied in full.
+    ///
+    /// # Errors
+    /// If one cannot be read, or the other not written.
+    pub fn copy(&self, from: impl Read, mut to: impl Write) -> io::Result<bool> {
+        let mut from = from.take(self.size.saturating_add(1));
+        let mut hash = Context::new(&SHA256);
+        let mut size = 0;
+        let mut piece = vec![0; PIECE];
+        loop {
+            let n = match from.read(&mut piece) {
+                Ok(0) => return Ok(self.is_hashed(size, &hash)),
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            let read = piece.get(..n).unwrap_or_default();
+            hash.update(read);
+            to.write_all(read)?;
+            size += n as u64;
+        }
     }
 
     /// The same, for `size` bytes that went through `hash` one by one.
@@ -303,6 +330,32 @@ mod tests {
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_file_is_copied_in_pieces_and_known_by_all_of_them() {
+        let bytes: Vec<u8> = (0..PIECE * 2 + 5).map(|i| (i % 251) as u8).collect();
+        let f = File::of("list", &bytes);
+        let mut to = Vec::new();
+        assert!(f.copy(bytes.as_slice(), &mut to).unwrap());
+        assert_eq!(to, bytes);
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 1;
+        let first = bytes.chunks(PIECE).next().unwrap();
+        for not in [&other, first, &[]] {
+            assert!(!f.copy(not, io::sink()).unwrap());
+        }
+        // What never ends is not copied for ever.
+        let mut to = Vec::new();
+        assert!(!f.copy(io::repeat(0), &mut to).unwrap());
+        assert_eq!(to.len() as u64, f.size + 1);
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        assert!(f.copy(Broken, io::sink()).is_err());
     }
 
     #[test]

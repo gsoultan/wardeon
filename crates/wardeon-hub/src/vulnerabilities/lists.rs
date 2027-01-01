@@ -18,7 +18,7 @@ use std::time::Duration;
 use wardeon_update::{File, Keys};
 use wardeon_vuln::{ABOUT, INDEX, Index, MAX_INDEX_BYTES, Table};
 
-use crate::accounts::replace;
+use crate::accounts::{replace, replace_by};
 use crate::outside;
 
 /// How long one file may take.
@@ -63,6 +63,22 @@ fn disk(dir: &Path) -> impl Fn(io::Error) -> Problem + '_ {
     |e| Problem::Away(format!("{}: {e}", dir.display()))
 }
 
+fn none(at: &str) -> Problem {
+    Problem::Away(format!(
+        "{at}: there is no such file; are the lists published yet?"
+    ))
+}
+
+/// The file `name` in `dir`, and its path.
+fn opened(dir: &Path, name: &str) -> Result<(PathBuf, Opened), Problem> {
+    let path = dir.join(name);
+    match Opened::open(&path) {
+        Ok(f) => Ok((path, f)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(none(&path.display().to_string())),
+        Err(e) => Err(disk(&path)(e)),
+    }
+}
+
 impl Source {
     /// Where that is, in words.
     pub fn name(&self) -> String {
@@ -75,11 +91,6 @@ impl Source {
 
     /// At most `most` bytes of the file `name`. Waits for the network.
     fn get(&self, name: &str, most: usize, timeout: Duration) -> Result<Vec<u8>, Problem> {
-        let none = |at: &str| {
-            Problem::Away(format!(
-                "{at}: there is no such file; are the lists published yet?"
-            ))
-        };
         match self {
             Source::Off => Err(Problem::Away("looking for them is off".into())),
             Source::Web(url) => {
@@ -92,16 +103,8 @@ impl Source {
                 found.map_err(Problem::Away)?.ok_or_else(|| none(&url))
             }
             Source::Folder(dir) => {
-                let path = dir.join(name);
+                let (path, file) = opened(dir, name)?;
                 let mut bytes = Vec::new();
-                let file = match Opened::open(&path) {
-                    Ok(f) => f,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                        return Err(none(&path.display().to_string()));
-                    }
-                    Err(e) => return Err(disk(&path)(e)),
-                };
-                // One that is larger is not what the index tells of.
                 let most = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
                 file.take(most)
                     .read_to_end(&mut bytes)
@@ -121,13 +124,29 @@ impl Source {
         Ok((text, index.map_err(Problem::False)?))
     }
 
-    fn list(&self, file: &File) -> Result<Vec<u8>, Problem> {
+    /// Puts the list `file` into the folder `to`.
+    fn bring(&self, file: &File, to: &Path) -> Result<(), Problem> {
+        let changed = || Problem::False(format!("{} was changed", file.name));
+        if let Source::Folder(dir) = self {
+            let (_, from) = opened(dir, &file.name)?;
+            let mut whole = true;
+            let kept = replace_by(to, &file.name, |f| {
+                whole = file.copy(from, f)?;
+                let other = || io::Error::from(io::ErrorKind::InvalidData);
+                whole.then_some(()).ok_or_else(other)
+            });
+            return if whole {
+                kept.map_err(disk(to))
+            } else {
+                Err(changed())
+            };
+        }
         let most = usize::try_from(file.size).unwrap_or(usize::MAX);
         let bytes = self.get(&file.name, most, LARGE)?;
         if !file.is(&bytes) {
-            return Err(Problem::False(format!("{} was changed", file.name)));
+            return Err(changed());
         }
-        Ok(bytes)
+        replace(to, &file.name, &bytes).map_err(disk(to))
     }
 }
 
@@ -195,8 +214,7 @@ impl Folder {
             let Some(file) = new.list(name).filter(|f| !self.has(f)) else {
                 continue;
             };
-            let bytes = from.list(file)?;
-            replace(&self.0, &file.name, &bytes).map_err(disk(&self.0))?;
+            from.bring(file, &self.0)?;
         }
         // Last, so that it never names one that did not come.
         if old.as_ref() != Some(&new) {
@@ -215,14 +233,14 @@ impl Folder {
         let mut any = false;
         for (_, file) in &index.lists {
             let path = self.0.join(&file.name);
-            match std::fs::read(&path) {
-                Ok(bytes) if file.is(&bytes) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            let kept = match Opened::open(&path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
-                Ok(_) => {
-                    std::fs::remove_file(&path)?;
-                    any = true;
-                }
+            };
+            if !file.copy(kept, io::sink())? {
+                std::fs::remove_file(&path)?;
+                any = true;
             }
         }
         Ok(any)
