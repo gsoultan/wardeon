@@ -320,6 +320,18 @@ fn a_list_from_the_web_is_believed_for_its_signature() {
             .starts_with("List of vulnerabilities that is not")
     );
 
+    // A mirror that changes a list is not believed for the index it copied.
+    publish(&lists(1_798_000_000), 2);
+    let good = lists(1_798_000_000);
+    let name = &good.index.list("debian-13").unwrap().name;
+    let (_, bytes) = good.files.iter().find(|(n, _)| n == name).unwrap();
+    let mut bytes = bytes.clone();
+    *bytes.last_mut().unwrap() ^= 1;
+    shop.put(name, &bytes);
+    let now = check();
+    assert!(now.problem.contains("was changed"), "{now:?}");
+    assert_eq!((now.compared, now.made_unix_nanos), (0, 0));
+
     publish(&lists(1_798_000_000), 2);
     let now = check();
     assert_eq!(now.problem, "");
