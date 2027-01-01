@@ -279,6 +279,28 @@ mod tests {
     }
 
     #[test]
+    fn a_kernel_without_a_signature_counts_and_what_debuggers_read_does_not() {
+        let all = [
+            p(
+                "linux-image-unsigned-6.8.0-52-generic",
+                "6.8.0-52.53",
+                "linux",
+            ),
+            p(
+                "linux-image-unsigned-6.8.0-60-generic-dbgsym",
+                "6.8.0-60.63",
+                "linux",
+            ),
+        ];
+        let (runs, not) = split(Kind::Deb, "6.8.0-52-generic", &all);
+        assert_eq!(runs, ["linux"]);
+        assert_eq!(not.len(), 1);
+        // Else it would say that a restart is enough.
+        let k = Kernels::of(Kind::Deb, "6.8.0-52-generic", &all);
+        assert_eq!(k.newest("linux"), Some("6.8.0-52.53"));
+    }
+
+    #[test]
     fn only_the_kernel_that_runs_counts_on_red_hat() {
         let of = |version: &'static str| {
             ["kernel", "kernel-core", "kernel-modules", "kernel-rt-core"]
