@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use kinetio::sync::mpsc;
 
 use crate::accounts::Failed;
-use crate::alerts::rank;
+use crate::alerts::{self, rank};
 use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
 use crate::state;
@@ -69,6 +69,9 @@ struct Live {
 pub struct State {
     /// Grows whenever there is reason to forget that it failed.
     stamp: u64,
+    /// The id of an alert that would have opened when it was turned on, until
+    /// the task has seen that it is on.
+    on_from: Option<u64>,
     /// When it took an alert last; 0 if never.
     pub sent: i64,
     pub problem: String,
@@ -128,7 +131,20 @@ impl Notices {
     fn take_up(&self, book: Book) {
         let on = book.channels.iter().filter(|c| c.enabled);
         let least = on.map(|c| rank(c.min)).min().unwrap_or(NOBODY);
-        self.live().book = book;
+        let from = alerts::id_at(state::now());
+        let mut live = self.live();
+        let Live {
+            book: before,
+            states,
+        } = &mut *live;
+        for c in book.channels.iter().filter(|c| c.enabled) {
+            let was_on = before.get(c.id).is_some_and(|c| c.enabled);
+            if !was_on {
+                states.entry(c.id).or_default().on_from = Some(from);
+            }
+        }
+        live.book = book;
+        drop(live);
         self.least.store(least, Relaxed);
         self.look();
     }

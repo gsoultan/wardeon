@@ -42,6 +42,16 @@ served by a separate web server can also be of another version than its hub.
 - **Removing the hub keeps the events**, even on purge: they may be the reason
   that somebody is taking the machine apart.
 
+## Licences
+
+Each package lists what is compiled into its program, with the texts of the
+licences, in `/usr/share/doc/<package>/copyright`. `packaging/licences.py`
+writes it from the sources that were just built: what cargo resolved, Rust's
+standard library, C code that crates bring along, and the packages the console's
+build says it took code from. A part without the text of its licence, or under
+one that nobody has looked at, stops the build, so a new dependency cannot slip
+in without one.
+
 ## What it costs
 
 Measured in a virtual machine with Ubuntu 24.04, 2 cores and 2 GB, with
@@ -63,8 +73,6 @@ the gateway served 7 to 12% fewer than without Wardeon.
 
 - Packages for arm64 and for systems without `dpkg`. Nothing in the code is in
   the way.
-- The licences of what is compiled in, listed in the package. Needed before
-  the first release.
 - kinetio-http has no ceiling on connections. Until it has, the hub's is the
   number of files it may open (4096, about 120 MB of memory); while they are
   all taken by somebody, it cannot open the files it stores events in either.

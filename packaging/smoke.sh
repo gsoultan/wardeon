@@ -48,6 +48,10 @@ systemctl is-enabled --quiet wardeon-agent || fail "the agent is not enabled"
 systemctl is-failed --quiet wardeon-agent && fail "the agent was started without a key"
 curl -sS -m 20 "$hub/" | grep -q '<div id="root">' || fail "the hub has no console in it"
 
+for part in "wardeon-hub react" "wardeon-hub zstd-sys" "wardeon-agent aws-lc-sys"; do
+    grep -q "^${part#* } [0-9]" "/usr/share/doc/${part% *}/copyright" || fail "no licence for ${part#* } in ${part% *}"
+done
+
 password=$(wardeon-hub account add smoke)
 key=$(wardeon-hub agent add smoke-01)
 sleep 2 # A running hub looks once a second.
