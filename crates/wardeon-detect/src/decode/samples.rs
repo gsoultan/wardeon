@@ -5,7 +5,7 @@
 
 use wardeon_core::{Event, Limits, Severity, ecs, source};
 
-use super::decode;
+use super::{Spare, decode};
 
 /// When the lines arrive: 2026-12-29T05:00:10Z.
 const CAME: i64 = 1_798_520_410_000_000_000;
@@ -13,7 +13,7 @@ const CAME: i64 = 1_798_520_410_000_000_000;
 fn of(message: &str) -> Event {
     let mut e = Event::new(CAME, source::SYSLOG, Limits::DEFAULT);
     e.set_message(message);
-    decode(&mut e);
+    decode(&mut e, &mut Spare::default());
     e
 }
 
@@ -42,7 +42,7 @@ fn a_line_does_not_rename_the_host_its_sender_named() {
         let mut e = Event::new(0, source::SYSLOG, Limits::DEFAULT);
         e.set_message(line);
         e.push_field(ecs::HOST_NAME, "fw-1");
-        decode(&mut e);
+        decode(&mut e, &mut Spare::default());
         let names = [ecs::HOST_NAME, ecs::OBSERVER_NAME].map(|n| e.field(n));
         assert_eq!(names, [Some("fw-1"), Some("nas")], "{line}");
         let hosts = e.fields().filter(|(n, _)| *n == ecs::HOST_NAME);

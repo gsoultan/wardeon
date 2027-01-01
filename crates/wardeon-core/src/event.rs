@@ -209,6 +209,19 @@ impl Event {
         )
     }
 
+    /// Adds a field whose value is what wrote the event, before that becomes
+    /// what kind of line it is.
+    pub fn push_source(&mut self, name: &str) -> Push {
+        push(
+            &mut self.text,
+            &mut self.fields,
+            &mut self.lost,
+            self.limits,
+            name,
+            &self.source,
+        )
+    }
+
     /// Sets what wrote the event to `part` of the message.
     pub fn set_source_from_message(&mut self, part: Range<usize>) {
         if let Some(s) = self.message.get(part) {
@@ -240,7 +253,18 @@ impl Event {
 
     /// The value of the first field with this name.
     pub fn field(&self, name: &str) -> Option<&str> {
-        self.fields().find(|(n, _)| *n == name).map(|(_, v)| v)
+        let mut start = 0usize;
+        for span in &self.fields {
+            let (name_end, value_end) = (span.name_end as usize, span.value_end as usize);
+            // Most are told apart by their length, without a look at them.
+            if name_end.wrapping_sub(start) == name.len()
+                && self.text.as_bytes().get(start..name_end) == Some(name.as_bytes())
+            {
+                return self.text.get(name_end..value_end);
+            }
+            start = value_end;
+        }
+        None
     }
 
     /// The fields in the order they were added.

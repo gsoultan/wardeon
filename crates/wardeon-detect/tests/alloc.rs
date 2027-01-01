@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use wardeon_core::{Event, Limits, ecs};
 use wardeon_detect::correlate::EventRef;
-use wardeon_detect::decode::decode;
+use wardeon_detect::decode::{Spare, decode};
 use wardeon_detect::engine::Scratch;
 use wardeon_detect::ruleset::Ruleset;
 
@@ -56,7 +56,7 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 /// How many kinds of line there are.
-const KINDS: usize = 13;
+const KINDS: usize = 16;
 
 /// Lines of every kind the decoders and the built-in rules know, attacks
 /// among them, with a number that changes from round to round.
@@ -112,6 +112,22 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
             text,
             "<14>1,2026/12/29 12:00:01,0018,TRAFFIC,drop,1,2026/12/29 12:00:01,10.1.0.{ip},192.0.2.1,,,deny,,,ssh,vsys1,a,b,e1,,l,t,0,1,{n},{n},0,0,0x0,tcp,deny,60,60,0"
         ),
+        // Objects, one in the other among them, and one with too much in it.
+        13 => write!(
+            text,
+            r#"{{"ts":1798801199.5,"logger":"http","msg":"","request":{{"client_ip":"10.1.0.{ip}","remote_ip":"10.0.0.9","method":"GET","uri":"/p{n}?a=\u00e9","headers":{{"User-Agent":["sqlmap/{n}"]}}}},"status":404}}"#
+        ),
+        14 => write!(
+            text,
+            r#"{{"log":"{{\"level\":\"error\",\"msg\":\"no {n}\",\"src_ip\":\"10.1.0.{ip}\"}}\n","stream":"stdout"}}"#
+        ),
+        15 => {
+            text.push('{');
+            for m in 0..70 {
+                let _ = write!(text, "\"m{m}\":\"{n}\",");
+            }
+            write!(text, r#""src_ip":"10.1.0.{ip}"}}"#)
+        }
         _ => write!(
             text,
             "<14>Dec 29 12:00:01 UDM CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Login failed|7|act=blocked src=10.1.0.{ip} dst=192.0.2.1 dpt={n} suser=u{n} msg=Login failed for u{n}"
@@ -119,7 +135,7 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
     };
     let from = match kind {
         6 => "app",
-        0..6 => "file",
+        0..6 | 13..=15 => "file",
         _ => "syslog",
     };
     e.reset(i as i64 * 1_000_000_000, from);
@@ -146,6 +162,7 @@ fn an_event_is_named_matched_and_counted_without_allocating() {
     let (mut memory, mut scratch) = (set.memory(), Scratch::new());
     let mut e = Event::new(0, "", Limits::DEFAULT);
     let mut text = String::with_capacity(1024);
+    let mut spare = Spare::default();
     let mut hits = Vec::with_capacity(64);
     let mut matched = 0u64;
     let mut run = |from: usize, to: usize| {
@@ -153,7 +170,7 @@ fn an_event_is_named_matched_and_counted_without_allocating() {
         for i in from..to {
             line(&mut e, i % KINDS, i, &mut text);
             ON.set(true);
-            decode(&mut e);
+            decode(&mut e, &mut spare);
             hits.clear();
             hits.extend_from_slice(set.matches(&e, &mut scratch));
             for &r in &hits {

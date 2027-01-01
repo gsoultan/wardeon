@@ -20,7 +20,7 @@ use kinetio::sync::Notify;
 use kinetio::sync::oneshot::Receiver;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits, Severity, ecs, source};
-use wardeon_detect::decode::{decode, device};
+use wardeon_detect::decode::{Spare, decode, device};
 
 use super::kind;
 use super::overrun::Count;
@@ -80,6 +80,7 @@ struct State {
     free: Vec<Batch>,
     waiting: usize,
     event: Event,
+    spare: Spare,
     /// The address the last line came from, and the same as text.
     from: Option<IpAddr>,
     from_text: String,
@@ -212,6 +213,7 @@ impl Desk {
                 free: Vec::new(),
                 waiting: 0,
                 event: Event::new(0, "", Limits::DEFAULT),
+                spare: Spare::default(),
                 from: None,
                 from_text: String::new(),
                 lost: Lost::default(),
@@ -302,7 +304,7 @@ impl Desk {
         s.waiting += size - before;
         // A device stays what it is, so a look now and then is enough.
         if n.is_power_of_two() || n.is_multiple_of(1024) {
-            decode(e);
+            decode(e, &mut s.spare);
             match device(e.source()) {
                 "" => {}
                 what => d.live.is(what),

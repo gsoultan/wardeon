@@ -14,7 +14,7 @@ use wardeon_core::winlog::Reader;
 use wardeon_core::{Event, Limits, Severity, ecs};
 
 use crate::correlate::{EventRef, TOTAL_BYTES, Table};
-use crate::decode::decode;
+use crate::decode::{Spare, decode};
 use crate::engine::{Engine, Matched, Scratch};
 use crate::sigma::{self, Body, Case, Correlation, Expr, Field, Rule};
 
@@ -579,7 +579,7 @@ impl Ruleset {
                 if e.field(ecs::HOST_NAME).is_none() {
                     e.push_field(ecs::HOST_NAME, "test-host");
                 }
-                decode(&mut e);
+                decode(&mut e, &mut Spare::default());
                 // A test's times are the ones it gives, whatever the line.
                 e.set_time_unix_nanos(time);
                 seq += 1;
@@ -624,7 +624,7 @@ mod tests {
     fn event(message: &str) -> Event {
         let mut e = Event::new(0, "sshd", Limits::DEFAULT);
         e.set_message(message);
-        decode(&mut e);
+        decode(&mut e, &mut Spare::default());
         e
     }
 
@@ -663,7 +663,7 @@ mod tests {
         let mut ids = |line: &str| {
             let mut e = Event::new(0, wardeon_core::source::SYSLOG, Limits::DEFAULT);
             e.set_message(line);
-            decode(&mut e);
+            decode(&mut e, &mut Spare::default());
             let all = set.matches(&e, &mut s).iter();
             let mut ids: Vec<_> = all.map(|r| set.info(*r).unwrap().id.as_str()).collect();
             ids.sort_unstable();

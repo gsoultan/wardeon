@@ -21,6 +21,7 @@ use wardeon_core::{Event, Severity, ecs, source};
 
 mod cef;
 mod cisco;
+pub mod json;
 mod line;
 mod lists;
 mod pairs;
@@ -31,6 +32,7 @@ mod words;
 
 pub use cef::{CEF, UNIFI};
 pub use cisco::{ASA, IOS};
+pub use json::{JSON, SURICATA, Spare};
 pub use lists::PALO_ALTO;
 pub use pairs::{FORTIGATE, SONICWALL, SOPHOS};
 pub use router::{JUNOS, MIKROTIK};
@@ -47,6 +49,10 @@ const FILE: &str = "file";
 /// the line arrived says when it was.
 const MAX_BEHIND: i64 = 24 * 3600 * 1_000_000_000;
 const MAX_AHEAD: i64 = 5 * 60 * 1_000_000_000;
+
+/// How many objects are read that are each in a line of the one before. Docker
+/// writes each line of a container as an object, and that may be one too.
+const MAX_INSIDE: usize = 3;
 
 /// The most fields one line yields: those with a part of it as their value,
 /// and those with a fixed word.
@@ -197,10 +203,32 @@ pub fn device(source: &str) -> &'static str {
 }
 
 /// Finds and adds the fields in `event`'s message. Allocates nothing once
-/// the event's buffers have grown.
-pub fn decode(event: &mut Event) {
-    let mut found = Found::default();
+/// the event's buffers and `spare`, which is kept between events, have grown.
+pub fn decode(event: &mut Event, spare: &mut Spare) {
     let network = event.source() == source::SYSLOG;
+    let came = event.time_unix_nanos();
+    for _ in 0..MAX_INSIDE {
+        let Some(object) = line(event) else { break };
+        // What a program wrote may be a line in there, or an object again.
+        if !json::in_line(event, object, spare) {
+            break;
+        }
+    }
+    let near = came.saturating_sub(MAX_BEHIND)..=came.saturating_add(MAX_AHEAD);
+    // An agent reads a file again after it was away, however long.
+    if network && !near.contains(&event.time_unix_nanos()) {
+        event.set_time_unix_nanos(came);
+    }
+}
+
+/// Does that for one line. If what it says is an object it stays as it is,
+/// and where it begins is returned.
+fn line(event: &mut Event) -> Option<usize> {
+    let mut found = Found::default();
+    let mut object = None;
+    let network = event.source() == source::SYSLOG;
+    // What sends an object says in it when that was.
+    let timed = event.source() != json::JSON;
     {
         let all = event.message();
         let mut line = Line {
@@ -215,13 +243,13 @@ pub fn decode(event: &mut Event) {
             line = line::read(all);
             found.severity = line.severity;
             found.put(ecs::HOST_NAME, all, line.host);
-        } else if line.program == FILE {
+        } else if matches!(line.program, FILE | json::JSON) {
             // As a syslog server writes what devices sent to it, too.
             line = line::in_file(all);
             device = true;
         }
         if device {
-            found.time_unix_nanos = line.time_unix_nanos;
+            found.time_unix_nanos = line.time_unix_nanos.filter(|_| timed);
             if !line.program.is_empty() {
                 found.source = Source::Part(place(all, line.program));
                 if event.field(ecs::PROCESS_PID).is_none() {
@@ -230,7 +258,13 @@ pub fn decode(event: &mut Event) {
             }
         }
         let body = line.body;
+        // rsyslog writes the first before one.
+        let start = body.trim_start_matches("@cee:").trim_start();
+        if start.starts_with('{') && crate::json::is_object(start) {
+            object = Some(place(all, start).start);
+        }
         match line.program {
+            _ if object.is_some() => {}
             // From 9.8, OpenSSH logs as the program that serves one session.
             "sshd" | "sshd-session" | "sshd-auth" => {
                 if line.program != "sshd" {
@@ -248,6 +282,9 @@ pub fn decode(event: &mut Event) {
                 pairs::netfilter(all, body, &mut found);
             }
             _ if device => of_device(all, &line, &mut found),
+            // A container or a service with a name of its own may hold a web
+            // server, and what it writes is seen by the whole line.
+            _ if web(all, body, &mut found) => found.source = Source::Word(WEB_ACCESS),
             _ => {}
         }
     }
@@ -274,6 +311,13 @@ pub fn decode(event: &mut Event) {
     match found.source {
         Source::Same => {}
         Source::Word(w) => {
+            let named = !matches!(
+                event.source(),
+                FILE | json::JSON | source::SYSLOG | WEB_ACCESS | ""
+            );
+            if w == WEB_ACCESS && named && event.field(ecs::SERVICE_NAME).is_none() {
+                event.push_source(ecs::SERVICE_NAME);
+            }
             event.set_source(w);
         }
         Source::Part(r) => event.set_source_from_message(r),
@@ -282,13 +326,9 @@ pub fn decode(event: &mut Event) {
         event.set_severity(s);
     }
     if let Some(t) = found.time_unix_nanos {
-        let came = event.time_unix_nanos();
-        let near = came.saturating_sub(MAX_BEHIND)..=came.saturating_add(MAX_AHEAD);
-        // An agent reads a file again after it was away, however long.
-        if !network || near.contains(&t) {
-            event.set_time_unix_nanos(t);
-        }
+        event.set_time_unix_nanos(t);
     }
+    object
 }
 
 /// Reads a line of a program this has no name for by what it looks like.
@@ -606,7 +646,7 @@ mod tests {
     fn of(source: &str, message: &str) -> Event {
         let mut e = Event::new(1, source, Limits::DEFAULT);
         e.set_message(message);
-        decode(&mut e);
+        decode(&mut e, &mut Spare::default());
         e
     }
 
@@ -741,7 +781,7 @@ mod tests {
         let mut e = Event::new(1, "sshd", Limits::DEFAULT);
         e.push_field(ecs::SOURCE_IP, "10.9.9.9");
         e.set_message("Failed password for root from 203.0.113.7 port 22 ssh2");
-        decode(&mut e);
+        decode(&mut e, &mut Spare::default());
         assert_eq!(e.field(ecs::SOURCE_IP), Some("10.9.9.9"));
         assert_eq!(e.field_count(), 5);
     }
