@@ -118,32 +118,40 @@ impl Shared {
     }
 }
 
+/// The files with `what` of the operator's in `dir`: the name of each and what
+/// is in it, in the same order on every start.
+///
+/// # Errors
+/// If one cannot be read, or there are too many.
+pub fn folder(dir: &std::path::Path, what: &str) -> io::Result<Vec<(String, String)>> {
+    let named = |e: io::Error| {
+        let why = format!("cannot read {what} in {}: {e}", dir.display());
+        io::Error::new(e.kind(), why)
+    };
+    let mut files = Vec::new();
+    for f in std::fs::read_dir(dir).map_err(named)? {
+        let path = f.map_err(named)?.path();
+        if !path.extension().is_some_and(|e| e == "yml" || e == "yaml") {
+            continue;
+        }
+        if files.len() >= MAX_RULE_FILES {
+            return Err(io::Error::other(format!(
+                "more than {MAX_RULE_FILES} files of {what} in {}",
+                dir.display()
+            )));
+        }
+        files.push((path.display().to_string(), read(&path).map_err(named)?));
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// The built-in rules, then the operator's, which may replace them.
 fn rules(settings: &Settings) -> io::Result<Ruleset> {
-    let mut files = Vec::new();
-    if let Some(dir) = &settings.rules {
-        let named = |e: io::Error| {
-            io::Error::new(
-                e.kind(),
-                format!("cannot read rules in {}: {e}", dir.display()),
-            )
-        };
-        for f in std::fs::read_dir(dir).map_err(named)? {
-            let path = f.map_err(named)?.path();
-            if !path.extension().is_some_and(|e| e == "yml" || e == "yaml") {
-                continue;
-            }
-            if files.len() >= MAX_RULE_FILES {
-                return Err(io::Error::other(format!(
-                    "more than {MAX_RULE_FILES} files of rules in {}",
-                    dir.display()
-                )));
-            }
-            files.push((path.display().to_string(), read(&path).map_err(named)?));
-        }
-        // The same order on every start, so the same rule wins.
-        files.sort();
-    }
+    let files = match &settings.rules {
+        Some(dir) => folder(dir, "rules")?,
+        None => Vec::new(),
+    };
     let mut sources: Vec<Source<'_>> = builtin::sources().collect();
     sources.extend(files.iter().map(|(origin, text)| Source { origin, text }));
     let set = Ruleset::load(&sources);

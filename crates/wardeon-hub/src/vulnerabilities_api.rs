@@ -117,7 +117,7 @@ fn host(name: String, seen: Option<Seen>) -> VulnerableHost {
 impl Api {
     /// The names of the hosts there is an inventory of, in order, or `one` of
     /// them alone.
-    fn names(&self, one: &str) -> Result<Vec<String>, Status> {
+    pub(crate) fn names(&self, one: &str) -> Result<Vec<String>, Status> {
         if one.len() > MAX_NAME_BYTES {
             return Err(Status::invalid_argument(format!(
                 "a name is at most {MAX_NAME_BYTES} bytes"

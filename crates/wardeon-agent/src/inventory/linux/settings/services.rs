@@ -11,7 +11,7 @@ use super::super::read::split;
 use super::{At, Setting, in_order};
 
 /// What systemd starts by itself, by what it is for.
-const SERVICES: &[(&str, &[&str])] = &[
+pub(super) const SERVICES: &[(&str, &[&str])] = &[
     ("service.audit", &["auditd.service"]),
     (
         "service.clock",

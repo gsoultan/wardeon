@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use super::{At, Setting, in_order};
 
 /// What is told, in lower case, for to the server capitals are the same.
-const TOLD: &[&str] = &[
+pub(super) const TOLD: &[&str] = &[
     "allowagentforwarding",
     "allowgroups",
     "allowtcpforwarding",

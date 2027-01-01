@@ -13,7 +13,7 @@ use super::super::read::{number, words};
 use super::{At, Setting, in_order};
 
 /// The files of each kind.
-const FILES: &[(&str, &[&str])] = &[
+pub(super) const FILES: &[(&str, &[&str])] = &[
     (
         "accounts",
         &["etc/passwd", "etc/passwd-", "etc/group", "etc/group-"],
@@ -60,7 +60,7 @@ const AWAY: &[&[u8]] = &[
 
 /// Is told of each folder that programs come and go in, and how it is
 /// mounted.
-const MOUNTS: &[(&str, &str)] = &[
+pub(super) const MOUNTS: &[(&str, &str)] = &[
     ("/dev/shm", "mount.shm"),
     ("/tmp", "mount.tmp"),
     ("/var/tmp", "mount.var-tmp"),

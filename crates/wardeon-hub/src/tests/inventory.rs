@@ -271,7 +271,7 @@ fn the_agent_tells_the_hub_what_this_host_is() {
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             let lists = hub.host("web-01").map(|h| h.lists).unwrap_or_default();
-            if lists.iter().filter(|l| l.told_unix_nanos > since).count() == 6 {
+            if lists.iter().filter(|l| l.told_unix_nanos > since).count() == 7 {
                 return lists;
             }
             assert!(Instant::now() < deadline, "{lists:?}");
@@ -303,6 +303,8 @@ fn the_agent_tells_the_hub_what_this_host_is() {
             .iter()
             .any(|i| i.port.as_ref().unwrap().address == "127.0.0.1")
     );
+    let found = hub.find(InventoryPart::Settings, "linux.there");
+    assert_eq!(found[0].setting.as_ref().unwrap().value, "yes");
     if Path::new("/var/lib/dpkg/status").exists() {
         let found = hub.find(InventoryPart::Packages, "dpkg");
         let dpkg = found.iter().filter_map(|i| i.package.as_ref());

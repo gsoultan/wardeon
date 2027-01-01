@@ -80,6 +80,9 @@ pub struct Settings {
     pub keep: Duration,
     /// `WARDEON_HUB_RULES`: a folder of the operator's own Sigma rules.
     pub rules: Option<PathBuf>,
+    /// `WARDEON_HUB_CHECKS`: a folder of the operator's own checks of how
+    /// hosts are set up.
+    pub checks: Option<PathBuf>,
     /// `WARDEON_HUB_TLS_CERT` and `WARDEON_HUB_TLS_KEY`: with both, the hub
     /// speaks TLS and nothing else.
     pub tls: Option<TlsFiles>,
@@ -219,6 +222,7 @@ impl Settings {
             disk_bytes: mib * 1024 * 1024,
             keep: Duration::from_secs(days * 24 * 3600),
             rules: file("WARDEON_HUB_RULES").map(PathBuf::from),
+            checks: file("WARDEON_HUB_CHECKS").map(PathBuf::from),
             tls,
             connections: usize::try_from(all).unwrap_or(usize::MAX),
             connections_each: usize::try_from(each).unwrap_or(usize::MAX),

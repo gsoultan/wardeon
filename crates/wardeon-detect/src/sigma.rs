@@ -635,9 +635,10 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
                 "integrity" => source_is(&[source::INTEGRITY]),
                 "inventory" => source_is(&[source::INVENTORY]),
                 "vulnerability" => source_is(&[source::VULNERABILITY]),
+                "configuration" => source_is(&[source::CONFIGURATION]),
                 _ => {
                     let text = "for Wardeon's own events the service is `hub`, `integrity`, \
-                                `inventory` or `vulnerability`";
+                                `inventory`, `vulnerability` or `configuration`";
                     return err(l.line, text);
                 }
             });

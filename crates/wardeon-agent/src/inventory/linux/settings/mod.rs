@@ -114,6 +114,13 @@ pub fn write(root: &Path, names: &Names, reader: &mut Reader, to: &mut Body) -> 
         names,
         to,
     };
+    // What is not told of this host is then not there, rather than of another
+    // system.
+    at.tell(Setting {
+        name: "linux.there",
+        value: b"yes",
+        ..Setting::default()
+    });
     sshd::write(&mut at)?;
     sudo::write(&mut at)?;
     accounts::write(&mut at)?;

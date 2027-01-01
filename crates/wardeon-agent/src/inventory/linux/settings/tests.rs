@@ -473,3 +473,62 @@ fn what_protects_a_host_is_told_if_it_is_turned_on() {
         ]
     );
 }
+
+/// The hub's own test compares its checks with the same page, so a name that
+/// is changed here alone does not leave a check that finds nothing.
+#[test]
+fn what_is_told_is_what_the_documentation_says() {
+    let doc = include_str!("../../../../../../doc/checks.md");
+    let mut known: Vec<String> = { doc.lines() }
+        .filter_map(|l| l.strip_prefix("| `")?.split_once('`'))
+        .map(|(name, _)| name.to_owned())
+        .filter(|name| name.contains('.'))
+        .collect();
+    let mut told: Vec<String> = Vec::new();
+    told.extend(sshd::TOLD.iter().map(|n| format!("sshd.{n}")));
+    told.extend(kernel::TOLD.iter().map(|n| format!("sysctl.{n}")));
+    told.extend(kernel::MODULES.iter().map(|(n, _)| format!("module.{n}")));
+    told.extend(accounts::DEFAULTS.iter().map(|n| format!("login.{n}")));
+    for (kind, _) in files::FILES.iter().chain(&[("ssh-keys", &[][..])]) {
+        told.extend(["mode", "owner", "group"].map(|w| format!("file.{kind}.{w}")));
+    }
+    let named = { pam::MODULES.iter().chain(pam::OPTIONS) }
+        .chain(files::MOUNTS)
+        .map(|(_, name)| *name);
+    let named = named.chain(services::SERVICES.iter().map(|(name, _)| *name));
+    told.extend(named.map(str::to_owned));
+    // What stands in the code as it is.
+    let code = [
+        include_str!("mod.rs"),
+        include_str!("sshd.rs"),
+        include_str!("sudo.rs"),
+        include_str!("accounts.rs"),
+        include_str!("pam.rs"),
+        include_str!("kernel.rs"),
+        include_str!("services.rs"),
+    ];
+    let code = code.map(|c| c.replace("\\\\", ""));
+    let code = code.map(|c| c.replace("'\"'", "").replace("\\\"", ""));
+    for name in code.iter().flat_map(|c| c.split('"').skip(1).step_by(2)) {
+        let of = ["linux.", "sshd.", "sudo.", "account.", "pam.", "su."];
+        let of = of
+            .iter()
+            .chain(&["kernel.", "systemd.", "service.", "server."]);
+        let is_name = { of.clone() }.any(|o| name.starts_with(o));
+        if is_name && !name.contains(['{', '/']) && !kernel::TOLD.contains(&name) {
+            told.push(name.to_owned());
+        }
+    }
+    for kind in ["home", "ssh-logins"] {
+        told.extend(["mode", "another-owner"].map(|w| format!("file.{kind}.{w}")));
+    }
+    for all in [&mut known, &mut told] {
+        all.sort_unstable();
+        all.dedup();
+    }
+    let only = |a: &[String], b: &[String]| -> Vec<String> {
+        a.iter().filter(|n| !b.contains(n)).cloned().collect()
+    };
+    let none = (Vec::new(), Vec::new());
+    assert_eq!((only(&told, &known), only(&known, &told)), none);
+}

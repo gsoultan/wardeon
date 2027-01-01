@@ -42,8 +42,8 @@ pub(crate) fn unread(e: io::Error) -> SearchError {
 
 /// Whether the hub may look for `part` in every host.
 fn is_list(part: InventoryPart) -> bool {
-    use InventoryPart::{Accounts, Packages, Ports, Processes};
-    [Packages, Ports, Processes, Accounts].contains(&part)
+    use InventoryPart::{Accounts, Packages, Ports, Processes, Settings};
+    [Packages, Ports, Processes, Accounts, Settings].contains(&part)
 }
 
 impl Api {
@@ -65,8 +65,10 @@ impl Api {
     pub(crate) async fn forget(&self, name: &str) {
         let (all, name) = (Arc::clone(&self.ingest.inventory), name.to_owned());
         let weak = Arc::clone(&self.ingest.vulnerabilities);
+        let checks = Arc::clone(&self.ingest.configuration);
         let done = kinetio::spawn_blocking(move || {
             let done = all.remove(&name).and_then(|()| weak.remove(&name));
+            let done = done.and_then(|()| checks.forget(&name));
             done.map_err(|e| (name, e))
         });
         if let Err((name, e)) = done.await {
@@ -87,8 +89,9 @@ impl InventoryService for Api {
         let taking = all.begin(&req.sender, req.part).ok_or_else(|| {
             Status::unavailable("the hub is busy with other inventories; send it again later")
         })?;
+        let checks = Arc::clone(&self.ingest.configuration);
         let compared = kinetio::spawn_blocking(move || {
-            let compared = taking.compare(&req.inventory, now());
+            let compared = taking.compare(&req.inventory, &checks, now());
             compared.map(|(new, events)| (taking, new, events))
         });
         let (taking, new, events) = compared.await.map_err(refused)?;
@@ -172,7 +175,7 @@ impl InventoryService for Api {
         words(&req.filter)?;
         if !is_list(req.part) {
             return Err(Status::invalid_argument(
-                "ask for packages, ports, processes or accounts",
+                "ask for packages, ports, processes, accounts or settings",
             ));
         }
         if req.host.len() > MAX_NAME_BYTES {

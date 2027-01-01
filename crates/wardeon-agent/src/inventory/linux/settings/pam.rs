@@ -22,7 +22,7 @@ const STACKS: &[&str] = &[
 ];
 
 /// The modules that matter, and what they are told as.
-const MODULES: &[(&str, &str)] = &[
+pub(super) const MODULES: &[(&str, &str)] = &[
     ("pam_pwquality.so", "password.quality"),
     ("pam_passwdqc.so", "password.quality"),
     ("pam_cracklib.so", "password.quality"),
@@ -32,7 +32,7 @@ const MODULES: &[(&str, &str)] = &[
 ];
 
 /// What of their options and files is told.
-const OPTIONS: &[(&str, &str)] = &[
+pub(super) const OPTIONS: &[(&str, &str)] = &[
     ("minlen", "password.quality.minlen"),
     ("minclass", "password.quality.minclass"),
     ("dictcheck", "password.quality.dictcheck"),

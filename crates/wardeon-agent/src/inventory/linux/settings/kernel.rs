@@ -10,7 +10,7 @@ use super::super::read::{split, words};
 use super::{At, Setting, in_order};
 
 /// What is told of `/proc/sys`.
-const TOLD: &[&str] = &[
+pub(super) const TOLD: &[&str] = &[
     "fs.protected_fifos",
     "fs.protected_hardlinks",
     "fs.protected_regular",
@@ -45,7 +45,7 @@ const TOLD: &[&str] = &[
 
 /// Parts of the kernel that hardly anybody needs and that have been used to
 /// break in, with where they are if they are there.
-const MODULES: &[(&str, &str)] = &[
+pub(super) const MODULES: &[(&str, &str)] = &[
     ("cramfs", "fs/cramfs/cramfs"),
     ("dccp", "net/dccp/dccp"),
     ("firewire-core", "drivers/firewire/firewire-core"),

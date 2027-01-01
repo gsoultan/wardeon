@@ -13,7 +13,7 @@ use super::super::read::{number, words};
 use super::{At, Setting};
 
 /// The defaults that matter here, from `login.defs`.
-const DEFAULTS: &[&str] = &["ENCRYPT_METHOD", "HOME_MODE", "UMASK"];
+pub(super) const DEFAULTS: &[&str] = &["ENCRYPT_METHOD", "HOME_MODE", "UMASK"];
 
 /// How a password is kept, by the start of what is kept.
 fn kept(field: &[u8]) -> &'static [u8] {

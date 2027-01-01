@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// How each host is set up, checked against what is good practice. Agents tell
+// the settings and the hub checks them. A host that gets worse or better is an
+// event too.
+service ConfigurationService {
+  // The checks, and how many hosts pass each, or how one host does. Those that
+  // fail come first, the worst of them before the others.
+  rpc ListChecks(ListChecksRequest) returns (ListChecksResponse);
+  // One of them, and how each host does.
+  rpc GetCheck(GetCheckRequest) returns (GetCheckResponse);
+  // How much of it each host passes. The worst come first.
+  rpc ListCheckedHosts(ListCheckedHostsRequest) returns (ListCheckedHostsResponse);
+  // Leaves a check out of the score of a host, or of all, because somebody
+  // decided to live with what it finds.
+  rpc AcceptRisk(AcceptRiskRequest) returns (AcceptRiskResponse);
+  // Takes that back.
+  rpc RemoveAcceptedRisk(RemoveAcceptedRiskRequest) returns (RemoveAcceptedRiskResponse);
+}
+
+enum CheckState {
+  CHECK_STATE_UNSPECIFIED = 0;
+  CHECK_STATE_PASSED = 1;
+  CHECK_STATE_FAILED = 2;
+  // The agent could not read what it takes to know.
+  CHECK_STATE_UNKNOWN = 3;
+  // The host has nothing the check is about.
+  CHECK_STATE_NOT_APPLICABLE = 4;
+  // It fails, and somebody decided to live with that.
+  CHECK_STATE_ACCEPTED = 5;
+}
+
+message Check {
+  string id = 1;
+  string title = 2;
+  // What it is about, such as "SSH".
+  string area = 3;
+  // How bad it is to fail it.
+  Severity severity = 4;
+  string why = 5;
+  string fix = 6;
+  // The controls of NIST SP 800-53 it is part of, such as "AC-6".
+  repeated string controls = 7;
+  // How many hosts there are of each kind.
+  uint32 passed = 8;
+  uint32 failed = 9;
+  uint32 unknown = 10;
+  uint32 accepted = 11;
+  // How the host does that was asked for.
+  CheckResult result = 12;
+}
+
+// How one host does in one check.
+message CheckResult {
+  string host = 1;
+  CheckState state = 2;
+  // What is wrong, or if nothing is, what was looked at.
+  repeated FoundSetting found = 3;
+  // How many more there are.
+  uint32 more = 4;
+  // Who decided to live with it, if somebody did.
+  AcceptedRisk accepted = 5;
+}
+
+message FoundSetting {
+  string setting = 1;
+  // What it is set to. If it is not set, what then holds.
+  string value = 2;
+  // Whether it is not set.
+  bool unset = 3;
+  string file = 4;
+  // For whom it holds, if not for all.
+  string only = 5;
+  bool unread = 6;
+}
+
+message AcceptedRisk {
+  uint64 id = 1;
+  string check_id = 2;
+  // Empty for every host.
+  string host = 3;
+  // Why: 1 to 500 characters.
+  string reason = 4;
+  // The rest is told by the hub and not read.
+  string by = 5;
+  int64 created_unix_nanos = 6;
+}
+
+message ListChecksRequest {
+  // One host; empty for all.
+  string host = 1;
+  // Words that must all be in the title, the area, a control or the ID.
+  string filter = 2;
+  // Only those that are so on the host, or on one at least.
+  CheckState state = 3;
+  // 1 to 500; 0 means 100.
+  uint32 limit = 4;
+  uint32 offset = 5;
+}
+
+message ListChecksResponse {
+  repeated Check checks = 1;
+  // How many there are, on every page.
+  uint32 total = 2;
+  // Whether the hub ran out of time before it had looked at every host.
+  bool partial = 3;
+}
+
+message GetCheckRequest {
+  string id = 1;
+}
+
+message GetCheckResponse {
+  // Missing if there is none with this ID.
+  Check check = 1;
+  // Each host it is about, those that fail first. At most 500.
+  repeated CheckResult results = 2;
+  uint32 total = 3;
+  // Each decision to live with it.
+  repeated AcceptedRisk accepted = 4;
+  // Whether the hub ran out of time before it had looked at every host.
+  bool partial = 5;
+}
+
+message CheckedHost {
+  string name = 1;
+  // When its agent told its settings. 0 if it has not: an agent of an earlier
+  // version or of a system that is not checked yet.
+  int64 told_unix_nanos = 2;
+  uint32 passed = 3;
+  uint32 failed = 4;
+  // How many of those that fail are critical, and high.
+  uint32 critical = 5;
+  uint32 high = 6;
+  uint32 unknown = 7;
+  uint32 accepted = 8;
+  // How many settings there were that did not fit.
+  uint32 left_out = 9;
+}
+
+message ListCheckedHostsRequest {
+  // Words that must all be in the name.
+  string filter = 1;
+  // One host; empty for all.
+  string host = 2;
+  // 1 to 500; 0 means 100.
+  uint32 limit = 3;
+  uint32 offset = 4;
+}
+
+message ListCheckedHostsResponse {
+  repeated CheckedHost hosts = 1;
+  // How many there are, on every page.
+  uint32 total = 2;
+  // Whether the hub ran out of time before it had looked at every host.
+  bool partial = 3;
+}
+
+message AcceptRiskRequest {
+  AcceptedRisk risk = 1;
+}
+
+message AcceptRiskResponse {
+  uint64 id = 1;
+}
+
+message RemoveAcceptedRiskRequest {
+  uint64 id = 1;
+}
+
+message RemoveAcceptedRiskResponse {}

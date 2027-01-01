@@ -27,7 +27,7 @@ use wardeon_detect::sigma::{Field, field};
 
 use crate::accounts::{Failed, replace};
 use crate::alerts::{MAX_VALUE_BYTES, cut};
-use crate::book::{self, Block};
+use crate::book::{self, Block, lines, one_line};
 use crate::proto::wardeon::v1 as pb;
 use pb::Comparison;
 
@@ -403,30 +403,6 @@ impl Exception {
         let made = block.get("made")?.parse().ok()?;
         Exception::new(&given, block.id?, block.get("by")?, made).ok()
     }
-}
-
-/// `text` without line breaks, which [`lines`] puts back.
-fn one_line(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-
-fn lines(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        out.push(match c {
-            '\\' => match chars.next() {
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some(c) => c,
-                None => '\\',
-            },
-            c => c,
-        });
-    }
-    out
 }
 
 /// What the file says.

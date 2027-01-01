@@ -23,9 +23,10 @@ use kinetio_http::protobuf::Message;
 use wardeon_core::wire::Batch;
 
 use crate::accounts::replace;
+use crate::configuration::Configuration;
 use crate::proto::wardeon::v1::{
     Inventory, InventoryItem, InventoryList, InventoryPart, LocalAccount, Network, Package, Port,
-    Process, System,
+    Process, Setting, System,
 };
 use item::Item;
 pub use item::within;
@@ -41,13 +42,14 @@ const MAX_FILE_BYTES: u64 = 4 << 20;
 const AT_ONCE: usize = 2;
 
 /// The parts, and the folder of each.
-const PARTS: [(InventoryPart, &str); 6] = [
+const PARTS: [(InventoryPart, &str); 7] = [
     (InventoryPart::System, "system"),
     (InventoryPart::Network, "network"),
     (InventoryPart::Packages, "packages"),
     (InventoryPart::Ports, "ports"),
     (InventoryPart::Processes, "processes"),
     (InventoryPart::Accounts, "accounts"),
+    (InventoryPart::Settings, "settings"),
 ];
 
 #[derive(Default)]
@@ -258,6 +260,14 @@ impl Inventories {
             .and_then(|i| i.network))
     }
 
+    /// How the host `name` is set up, in an inventory of nothing else.
+    ///
+    /// # Errors
+    /// If a file cannot be read.
+    pub fn settings(&self, name: &str) -> io::Result<Option<Inventory>> {
+        self.read(name, InventoryPart::Settings)
+    }
+
     /// What there is of each part of the host `name`.
     ///
     /// # Errors
@@ -270,6 +280,7 @@ impl Inventories {
                 InventoryPart::Ports => item::count::<Port>(&bytes),
                 InventoryPart::Processes => item::count::<Process>(&bytes),
                 InventoryPart::Accounts => item::count::<LocalAccount>(&bytes),
+                InventoryPart::Settings => item::count::<Setting>(&bytes),
                 _ => item::count::<Package>(&bytes),
             };
             let Some((n, head)) = counted.ok().filter(|(_, h)| h.told != 0) else {
@@ -294,6 +305,7 @@ impl Inventories {
             InventoryPart::Ports => self.search_in::<Port>(ask),
             InventoryPart::Processes => self.search_in::<Process>(ask),
             InventoryPart::Accounts => self.search_in::<LocalAccount>(ask),
+            InventoryPart::Settings => self.search_in::<Setting>(ask),
             _ => self.search_in::<Package>(ask),
         }
     }
@@ -354,14 +366,22 @@ impl Taking {
     ///
     /// # Errors
     /// See [`Refused`].
-    pub fn compare(&self, bytes: &[u8], now: i64) -> Result<(Inventory, Batch), Refused> {
+    pub fn compare(
+        &self,
+        bytes: &[u8],
+        checks: &Configuration,
+        now: i64,
+    ) -> Result<(Inventory, Batch), Refused> {
         let mut new = item::take(self.part, bytes).map_err(Refused::Bad)?;
         new.told_unix_nanos = now;
         let old = self
             .all
             .read(&self.host, self.part)
             .map_err(Refused::File)?;
-        let events = change::events(&self.host, old, &new, now);
+        let events = match (self.part, &old) {
+            (InventoryPart::Settings, Some(old)) => checks.changes(&self.host, old, &new, now),
+            _ => change::events(&self.host, old, &new, now),
+        };
         Ok((new, events))
     }
 
