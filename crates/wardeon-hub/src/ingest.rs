@@ -41,6 +41,9 @@ use crate::silence::Watch;
 use crate::state::{Shared, now};
 use crate::update::rollout::Told;
 use crate::update::{Keeper, Updates, of_agent};
+#[cfg(test)]
+use crate::vulnerabilities::Source;
+use crate::vulnerabilities::{Keeper as Finder, Vulnerabilities};
 use wardeon_update::Keys;
 
 /// How long an event of the hub's own may take to store.
@@ -99,6 +102,25 @@ pub struct Ingest {
     pub(crate) updates: Arc<Updates>,
     pub(crate) notices: Arc<Notices>,
     pub(crate) inventory: Arc<Inventories>,
+    pub(crate) vulnerabilities: Arc<Vulnerabilities>,
+}
+
+/// Whose signatures the hub believes.
+pub struct Trusted {
+    /// On a release of Wardeon.
+    pub releases: Keys,
+    /// On the lists of known vulnerabilities.
+    pub lists: Keys,
+}
+
+impl Trusted {
+    /// Those this was built for.
+    pub fn built_in() -> Trusted {
+        Trusted {
+            releases: Keys::built_in(),
+            lists: Keys::of_lists(),
+        }
+    }
 }
 
 /// The thread that takes events.
@@ -108,8 +130,8 @@ pub struct Taker {
 }
 
 /// Starts the thread, which also looks after the agents that should call,
-/// tells whom `door` refused, sends new alerts to where they are told, and
-/// keeps the hub up to date. If the store breaks it triggers `shutdown`:
+/// tells whom `door` refused, sends new alerts to where they are told, keeps
+/// the hub up to date and compares hosts with what is known to be wrong. If the store breaks it triggers `shutdown`:
 /// opening the store again is what repairs it.
 ///
 /// # Errors
@@ -118,16 +140,24 @@ pub fn start(
     shared: Arc<Shared>,
     access: Arc<Access>,
     door: Door,
-    keys: Keys,
+    trusted: Trusted,
     shutdown: Shutdown,
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let (notices, woken) = Notices::open(&shared.settings)?;
     let taker = Work::new(Arc::clone(&shared), Arc::clone(&notices), shutdown);
-    let (updates, asked) = Updates::new(&shared.settings, keys);
+    let (updates, asked) = Updates::new(&shared.settings, trusted.releases);
     let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
+    let inventory = Arc::new(inventory);
+    let (vulnerabilities, changed) = Vulnerabilities::open(
+        &shared.settings.data,
+        shared.settings.vulnerabilities.clone(),
+        trusted.lists,
+        Arc::clone(&inventory),
+    )?;
     let ingest = Ingest {
-        inventory: Arc::new(inventory),
+        inventory,
+        vulnerabilities: Arc::clone(&vulnerabilities),
         queue: queue.clone(),
         shared,
         access,
@@ -135,6 +165,7 @@ pub fn start(
         notices,
     };
     let teller = Teller::new(woken, ingest.clone());
+    let finder = Finder::new(vulnerabilities, changed, ingest.clone());
     let keeper = Keeper::new(updates, asked, ingest.clone());
     let data = &ingest.shared.settings.data;
     let watch = Watch::new(data, Arc::clone(&ingest.access), ingest.clone());
@@ -150,6 +181,7 @@ pub fn start(
                 drop(kinetio::spawn(door.run(tell)));
                 drop(kinetio::spawn(keeper.run()));
                 drop(kinetio::spawn(teller.run()));
+                drop(kinetio::spawn(finder.run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -182,11 +214,15 @@ impl Ingest {
         let settings =
             crate::Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.clone())).unwrap();
         let (queue, held) = mpsc::channel(QUEUE);
+        let inventory = Arc::new(Inventories::open(&settings.data, |_| true).unwrap());
+        let (data, known) = (&settings.data, Arc::clone(&inventory));
+        let weak = Vulnerabilities::open(data, Source::Off, Keys::default(), known).unwrap();
         let ingest = Ingest {
+            vulnerabilities: weak.0,
+            inventory,
             queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
-            inventory: Arc::new(Inventories::open(&settings.data, |_| true).unwrap()),
             shared: Arc::new(Shared::open(settings, now()).unwrap()),
             access: Arc::clone(access),
         };

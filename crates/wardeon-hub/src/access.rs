@@ -106,9 +106,17 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.DeviceService", "ListDevices")
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
         | ("wardeon.v1.UpdateService", "GetUpdates")
+        | (
+            "wardeon.v1.VulnerabilityService",
+            "GetVulnerabilityStatus"
+            | "ListVulnerabilities"
+            | "GetVulnerability"
+            | "ListVulnerableHosts",
+        )
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "ListOwners")
-        | ("wardeon.v1.InventoryService", "RefreshHost") => Need::Role(Role::Analyst),
+        | ("wardeon.v1.InventoryService", "RefreshHost")
+        | ("wardeon.v1.VulnerabilityService", "CheckVulnerabilities") => Need::Role(Role::Analyst),
         _ => Need::Role(Role::Admin),
     }
 }

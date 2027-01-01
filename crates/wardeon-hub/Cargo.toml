@@ -22,6 +22,7 @@ talus.workspace = true
 wardeon-core = { path = "../wardeon-core" }
 wardeon-detect = { path = "../wardeon-detect" }
 wardeon-update = { path = "../wardeon-update" }
+wardeon-vuln = { path = "../wardeon-vuln" }
 
 [dev-dependencies]
 # What it sends is read here with the types the hub reads it with.

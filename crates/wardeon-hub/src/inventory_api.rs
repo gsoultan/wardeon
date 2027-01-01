@@ -27,7 +27,7 @@ const MAX_WORDS: usize = 8;
 /// How long one search looks before it returns what it has.
 const SEARCH_TIME: Duration = Duration::from_secs(3);
 
-fn words(filter: &str) -> Result<Vec<&str>, Status> {
+pub(crate) fn words(filter: &str) -> Result<Vec<&str>, Status> {
     if filter.len() > MAX_FILTER_BYTES {
         return Err(Status::invalid_argument(format!(
             "a filter is at most {MAX_FILTER_BYTES} bytes"
@@ -36,7 +36,7 @@ fn words(filter: &str) -> Result<Vec<&str>, Status> {
     Ok(filter.split_whitespace().take(MAX_WORDS).collect())
 }
 
-fn unread(e: io::Error) -> SearchError {
+pub(crate) fn unread(e: io::Error) -> SearchError {
     SearchError::Store(talus::Error::Io(e.kind()))
 }
 
@@ -64,7 +64,11 @@ impl Api {
     /// Forgets what is on the host of an agent that was removed.
     pub(crate) async fn forget(&self, name: &str) {
         let (all, name) = (Arc::clone(&self.ingest.inventory), name.to_owned());
-        let done = kinetio::spawn_blocking(move || all.remove(&name).map_err(|e| (name, e)));
+        let weak = Arc::clone(&self.ingest.vulnerabilities);
+        let done = kinetio::spawn_blocking(move || {
+            let done = all.remove(&name).and_then(|()| weak.remove(&name));
+            done.map_err(|e| (name, e))
+        });
         if let Err((name, e)) = done.await {
             eprintln!("wardeon-hub: cannot delete what is known of {name}: {e}");
         }
@@ -94,6 +98,7 @@ impl InventoryService for Api {
         }
         let kept = kinetio::spawn_blocking(move || taking.keep(&new)).await;
         kept.map_err(|e| refused(Refused::File(e)))?;
+        self.ingest.vulnerabilities.changed(&req.sender, req.part);
         // It may have been removed since.
         if !self.access.is_agent(&req.sender) {
             self.forget(&req.sender).await;

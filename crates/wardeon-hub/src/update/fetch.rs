@@ -16,8 +16,6 @@ use crate::outside;
 /// How long one file may take.
 const SMALL: Duration = Duration::from_secs(20);
 const LARGE: Duration = Duration::from_secs(300);
-/// GitHub sends on once.
-const MAX_REDIRECTS: usize = 5;
 
 /// Why there is no release.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,74 +70,11 @@ fn client(timeout: Duration, most: usize) -> Result<Client, Problem> {
 }
 
 async fn get(client: &Client, url: &str) -> Result<Vec<u8>, Problem> {
-    let mut url = url.to_owned();
-    for _ in 0..=MAX_REDIRECTS {
-        let away = |why: &dyn std::fmt::Display| Problem::Away(format!("{}: {why}", short(&url)));
-        let agent = outside::agent();
-        let asked = client.get(&url).header("user-agent", &agent).send();
-        let res = asked.await.map_err(|e| away(&e))?;
-        match res.status().as_u16() {
-            200 => return Ok(res.into_body()),
-            301 | 302 | 303 | 307 | 308 => {
-                let to = res.header("location").and_then(|l| target(&url, l));
-                url = to.ok_or_else(|| away(&"it sends on to nowhere"))?;
-            }
-            404 => return Err(away(&"there is no such file; is there a release yet?")),
-            other => return Err(away(&format_args!("it answered with status {other}"))),
-        }
-    }
-    Err(Problem::Away(format!(
-        "{}: it sends on for ever",
-        short(&url)
-    )))
-}
-
-/// Where `location` is, seen from `url`. Never from HTTPS to something else.
-fn target(url: &str, location: &str) -> Option<String> {
-    if location.starts_with("https://") {
-        return Some(location.to_owned());
-    }
-    if location.starts_with("http://") {
-        return url.starts_with("http://").then(|| location.to_owned());
-    }
-    let host = url.find("://").map(|i| i + 3)?;
-    let end = url.get(host..)?.find('/').map_or(url.len(), |i| host + i);
-    let path = location.starts_with('/') && !location.starts_with("//");
-    path.then(|| format!("{}{location}", url.get(..end).unwrap_or_default()))
-}
-
-/// `url` without what follows a `?`: GitHub puts half a page there.
-fn short(url: &str) -> &str {
-    url.split('?').next().unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_is_sent_on_within_a_host_and_to_https_and_never_away_from_it() {
-        let to = |url, l| target(url, l);
-        let (s, p) = ("https://a.example/x/y?z", "http://a.example:81/x");
-        assert_eq!(
-            to(s, "https://b.example/f"),
-            Some("https://b.example/f".into())
-        );
-        assert_eq!(to(s, "/f?g"), Some("https://a.example/f?g".into()));
-        assert_eq!(to(s, "http://b.example/f"), None);
-        assert_eq!(
-            to(p, "http://b.example/f"),
-            Some("http://b.example/f".into())
-        );
-        assert_eq!(to(p, "/f"), Some("http://a.example:81/f".into()));
-        for odd in [
-            "",
-            "f",
-            "//b.example/f",
-            "ftp://b.example/f",
-            "file:///etc/passwd",
-        ] {
-            assert_eq!(to(s, odd), None, "{odd}");
-        }
-    }
+    let found = outside::get(client, url).await.map_err(Problem::Away)?;
+    found.ok_or_else(|| {
+        let what = outside::short(url);
+        Problem::Away(format!(
+            "{what}: there is no such file; is there a release yet?"
+        ))
+    })
 }

@@ -135,6 +135,26 @@ impl Inventories {
         self.state().hosts.contains(name)
     }
 
+    /// The hosts there is something of.
+    pub fn names(&self) -> Vec<String> {
+        self.state().hosts.iter().cloned().collect()
+    }
+
+    /// When `part` of `host` was written here last, in nanoseconds since
+    /// 1970. 0 if it never was.
+    ///
+    /// # Errors
+    /// If that cannot be found out.
+    pub fn written(&self, host: &str, part: InventoryPart) -> io::Result<i64> {
+        let when = match std::fs::metadata(self.path(host, part)) {
+            Ok(m) => m.modified()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let since = when.duration_since(std::time::UNIX_EPOCH);
+        Ok(since.map_or(1, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)))
+    }
+
     /// Has the agent of `name` tell all of it again. Says whether there is
     /// such a host.
     pub fn ask(&self, name: &str) -> bool {
@@ -217,6 +237,15 @@ impl Inventories {
         Ok(self
             .read(name, InventoryPart::System)?
             .and_then(|i| i.system))
+    }
+
+    /// What is installed on the host `name`.
+    ///
+    /// # Errors
+    /// If a file cannot be read.
+    pub fn packages(&self, name: &str) -> io::Result<Option<Vec<Package>>> {
+        let all = self.read(name, InventoryPart::Packages)?;
+        Ok(all.map(|i| i.packages))
     }
 
     /// How the host `name` is connected.

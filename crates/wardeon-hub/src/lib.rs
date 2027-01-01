@@ -44,6 +44,8 @@ mod testing;
 mod tests;
 mod update;
 mod update_api;
+mod vulnerabilities;
+mod vulnerabilities_api;
 
 use std::io;
 use std::net::ToSocketAddrs as _;
@@ -61,15 +63,15 @@ use api::Api;
 pub use cli::{HELP, run as command};
 pub use config::{Settings, TlsFiles};
 use door::Door;
+use ingest::Trusted;
 use intake::Intake;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, DetectionServiceServer, DeviceServiceServer,
     ExceptionServiceServer, HubServiceServer, InventoryServiceServer, NotificationServiceServer,
-    PackageServiceServer, UpdateServiceServer,
+    PackageServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
-use wardeon_update::Keys;
 
 /// The code `build.rs` generates from `proto/`. Generated, so the
 /// workspace's documentation and style lints do not apply to it.
@@ -118,12 +120,17 @@ fn config() -> Config {
 /// hub ran.
 pub fn serve(settings: Settings, shutdown: Shutdown) -> io::Result<()> {
     let access = Arc::new(Access::open(&settings.data)?);
-    run(settings, access, Keys::built_in(), shutdown)
+    run(settings, access, Trusted::built_in(), shutdown)
 }
 
-/// The hub in `settings`, for those `access` knows, which believes releases
-/// that `keys` signed.
-fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) -> io::Result<()> {
+/// The hub in `settings`, for those `access` knows, which believes what those
+/// in `trusted` signed.
+fn run(
+    settings: Settings,
+    access: Arc<Access>,
+    trusted: Trusted,
+    shutdown: Shutdown,
+) -> io::Result<()> {
     // TalusDB reads and compacts on this pool. One thread, so a long search
     // or a compaction leaves the other core to the gateway. Fails only if
     // the pool is already set, as in the second of two tests.
@@ -157,7 +164,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
         Arc::clone(&shared),
         Arc::clone(&access),
         door,
-        keys,
+        trusted,
         shutdown,
     )?;
     eprintln!(
@@ -198,6 +205,7 @@ fn run(settings: Settings, access: Arc<Access>, keys: Keys, shutdown: Shutdown) 
             .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
             .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
             .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))
+            .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

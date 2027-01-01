@@ -12,6 +12,9 @@ pub const HUB: &str = "wardeon.hub";
 pub const INTEGRITY: &str = "wardeon.integrity";
 /// What changed in the inventory of a host: packages, ports and accounts.
 pub const INVENTORY: &str = "wardeon.inventory";
+/// What is known to be wrong with what is installed on a host, which the hub
+/// finds.
+pub const VULNERABILITY: &str = "wardeon.vulnerability";
 /// A line a device sent over the network. What is in the line says which
 /// program wrote it.
 pub const SYSLOG: &str = "syslog";
@@ -40,7 +43,14 @@ mod tests {
 
     #[test]
     fn a_name_is_ours_however_it_is_written() {
-        for s in [HUB, INTEGRITY, INVENTORY, "Wardeon.HUB", "wardeon."] {
+        for s in [
+            HUB,
+            INTEGRITY,
+            INVENTORY,
+            VULNERABILITY,
+            "Wardeon.HUB",
+            "wardeon.",
+        ] {
             assert!(is_ours(s), "{s}");
             assert_eq!(allowed(s), FORGED);
         }

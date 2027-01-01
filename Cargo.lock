@@ -768,6 +768,7 @@ dependencies = [
  "wardeon-core",
  "wardeon-detect",
  "wardeon-update",
+ "wardeon-vuln",
 ]
 
 [[package]]

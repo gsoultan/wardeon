@@ -28,13 +28,13 @@ const LONG: Duration = Duration::from_secs(20);
 type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
 /// A server of files, which sends on to another path as GitHub does.
-struct Shop {
-    addr: String,
+pub(super) struct Shop {
+    pub(super) addr: String,
     files: Files,
 }
 
 impl Shop {
-    fn open() -> Shop {
+    pub(super) fn open() -> Shop {
         let door = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = door.local_addr().unwrap().to_string();
         let files = Files::default();
@@ -48,7 +48,7 @@ impl Shop {
         Shop { addr, files }
     }
 
-    fn put(&self, name: &str, bytes: &[u8]) {
+    pub(super) fn put(&self, name: &str, bytes: &[u8]) {
         let path = format!("/real/{name}");
         self.files.lock().unwrap().insert(path, bytes.to_vec());
     }

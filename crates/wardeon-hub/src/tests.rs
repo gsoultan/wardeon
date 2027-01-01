@@ -22,6 +22,7 @@ use crate::access::{Access, MAX_STRANGERS_BYTES, Need, need};
 use crate::accounts::Role;
 use crate::config::Settings;
 use crate::factor::{code_at, unbase32};
+use crate::ingest::Trusted;
 use crate::proto::wardeon::v1::{self as pb, AlertStatus, Verdict};
 use crate::testing::{Dir, PASSWORD, RECOVERY, code, key, people};
 use crate::{MAX_MESSAGE_BYTES, config, run, state};
@@ -36,6 +37,7 @@ mod notify;
 mod ports;
 mod syslog;
 mod updates;
+mod vulnerabilities;
 
 const SIGN_IN: &str = "/wardeon.v1.AccessService/SignIn";
 const CONFIRM: &str = "/wardeon.v1.AccessService/ConfirmSignIn";
@@ -78,15 +80,20 @@ impl Running {
         let settings = Settings::read(|n| match n {
             "WARDEON_HUB_LISTEN" => Some(addr.clone()),
             "WARDEON_HUB_DATA" => Some(dir.path().display().to_string()),
+            // No test calls anybody it did not name.
+            "WARDEON_HUB_VULNERABILITIES" => more(n).or_else(|| Some("off".into())),
             _ => more(n),
         });
         let access = Arc::new(Access::open(dir.path()).unwrap());
         let session = access.let_in("gembit");
         let (tx, stopped) = std::sync::mpsc::channel();
         let known = Arc::clone(&access);
-        let keys = Signer::new(1).keys();
+        let trusted = Trusted {
+            releases: Signer::new(1).keys(),
+            lists: Signer::new(2).keys(),
+        };
         std::thread::spawn(move || {
-            let ended = settings.and_then(|c| run(c, known, keys, s));
+            let ended = settings.and_then(|c| run(c, known, trusted, s));
             if let Err(e) = &ended {
                 eprintln!("the hub ended: {e}");
             }
@@ -1084,7 +1091,13 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             let res = text(&hub.post_as(who, &path, "json", b"{}"));
             res.contains("permission_denied")
         };
-        let works = ["WorkOnAlerts", "ListOwners", "RefreshHost"].contains(&method.as_str());
+        let works = [
+            "WorkOnAlerts",
+            "ListOwners",
+            "RefreshHost",
+            "CheckVulnerabilities",
+        ];
+        let works = works.contains(&method.as_str());
         let changes = [
             "AddAgent",
             "ReplaceAgentKey",
