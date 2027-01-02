@@ -107,6 +107,8 @@ pub const PROCESS_PID: &str = "process.pid";
 pub const PROCESS_EXECUTABLE: &str = "process.executable";
 /// A program with its arguments.
 pub const PROCESS_COMMAND_LINE: &str = "process.command_line";
+/// What a program said of itself when it ended.
+pub const PROCESS_EXIT_CODE: &str = "process.exit_code";
 /// The directory a program ran in.
 pub const PROCESS_WORKING_DIRECTORY: &str = "process.working_directory";
 /// The file of the program that started another.
@@ -117,8 +119,14 @@ pub const PARENT_COMMAND_LINE: &str = "process.parent.command_line";
 pub const PARENT_PID: &str = "process.parent.pid";
 /// A service, as the system knows it.
 pub const SERVICE_NAME: &str = "service.name";
-/// The container that wrote it.
+/// The container that wrote it, or that something happened to.
 pub const CONTAINER_NAME: &str = "container.name";
+/// The number it has, which nobody chose.
+pub const CONTAINER_ID: &str = "container.id";
+/// The image it was made from.
+pub const CONTAINER_IMAGE: &str = "container.image.name";
+/// Whether it may do all that its host may.
+pub const CONTAINER_PRIVILEGED: &str = "container.security_context.privileged";
 /// The part of a program that wrote it, as the program calls it.
 pub const LOG_LOGGER: &str = "log.logger";
 /// A value in the registry of Windows, with its whole path.

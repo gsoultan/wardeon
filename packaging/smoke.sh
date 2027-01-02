@@ -89,6 +89,32 @@ printf 'type=SYSCALL %s: arch=c000003e syscall=59 success=yes pid=7 auid=1000 ui
     "$id" "$id" "$word" >>/var/log/audit/audit.log
 says 15 "smoke as root ran id $word" || fail "what the audit records does not reach the hub"
 
+# What Docker does, where there is one, by way of a helper that runs as long as
+# it does. No image is fetched for it: the image is a shell in one file.
+if systemctl is-active --quiet docker; then
+    systemctl is-active --quiet wardeon-agent-containers || fail "nobody listens to Docker"
+    box=$(mktemp -d)
+    # The usual busybox needs a library that is not in the image.
+    apt-get install -y busybox-static >/dev/null
+    for name in sh sleep; do cp "$(which busybox)" "$box/$name"; done
+    tar -C "$box" -c . | docker import - smoke:1 >/dev/null
+    docker run -d --name "$word" --network none --privileged smoke:1 /sleep 600 >/dev/null
+    says 15 "Container $word was started from image smoke:1, with all the rights of this host" ||
+        fail "a container that is started goes unnoticed"
+    docker exec "$word" /sh -c "echo in $word"
+    says 15 "In container $word was run: /sh -c echo in $word" || fail "what is run in a container goes unnoticed"
+    docker rm -f "$word" >/dev/null
+    # It ends with Docker, does not start it again, and comes back with it.
+    systemctl stop docker.socket docker.service
+    sleep 2
+    systemctl is-active --quiet wardeon-agent-containers && fail "it listens to a Docker that was stopped"
+    systemctl is-active --quiet docker && fail "a Docker that was stopped runs again"
+    systemctl start docker.service
+    sleep 2
+    systemctl is-active --quiet wardeon-agent-containers || fail "nobody listens to a Docker that was started"
+    rm -r "$box"
+fi
+
 says 30 "Began to check" || fail "no file is checked"
 # The agent reads the settings of this host, as far as its unit lets it.
 checks() {

@@ -171,6 +171,45 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     assert_eq!(entries, 105 * 90);
 }
 
+/// What is run in a container may come every second.
+#[cfg(unix)]
+#[test]
+fn saying_what_docker_does_allocates_nothing() {
+    use wardeon_agent::containers::{Ask, Teller};
+    struct Once(Cell<u32>);
+    impl Ask for Once {
+        fn ask(&self, _: &str) -> Option<String> {
+            self.0.set(self.0.get() + 1);
+            Some(r#"{"Config":{"Healthcheck":{"Test":["CMD","true"]}}}"#.into())
+        }
+    }
+    let docker = Once(Cell::new(0));
+    let event = |run: &str| {
+        format!(
+            r#"{{"Type":"container","Action":"exec_start: {run}","Actor":{{"ID":"7db2","Attributes":{{"image":"shop:4","name":"shop"}}}},"timeNano":7}}"#
+        )
+    };
+    let (known, other) = (event("true "), event("php artisan schedule:run"));
+    let mut teller = Teller::default();
+    let mut entries = Vec::new();
+    for _ in 0..105 {
+        let said = teller.tell(&other, 0, &docker).unwrap();
+        entries.extend_from_slice(b"__CURSOR=c\nSYSLOG_IDENTIFIER=wardeon-docker\n_UID=0\n");
+        entries.extend_from_slice(b"_SYSTEMD_UNIT=wardeon-agent-containers.service\nMESSAGE=");
+        entries.extend_from_slice(said.as_bytes());
+        entries.push(b'\n');
+    }
+    let mut reader = Reader::new(&entries[..], 16 * 1024, Limits::DEFAULT);
+    let n = allocs(|_| {
+        assert!(teller.tell(&known, 0, &docker).is_none());
+        assert!(teller.tell(&other, 0, &docker).is_some());
+        let (e, _) = reader.next_entry().unwrap().unwrap();
+        assert_eq!(e.source(), "wardeon.docker");
+    });
+    assert_eq!(n, 0, "saying what Docker does allocated {n} times");
+    assert_eq!(docker.0.get(), 1);
+}
+
 #[test]
 fn reading_the_audit_of_linux_allocates_nothing() {
     let mut text = String::new();

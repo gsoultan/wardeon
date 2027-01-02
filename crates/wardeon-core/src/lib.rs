@@ -18,6 +18,7 @@
 pub mod audit;
 pub mod ecs;
 mod event;
+pub mod json;
 pub mod service;
 mod severity;
 pub mod source;

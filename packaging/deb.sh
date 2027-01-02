@@ -75,4 +75,4 @@ package() {
 }
 
 package hub "" true no 'echo "wardeon-hub: events and accounts are still in /var/lib/wardeon; delete it if you need neither"'
-package agent " wardeon-agent-respond.socket wardeon-agent-respond-again.service" "grep -q '^WARDEON_AGENT_KEY=.' /etc/wardeon/agent.env" yes 'rm -rf /var/lib/wardeon-agent /var/lib/wardeon-respond'
+package agent " wardeon-agent-respond.socket wardeon-agent-respond-again.service wardeon-agent-containers.service" "grep -q '^WARDEON_AGENT_KEY=.' /etc/wardeon/agent.env" yes 'rm -rf /var/lib/wardeon-agent /var/lib/wardeon-respond'

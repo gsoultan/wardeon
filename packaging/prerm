@@ -9,6 +9,9 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     if [ -e /usr/lib/systemd/system/@NAME@-respond.socket ]; then
         deb-systemd-invoke stop @NAME@-respond.socket || true
     fi
+    if [ -e /usr/lib/systemd/system/@NAME@-containers.service ]; then
+        deb-systemd-invoke stop @NAME@-containers.service || true
+    fi
 fi
 # Nobody else would open the accounts that it locked.
 if [ "$1" = remove ] && [ -e /var/lib/wardeon-respond/standing ]; then
