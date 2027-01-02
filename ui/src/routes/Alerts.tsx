@@ -6,12 +6,15 @@
 import { Alert, Button, Group, Loader, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { IconArrowsExchange, IconCircleCheck, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
 import { AlertTable } from '../components/AlertTable'
 import { MoveDialog, type Move } from '../components/MoveDialog'
+import { TextLink } from '../components/TextLink'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import type { Alert as Found } from '../gen/wardeon/v1/detection_pb'
 import type { Severity } from '../gen/wardeon/v1/ingest_pb'
+import { titleOf } from '../lib/attack'
 import { count, since } from '../lib/format'
 import { call, detection } from '../lib/hub'
 import { LEVELS, MAX_AT_ONCE, mayWork, SHOW, shown, type Show } from '../lib/work'
@@ -42,7 +45,10 @@ export default function Alerts() {
   const session = useQuery(sessionQuery).data?.session
   const me = session?.account ?? ''
   const works = mayWork(session?.role)
-  const [show, setShow] = useState<Show>('todo')
+  const { technique } = useSearch({ from: '/alerts' })
+  const navigate = useNavigate()
+  // Whoever comes from the map wants to see what was counted there.
+  const [show, setShow] = useState<Show>(technique === undefined ? 'todo' : 'all')
   const [level, setLevel] = useState(LEVELS[0]?.value ?? '0')
   const [picked, pick] = useState<ReadonlySet<bigint>>(new Set())
   const [task, setTask] = useState<Task | null>(null)
@@ -50,12 +56,13 @@ export default function Alerts() {
   const none = () => pick(new Set())
   const take = useTake(me, none)
   const alerts = useInfiniteQuery({
-    queryKey: ['detection', 'alerts', range, level, show],
+    queryKey: ['detection', 'alerts', range, level, show, technique],
     queryFn: ({ signal, pageParam }) => call(() => detection.listAlerts({
       limit: LIMIT,
       minSeverity: Number(level) as Severity,
       beforeUnixNanos: pageParam,
       afterUnixNanos: since(range),
+      ...(technique !== undefined && { technique }),
       ...shown(show, me),
     }, { signal, timeoutMs: 10_000 })),
     initialPageParam: 0n,
@@ -80,13 +87,19 @@ export default function Alerts() {
           <SegmentedControl aria-label="Lowest severity" size="xs" value={level} onChange={setLevel} data={LEVELS} />
         </Group>
       </Group>
+      {technique !== undefined && (
+        <Group gap="xs">
+          <Text size="sm">Only about <TextLink to="/attack" search={{ technique }} size="sm">{titleOf(technique)}</TextLink>.</Text>
+          <Button variant="default" size="xs" onClick={() => void navigate({ to: '/alerts', search: {} })}>Show every technique</Button>
+        </Group>
+      )}
       {take.isError && <Alert color="red" title="Nothing is taken up" role="alert" withCloseButton closeButtonLabel="Dismiss" onClose={take.reset}>{take.error.message}</Alert>}
       {alerts.isPending ? (
         <Group gap="xs"><Loader size="xs" /><Text>Loading alerts…</Text></Group>
       ) : alerts.isError ? (
         <Alert color="red" title="Alerts could not be loaded">{alerts.error.message}</Alert>
       ) : alerts.data.length === 0 ? (
-        <Alert color="gray" title={NONE[show].title}>{NONE[show].text}</Alert>
+        <Alert color="gray" title={NONE[show].title}>{technique === undefined ? NONE[show].text : `None of a rule that names ${titleOf(technique)}.`}</Alert>
       ) : (
         <>
           {works && (

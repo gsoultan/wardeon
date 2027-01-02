@@ -31,6 +31,7 @@ use wardeon_detect::sigma::Field;
 
 use crate::events::{open_with, severity};
 use crate::proto::wardeon::v1 as pb;
+use crate::techniques;
 use work::{Show, Worked, least, number};
 
 pub mod work;
@@ -119,7 +120,6 @@ pub struct Alerts {
 }
 
 struct Met {
-    rule: u32,
     alert: u64,
     sender: String,
 }
@@ -171,12 +171,17 @@ impl Alerts {
     }
 
     fn take_up(&mut self, alert: pb::Alert, rules: &Ruleset) {
-        let of = |r: &u32| rules.info(*r).is_some_and(|i| i.id == alert.rule_id);
-        let running = u32::try_from(rules.running()).unwrap_or(0);
         // The rule is gone or no longer runs: nothing will add to it.
-        let Some(rule) = (0..running).find(of) else {
+        let Some(rule) = rules.find(&alert.rule_id) else {
             return;
         };
+        self.name(rule, &alert);
+        let saved = alert.count;
+        self.insert(Open { alert, rule, saved });
+    }
+
+    /// Makes the key `alert` is found by, which is of rule `rule`.
+    fn name(&mut self, rule: u32, alert: &pb::Alert) {
         self.key.clear();
         let _ = write!(self.key, "{rule}");
         for f in &alert.about {
@@ -186,8 +191,6 @@ impl Alerts {
         if alert.many {
             self.key.push_str("\0*");
         }
-        let saved = alert.count;
-        self.insert(Open { alert, rule, saved });
     }
 
     fn insert(&mut self, o: Open) {
@@ -199,6 +202,33 @@ impl Alerts {
             *n += 1;
         }
         self.open.insert(self.key.clone(), o);
+    }
+
+    /// Goes on with `rules` in place of the ones before. Alerts of a rule
+    /// that is gone, is off or tells them apart by something else now get
+    /// nothing more, and are stored in `versions` as they are.
+    ///
+    /// # Errors
+    /// If a version does not fit in a row.
+    pub fn adopt(&mut self, rules: &Ruleset, versions: &mut Versions) -> talus::Result<()> {
+        let mut result = Ok(());
+        self.per_rule.clear();
+        for (_, mut o) in std::mem::take(&mut self.open) {
+            let same = rules.find(&o.alert.rule_id).filter(|r| {
+                let about = o.alert.about.iter().map(|f| f.name.as_str());
+                o.alert.many || rules.group_by(*r).iter().map(Field::to_string).eq(about)
+            });
+            if let Some(rule) = same {
+                o.rule = rule;
+                self.name(rule, &o.alert);
+                self.insert(o);
+            } else if o.saved != o.alert.count
+                && let Err(e) = versions.push(&o.alert)
+            {
+                result = Err(e);
+            }
+        }
+        result
     }
 
     /// How many alerts are open.
@@ -251,7 +281,6 @@ impl Alerts {
         };
         if add(&mut o.alert, at, m, updated) && self.met.len() < MAX_OPEN {
             self.met.push(Met {
-                rule: m.rule,
                 alert: o.alert.id,
                 sender: at.sender.to_owned(),
             });
@@ -315,14 +344,14 @@ impl Alerts {
         std::mem::take(&mut self.opened)
     }
 
-    /// Calls `f` with the rule, the alert and the sender for each alert that
+    /// Calls `f` with the alert and the sender for each alert that
     /// opened, or that another host told of, since this was last called. For
     /// once they are stored.
-    pub fn met(&mut self, mut f: impl FnMut(u32, &pb::Alert, &str)) {
+    pub fn met(&mut self, mut f: impl FnMut(&pb::Alert, &str)) {
         for m in std::mem::take(&mut self.met) {
             let mut open = self.open.values().map(|o| &o.alert);
             if let Some(a) = open.find(|a| a.id == m.alert) {
-                f(m.rule, a, &m.sender);
+                f(a, &m.sender);
             }
         }
     }
@@ -345,6 +374,7 @@ impl Alerts {
                     && (q.before == 0 || a.updated_unix_nanos < q.before)
                     && a.updated_unix_nanos >= q.after
                     && worked.fits(&q.show, a.id)
+                    && techniques::names(&a.tags, &q.technique)
             })
             .collect();
         found.sort_unstable_by_key(|a| std::cmp::Reverse(a.updated_unix_nanos));
@@ -523,6 +553,9 @@ pub struct List {
     pub after: i64,
     /// Only those that are like this.
     pub show: Show,
+    /// Only those about this technique of ATT&CK or a part of it; all when
+    /// empty.
+    pub technique: String,
 }
 
 /// Lists alerts, open and closed, the most recently active first.
@@ -552,6 +585,7 @@ pub fn list(
             && worked.fits(&q.show, id)
             && seen.insert(id)
             && let Ok(a) = pb::Alert::decode(row.body)
+            && techniques::names(&a.tags, &q.technique)
         {
             alerts.push(a);
             closed += 1;
@@ -830,6 +864,7 @@ mod tests {
                 before,
                 after: 0,
                 show: Show::default(),
+                technique: String::new(),
             };
             self.list_of(&q)
         }
@@ -1052,6 +1087,7 @@ mod tests {
             before: 0,
             after: 0,
             show: Show::default(),
+            technique: String::new(),
         };
         let late = List {
             limit: 100,
@@ -1059,6 +1095,7 @@ mod tests {
             before: 0,
             after: NOW + 15 * MIN,
             show: Show::default(),
+            technique: String::new(),
         };
         // Those active since then: open ones and closed ones alike.
         let late = w.list_of(&late).alerts;

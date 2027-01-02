@@ -42,10 +42,13 @@ mod notify_api;
 mod outside;
 mod playbooks;
 mod playbooks_api;
+mod rules;
+mod rules_api;
 mod secret;
 mod silence;
 mod state;
 mod syslog;
+mod techniques;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -79,7 +82,7 @@ use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
     DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
     NotificationServiceServer, PackageServiceServer, PlaybookServiceServer, ResponseServiceServer,
-    ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
+    RuleServiceServer, ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -182,7 +185,7 @@ fn run(
     eprintln!(
         "wardeon-hub {} listening on {listen} with {workers} worker(s), {} rules and {} events in {}",
         wardeon_core::VERSION,
-        shared.rules.running(),
+        shared.rules.now().running(),
         shared.events.stats().file_rows + shared.events.stats().memory_rows,
         shared.settings.data.display(),
     );
@@ -221,6 +224,7 @@ fn run(
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
             .add_service(Guard::new(PlaybookServiceServer(api.clone()), &access))
+            .add_service(Guard::new(RuleServiceServer(api.clone()), &access))
             .add_service(Guard::new(ThreatServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);

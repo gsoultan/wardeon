@@ -111,7 +111,7 @@ id: 3d241d9f-3485-4860-a505-544a647c99dd
 status: stable
 level: high
 description: The service that keeps this host's audit or system log stopped.
-tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.012]
+tags: [attack.defense-evasion, attack.t1685, attack.t1685.004]
 falsepositives:
   - Restarts during updates, when a start follows at once
   - Shutting the host down

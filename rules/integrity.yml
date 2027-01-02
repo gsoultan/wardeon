@@ -650,7 +650,7 @@ level: high
 description: >-
   The program or the settings of Wardeon on this host changed. If you did
   not update it or change a setting, somebody may be about to blind it.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - An update of Wardeon, or an administrator who changed a setting
 logsource:
@@ -691,7 +691,7 @@ description: >-
   these files. A route added here, or a rule of its firewall turned off,
   opens every app behind it. A change made in Gateon's dashboard is in
   Gateon's own audit log too; one that is not was made on the host.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A setting changed in Gateon's dashboard, or an update of Gateon
 logsource:
@@ -752,7 +752,7 @@ description: >-
   There are more files, or more values in the registry, than an agent keeps
   track of, for the host or for one user. Shorten its list of paths, or look
   at who has so many.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A list of paths with too much below it
 logsource:

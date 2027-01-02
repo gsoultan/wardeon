@@ -60,6 +60,13 @@ const INCIDENTS: &str = "/wardeon.v1.DetectionService/ListIncidents";
 const INCIDENT: &str = "/wardeon.v1.DetectionService/GetIncident";
 const MOVE: &str = "/wardeon.v1.DetectionService/MoveAlerts";
 const OWNERS: &str = "/wardeon.v1.DetectionService/ListOwners";
+const ADD_EXCEPTION: &str = "/wardeon.v1.ExceptionService/AddException";
+const GET_RULE: &str = "/wardeon.v1.RuleService/GetRule";
+const TRY_RULE: &str = "/wardeon.v1.RuleService/TryRule";
+const SET_RULE: &str = "/wardeon.v1.RuleService/SetRule";
+const REMOVE_RULE: &str = "/wardeon.v1.RuleService/RemoveRule";
+const SWITCH_RULE: &str = "/wardeon.v1.RuleService/SwitchRule";
+const COVERAGE: &str = "/wardeon.v1.DetectionService/GetCoverage";
 const RULES: &str = "/wardeon.v1.DetectionService/ListRules";
 const SEC: i64 = 1_000_000_000;
 
@@ -1267,6 +1274,11 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "TryPlaybook",
             "SetPlaybook",
             "RemovePlaybook",
+            "TryRule",
+            "SetRule",
+            "RemoveRule",
+            "SwitchRule",
+            "ReloadRules",
             "ReadThreatEntries",
             "SetThreatList",
             "RefreshThreatList",
@@ -1735,6 +1747,170 @@ fn a_clock_that_is_wrong_does_not_hide_an_event_or_keep_it_forever() {
         let kept = e.fields.iter().find(|f| f.name == "wardeon.time").unwrap();
         assert_eq!(kept.value, given.to_string());
     }
+}
+
+/// A hub with one rule more, which is written while it runs.
+#[test]
+fn a_rule_from_the_console_runs_at_once_and_nothing_that_was_counted_is_lost() {
+    const TEXT: &str = "title: Coffee\nid: coffee\nlevel: high\ntags: [attack.t1496.001]\n\
+        logsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: beans\n  \
+        condition: sel\n";
+    let dir = Dir::new();
+    let now = state::now();
+    let hub = Running::start(&dir);
+    let only = |title: &str| {
+        let all = hub.alerts();
+        let mut of = all.iter().filter(|a| a.title == title);
+        let found = of.next().cloned();
+        assert!(of.next().is_none(), "two of {title}");
+        found
+    };
+    let attack = "SSH passwords being guessed";
+    // One of these is an open alert, and another is a few failures short.
+    hub.push(&failed_logins(12, "203.0.113.7", now)).unwrap();
+    hub.push(&failed_logins(9, "203.0.113.8", now)).unwrap();
+    hub.push(&message("few beans", now - 2 * SEC)).unwrap();
+    hub.push(&message("out of beans", now - SEC)).unwrap();
+    let before = only(attack).unwrap();
+
+    let ask = pb::TryRuleRequest {
+        text: TEXT.into(),
+        hours: 1,
+        ..Default::default()
+    };
+    let tried: pb::TryRuleResponse = hub.call(TRY_RULE, &ask.encode_to_vec()).unwrap();
+    assert_eq!((&*tried.problem, tried.matches), ("", 2));
+    let found: Vec<_> = tried.events.iter().map(|e| &*e.message).collect();
+    assert_eq!(found, ["out of beans", "few beans"], "the newest first");
+    assert!(tried.looked >= 23 && !tried.out_of_time, "{tried:?}");
+    assert_eq!(tried.from_unix_nanos, now - 11 * SEC);
+    assert_eq!(only("Coffee"), None, "a trial changes nothing");
+
+    let set = pb::SetRuleRequest {
+        text: TEXT.into(),
+        ..Default::default()
+    };
+    let set: pb::SetRuleResponse = hub.call(SET_RULE, &set.encode_to_vec()).unwrap();
+    let rule = set.rule.unwrap();
+    assert!(rule.own && rule.raises && rule.state == pb::RuleState::Running);
+    hub.push(&message("no beans left", now + SEC)).unwrap();
+    assert_eq!(only("Coffee").unwrap().count, 1);
+    hub.push(&failed_logins(1, "203.0.113.8", now + SEC))
+        .unwrap();
+    hub.push(&failed_logins(12, "203.0.113.7", now + SEC))
+        .unwrap();
+    let all = hub.alerts();
+    let guessed: Vec<_> = all.iter().filter(|a| a.title == attack).collect();
+    assert_eq!(guessed.len(), 2, "one that went on, and one that was short");
+    let went_on = guessed.iter().find(|a| a.id == before.id).unwrap();
+    assert!(went_on.count > before.count, "{went_on:?}");
+
+    // Whoever reads the events hears of it, and so does a rule.
+    let told = only("What Wardeon looks for was changed").unwrap();
+    assert_eq!(
+        told.message,
+        "gembit wrote the rule \"Coffee\" from 127.0.0.1"
+    );
+    let req = pb::GetCoverageRequest::default();
+    let cover: pb::GetCoverageResponse = hub.call(COVERAGE, &req.encode_to_vec()).unwrap();
+    let of = |id: &str| cover.techniques.iter().find(|t| t.id == id).cloned();
+    let mine = of("T1496.001").unwrap();
+    assert_eq!((mine.running, mine.idle, mine.alerts), (1, 0, 1));
+    assert_eq!(mine.severity, pb::Severity::High);
+    let whole = of("T1496").unwrap();
+    assert_eq!(whole.alerts, 1, "a technique counts its parts");
+    assert!(whole.running > 1);
+    assert!(of("T1685.001").unwrap().running > 0 && of("T1562.002").is_none());
+    let req = pb::ListAlertsRequest {
+        technique: "T1496".into(),
+        ..Default::default()
+    };
+    let some: pb::ListAlertsResponse = hub.call(ALERTS, &req.encode_to_vec()).unwrap();
+    assert_eq!(some.alerts.len(), 1);
+    let close = pb::WorkOnAlertsRequest {
+        ids: some.alerts.iter().map(|a| a.id).collect(),
+        status: AlertStatus::Closed,
+        verdict: Verdict::FalseAlarm,
+        ..Default::default()
+    };
+    let _: pb::WorkOnAlertsResponse = hub.call(WORK, &close.encode_to_vec()).unwrap();
+    let req = pb::GetCoverageRequest::default();
+    let cover: pb::GetCoverageResponse = hub.call(COVERAGE, &req.encode_to_vec()).unwrap();
+    let mut coffee = cover.techniques.iter().filter(|t| t.id == "T1496.001");
+    assert_eq!(
+        coffee.next().unwrap().alerts,
+        0,
+        "a false alarm tells of none"
+    );
+
+    // It is turned off, and its alert gets nothing more.
+    let id = || "coffee".to_owned();
+    let off = pb::SwitchRuleRequest {
+        id: id(),
+        on: false,
+    };
+    let _: pb::SwitchRuleResponse = hub.call(SWITCH_RULE, &off.encode_to_vec()).unwrap();
+    hub.push(&message("beans again", now + 2 * SEC)).unwrap();
+    assert_eq!(only("Coffee").unwrap().count, 1);
+    let get = pb::GetRuleRequest { id: id() };
+    let found: pb::GetRuleResponse = hub.call(GET_RULE, &get.encode_to_vec()).unwrap();
+    assert_eq!((&*found.text, &*found.switched_by), (TEXT, "gembit"));
+    let gone = pb::RemoveRuleRequest { id: id() };
+    let _: pb::RemoveRuleResponse = hub.call(REMOVE_RULE, &gone.encode_to_vec()).unwrap();
+    let found = hub.call::<pb::GetRuleResponse>(GET_RULE, &get.encode_to_vec());
+    assert!(found.unwrap_err().contains("no such rule"));
+}
+
+/// The rules change while events come, and while somebody changes what
+/// depends on them. Nothing waits for the other forever.
+#[test]
+fn rules_change_under_load_and_nothing_stops() {
+    let dir = Dir::new();
+    let hub = Running::start(&dir);
+    let end = Instant::now() + Duration::from_secs(20);
+    std::thread::scope(|s| {
+        let pushes = s.spawn(|| {
+            let of = |n| failed_logins(3, &format!("203.0.113.{n}"), state::now());
+            (0..60).all(|n| hub.push(&of(n)).is_ok())
+        });
+        let changes = s.spawn(|| {
+            (0..12).all(|n| {
+                let text = format!(
+                    "title: R{n}\nid: r{n}\nlogsource:\n  product: linux\ndetection:\n  s: \
+                     [nothing]\n  condition: s\n"
+                );
+                let req = pb::SetRuleRequest {
+                    text,
+                    ..Default::default()
+                };
+                hub.call::<pb::SetRuleResponse>(SET_RULE, &req.encode_to_vec())
+                    .is_ok()
+            })
+        });
+        let others = s.spawn(|| {
+            (0..12).all(|n| {
+                let c = pb::Condition {
+                    field: "source.ip".into(),
+                    comparison: pb::Comparison::Is,
+                    value: format!("198.51.100.{n}"),
+                };
+                let req = pb::AddExceptionRequest {
+                    exception: Some(pb::Exception {
+                        conditions: vec![c],
+                        reason: "ours".into(),
+                        ..Default::default()
+                    }),
+                };
+                hub.call::<pb::AddExceptionResponse>(ADD_EXCEPTION, &req.encode_to_vec())
+                    .is_ok()
+            })
+        });
+        for t in [pushes, changes, others] {
+            assert!(t.join().unwrap());
+        }
+    });
+    assert!(Instant::now() < end, "it took too long");
+    assert!(hub.stop(Duration::from_secs(5)));
 }
 
 #[test]

@@ -279,7 +279,7 @@ description: >-
   A switch was set so that Windows keeps passwords where they can be read,
   lets a stolen hash be used in place of one, or asks nobody before a program
   becomes an administrator.
-tags: [attack.defense-evasion, attack.credential-access, attack.t1112, attack.t1003.001, attack.t1548.002, attack.t1562.001]
+tags: [attack.defense-evasion, attack.credential-access, attack.t1112, attack.t1003.001, attack.t1548.002, attack.t1685]
 falsepositives:
   - Old software whose maker asks for it
 logsource:
@@ -329,7 +329,7 @@ level: high
 description: >-
   A setting was written that turns Microsoft Defender off, or the protection
   that keeps others from changing its settings.
-tags: [attack.defense-evasion, attack.t1562.001, attack.t1112]
+tags: [attack.defense-evasion, attack.t1685, attack.t1112]
 falsepositives:
   - Another antivirus being installed, or a group policy of yours
 logsource:
@@ -376,7 +376,7 @@ description: >-
   The firewall of Windows is off for one kind of network, or lets in
   whatever no rule forbids. Every port of the host can then be reached from
   there.
-tags: [attack.defense-evasion, attack.t1562.004]
+tags: [attack.defense-evasion, attack.t1686]
 falsepositives:
   - Another firewall in front of the host, and somebody who knows it
 logsource:
@@ -445,7 +445,7 @@ level: high
 description: >-
   PowerShell no longer writes down the scripts it runs, or the Security log
   goes to another file or may only be small. What follows is then not seen.
-tags: [attack.defense-evasion, attack.t1562.002, attack.t1112]
+tags: [attack.defense-evasion, attack.t1685.001, attack.t1112]
 falsepositives:
   - An administrator or a group policy that changed it
 logsource:
@@ -536,7 +536,7 @@ description: >-
   A service or driver was added to those that run in safe mode, where most
   antivirus programs do not. Some ransomware restarts the host in it to
   encrypt without being stopped.
-tags: [attack.defense-evasion, attack.t1562.009]
+tags: [attack.defense-evasion, attack.t1688]
 falsepositives:
   - A backup program, a driver or an antivirus being installed
 logsource:

@@ -59,6 +59,8 @@ pub struct Info {
     pub false_positives: Vec<String>,
     /// The file it came from.
     pub origin: String,
+    /// That of the rule with the same id it took the place of.
+    pub replaced: Option<String>,
     /// Whether it runs.
     pub state: State,
     /// How many attack cases it was tested on.
@@ -84,6 +86,7 @@ struct Running {
 }
 
 /// The rules, compiled. Shared by every worker and never changed.
+#[derive(Default)]
 pub struct Ruleset {
     engine: Engine,
     /// Rules on events first, in the engine's order, then correlations.
@@ -114,7 +117,20 @@ impl Ruleset {
     /// Loads `sources`. A later rule replaces an earlier one with the same
     /// id, so an operator's file can change or turn off a built-in rule.
     pub fn load(sources: &[Source<'_>]) -> Ruleset {
+        Ruleset::switched(sources, &HashMap::new())
+    }
+
+    /// The same with the rules in `switches`, by id, on or off whatever
+    /// their files say.
+    pub fn switched(sources: &[Source<'_>], switches: &HashMap<String, bool>) -> Ruleset {
         let (mut infos, rules) = read(sources);
+        for info in &mut infos {
+            match (&info.state, switches.get(&info.id)) {
+                (State::Failed(_), _) | (_, None) => {}
+                (_, Some(true)) => info.state = State::Running,
+                (_, Some(false)) => info.state = State::Off,
+            }
+        }
         // A rule that fails its tests may be one that others follow, so
         // this repeats until nothing more falls out. Each round but the
         // last fails at least one rule.
@@ -231,6 +247,37 @@ impl Ruleset {
             tables: self.correlations.iter().map(Table::new).collect(),
             chain: Vec::with_capacity(MAX_CHAIN),
         }
+    }
+
+    /// `m` for `next`, a later version of these rules: a correlation that is
+    /// still the same goes on counting where it was.
+    pub fn carry(&self, m: Memory, next: &Ruleset) -> Memory {
+        let was = self.correlations.iter().zip(m.tables);
+        let mut held: HashMap<&str, (&Correlation, Table)> = self.correlated().zip(was).collect();
+        let tables = next.correlated().zip(&next.correlations);
+        let tables = tables.map(|(id, c)| match held.remove(id) {
+            Some((was, t)) if was == c => t,
+            _ => Table::new(c),
+        });
+        Memory {
+            tables: tables.collect(),
+            chain: m.chain,
+        }
+    }
+
+    /// The ids of the correlations that run, in order.
+    fn correlated(&self) -> impl Iterator<Item = &str> {
+        let events = self.running.len() - self.correlations.len();
+        let of = |r: &Running| self.infos.get(r.info).map_or("", |i| i.id.as_str());
+        self.running.iter().skip(events).map(of)
+    }
+
+    /// The rules that run and follow the rule with this id.
+    pub fn followed_by<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Info> {
+        let of = |r: &Running| self.infos.get(r.info).is_some_and(|i| i.id == id);
+        let feeds = self.running.iter().find(move |r| of(r)).map(|r| &r.feeds);
+        let all = feeds.into_iter().flatten();
+        all.filter_map(|(c, _)| self.info(*c))
     }
 
     /// Every rule known, running or not.
@@ -381,6 +428,7 @@ fn read(sources: &[Source<'_>]) -> (Vec<Info>, Vec<Option<Rule>>) {
                         tags: r.tags.clone(),
                         false_positives: r.false_positives.clone(),
                         origin: s.origin.to_owned(),
+                        replaced: None,
                         state: if r.enabled {
                             State::Running
                         } else {
@@ -404,6 +452,7 @@ fn read(sources: &[Source<'_>]) -> (Vec<Info>, Vec<Option<Rule>>) {
                         tags: Vec::new(),
                         false_positives: Vec::new(),
                         origin: s.origin.to_owned(),
+                        replaced: None,
                         attack_tests: 0,
                         benign_tests: 0,
                         correlation: false,
@@ -420,7 +469,10 @@ fn read(sources: &[Source<'_>]) -> (Vec<Info>, Vec<Option<Rule>>) {
                 .and_then(|r| by_id.get(&r.id).copied())
                 .and_then(|i| infos.get_mut(i).zip(rules.get_mut(i)));
             match replaces {
-                Some((i, r)) => (*i, *r) = (info, rule),
+                Some((i, r)) => {
+                    let replaced = Some(std::mem::take(&mut i.origin));
+                    (*i, *r) = (Info { replaced, ..info }, rule);
+                }
                 None => {
                     if rule.is_some() {
                         by_id.insert(info.id.clone(), infos.len());
@@ -527,6 +579,7 @@ fn try_cases(rule: &Rule, rules: &[Option<Rule>]) -> Result<(), String> {
             tags: Vec::new(),
             false_positives: Vec::new(),
             origin: String::new(),
+            replaced: None,
             state: State::Running,
             attack_tests: 0,
             benign_tests: 0,
@@ -830,5 +883,67 @@ mod tests {
         let why = set.explain(rule, &e, &mut Scratch::new());
         let tests: Vec<_> = why.iter().map(|m| m.test.as_str()).collect();
         assert_eq!(tests, ["is sshd", "contains failed password"]);
+    }
+
+    #[test]
+    fn a_rule_is_switched_whatever_its_file_says() {
+        let off = format!("{LOGIN}wardeon:\n  enabled: false\n");
+        let sources = |text| {
+            [Source {
+                origin: "test",
+                text,
+            }]
+        };
+        let to = |on| HashMap::from([("failed".to_owned(), on)]);
+        let set = Ruleset::switched(&sources(&off), &to(true));
+        assert_eq!(state(&set, "failed"), &State::Running);
+        let set = Ruleset::switched(&sources(LOGIN), &to(false));
+        assert_eq!(state(&set, "failed"), &State::Off);
+        // Nobody can switch on what cannot be read.
+        let broken = LOGIN.replace("condition: s", "condition: x");
+        let set = Ruleset::switched(&sources(&broken), &to(true));
+        assert!(matches!(state(&set, "failed"), State::Failed(_)));
+    }
+
+    #[test]
+    fn a_rule_says_what_it_replaced() {
+        let sources = [("first", LOGIN), ("second", LOGIN)];
+        let set = Ruleset::load(&sources.map(|(origin, text)| Source { origin, text }));
+        let i = set.infos().first().unwrap();
+        assert_eq!(
+            (i.origin.as_str(), i.replaced.as_deref()),
+            ("second", Some("first"))
+        );
+    }
+
+    #[test]
+    fn a_correlation_that_stays_the_same_goes_on_counting() {
+        let run = |set: &Ruleset, m: &mut Memory, t: i64| {
+            let e = event("Failed password for root from 10.0.0.1 port 1 ssh2");
+            let at = EventRef {
+                time: t * 1_000_000_000,
+                id: t as u64,
+            };
+            let mut fired = false;
+            for r in set.matches(&e, &mut Scratch::new()).to_vec() {
+                set.follow(r, &e, at, m, |x| {
+                    fired |= set.info(x.rule).unwrap().id == "brute";
+                });
+            }
+            fired
+        };
+        let three = load(&[LOGIN, BRUTE]);
+        let mut m = three.memory();
+        assert!(!run(&three, &mut m, 1) && !run(&three, &mut m, 2));
+        // Another rule came, and the rules stand in another order.
+        let more = load(&[BROKEN_IN, OK, BRUTE, LOGIN]);
+        let mut m = three.carry(m, &more);
+        assert!(run(&more, &mut m, 3));
+        // One that counts otherwise begins anew.
+        let mut m = three.memory();
+        assert!(!run(&three, &mut m, 1) && !run(&three, &mut m, 2));
+        let longer = load(&[LOGIN, &BRUTE.replace("timespan: 1m", "timespan: 2m")]);
+        let mut m = three.carry(m, &longer);
+        assert!(!run(&longer, &mut m, 3));
     }
 }

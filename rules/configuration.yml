@@ -12,7 +12,7 @@ description: >-
   account with the rights of root, a key for everybody to add to, a file of
   passwords that all can read. If nobody of yours did it, look at what else
   happened on the host at that time.
-tags: [attack.defense-evasion, attack.persistence, attack.t1562, attack.t1098]
+tags: [attack.defense-evasion, attack.persistence, attack.t1685, attack.t1098]
 falsepositives:
   - An administrator changed it on purpose. Accept the risk in the console, and it raises no alert on this host again.
 logsource:
@@ -53,7 +53,7 @@ description: >-
   Somebody changed how this host is set up, and it fails a check of medium
   severity since, such as that a firewall is on or that SSH takes no
   passwords. The message says which setting it is and where it stands.
-tags: [attack.defense-evasion, attack.t1562]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - An administrator changed it on purpose. Accept the risk in the console, and it raises no alert on this host again.
   - An update of the system brought another default.

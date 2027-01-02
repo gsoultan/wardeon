@@ -103,7 +103,7 @@ level: high
 description: >-
   A command stops the audit log, the system log, the firewall or a security
   agent. Attackers do this first, so what follows is not seen.
-tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.004]
+tags: [attack.defense-evasion, attack.t1685, attack.t1686]
 falsepositives:
   - Planned maintenance
 logsource:
@@ -153,7 +153,7 @@ id: 6328a4a8-1662-455f-894a-59dccf0f8f77
 status: stable
 level: high
 description: A command deletes or empties logs or a shell's history, to hide what was done.
-tags: [attack.defense-evasion, attack.t1070.002, attack.t1070.003]
+tags: [attack.defense-evasion, attack.t1685.006, attack.t1070.003]
 falsepositives:
   - Freeing disk space by hand
 logsource:

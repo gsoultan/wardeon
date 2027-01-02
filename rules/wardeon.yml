@@ -386,7 +386,7 @@ description: >-
   Someone removed an agent, so Wardeon no longer hears from that host. It is
   what an intruder with a console account would do first. Check that it was
   meant.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A host that was taken out of service
 logsource:
@@ -416,7 +416,7 @@ description: >-
   off from the hub, or somebody stopped it to work unseen, and until it calls
   again nothing on that host is watched. When it does, it sends what the logs
   say of the time between, and which files changed.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A host that was shut down, or takes long to restart
   - Trouble on the network between the host and the hub
@@ -450,7 +450,7 @@ description: >-
   An agent that went silent is back, and its host is watched again. Look at
   what it sent of the time between, and at whether the host was meant to be
   down.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub
@@ -479,7 +479,7 @@ description: >-
   or when it is missed. Either can be used to have Wardeon look away from it:
   what comes from an address that is no device's is thrown away. Check that it
   was meant.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A device that was taken out of service or got another address
 logsource:
@@ -516,7 +516,7 @@ description: >-
   it somewhere else, which is the first thing somebody does who has got into
   it. Nothing it sees is watched until it sends again, and what it said
   meanwhile does not come later. Look at the device itself.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A device with little to say, for which a longer time should be set
   - Trouble on the network between the device and the hub
@@ -550,7 +550,7 @@ description: >-
   A device that went silent sends its log again. Nobody knows what happened on
   it meanwhile, so look in the device's own log, and at whether its settings
   are still yours.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub
@@ -580,7 +580,7 @@ description: >-
   flood of harmless lines is a way to hide one. If it happens in everyday use,
   let the busiest devices send over TCP, which waits, or send less, such as no
   line for each connection that was let through.
-tags: [attack.defense-evasion, attack.t1562, attack.impact, attack.t1499]
+tags: [attack.defense-evasion, attack.t1685, attack.impact, attack.t1499]
 falsepositives:
   - More lines than the hub's host can take
   - A network that loses packets
@@ -646,7 +646,7 @@ description: >-
   an attack that goes on meanwhile. Somebody may want exactly that. Let only
   your own network reach the hub, or raise WARDEON_HUB_CONNECTIONS if this is
   how many you need.
-tags: [attack.impact, attack.t1499, attack.defense-evasion, attack.t1562]
+tags: [attack.impact, attack.t1499, attack.defense-evasion, attack.t1685]
 falsepositives:
   - More agents than the hub is set up for
 logsource:
@@ -772,7 +772,7 @@ description: >-
   signature or was changed after it was signed, so the hub still uses the one
   it had. Somebody between here and there may have tried to keep a
   vulnerability from you.
-tags: [attack.defense-evasion, attack.t1562]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A mirror, or a proxy that answers with a page of its own
 logsource:
@@ -836,7 +836,7 @@ description: >-
   programs of new alerts. Whoever takes over an account may do so to keep an
   attack quiet, or to read along. If fewer alerts go to where a channel led
   before, those who read them there were told so.
-tags: [attack.defense-evasion, attack.t1562.006]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub
@@ -876,7 +876,7 @@ description: >-
   raises no alert any more, so whoever takes over an account may add one to
   keep what they do next quiet. The message says what it covers and why. No
   exception can be made from this rule.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub
@@ -906,6 +906,40 @@ wardeon:
         message: 'gembit added an exception for good'
         fields: {event.action: exception-added, user.name: gembit}
 ---
+title: What Wardeon looks for was changed
+id: a2f3c7d4-6b1e-4f58-9d0a-7e5c1b8f2a63
+status: stable
+level: medium
+description: >-
+  An administrator wrote, changed or removed a rule, or turned one on or off.
+  What no rule looks for raises no alert, so whoever takes over an account may
+  turn off the rule that would tell of what they do next. The message says
+  which rule it was. This rule cannot be turned off or changed.
+tags: [attack.defense-evasion, attack.t1685]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: rule-changed
+  condition: selection
+falsepositives:
+  - Somebody writes rules, or turns off one that says nothing useful here.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit turned the rule "SSH passwords being guessed" off'
+        fields: {event.action: rule-changed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit changed the channel "On call" for alerts: it is off'
+        fields: {event.action: channel-changed, user.name: gembit}
+      - source: not-wardeon
+        message: 'gembit turned the rule "SSH passwords being guessed" off'
+        fields: {event.action: rule-changed, user.name: gembit}
+---
 title: A risk of a host was accepted
 id: 4c8a1b52-7e0d-4f4b-8b36-5d3b0c9a7e21
 status: stable
@@ -915,7 +949,7 @@ description: >-
   out of the score of that host, and a change for the worse in it raises no
   alert any more, so whoever takes over an account may begin with this. The
   message says which check it is, for which host and why.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub
@@ -1130,7 +1164,7 @@ description: >-
   An administrator changed or removed a list of what is known to be bad. What
   was on it raises no alert any more, so whoever takes over an account may
   begin with this. The message says which list it is.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 logsource:
   product: wardeon
   service: hub

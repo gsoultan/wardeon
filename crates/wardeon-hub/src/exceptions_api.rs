@@ -26,7 +26,7 @@ impl ExceptionService for Api {
         _ctx: Context<'_>,
         _req: ListExceptionsRequest,
     ) -> Result<ListExceptionsResponse, Status> {
-        let (exceptions, unreadable) = self.shared.exceptions.all(&self.shared.rules);
+        let (exceptions, unreadable) = self.shared.exceptions.all(&self.shared.rules.now());
         Ok(ListExceptionsResponse {
             exceptions,
             unreadable: count(unreadable),
@@ -41,7 +41,8 @@ impl ExceptionService for Api {
         let given = req.exception.unwrap_or_default();
         let (shared, who) = (Arc::clone(&self.shared), self.who(&ctx));
         let done = kinetio::spawn_blocking(move || {
-            shared.exceptions.add(&shared.rules, &given, &who, now())
+            let held = shared.rules.steady();
+            shared.exceptions.add(&held.rules, &given, &who, now())
         });
         let new = done.await.map_err(failed)?;
         let end = match new.until() {
@@ -59,7 +60,10 @@ impl ExceptionService for Api {
         req: RemoveExceptionRequest,
     ) -> Result<RemoveExceptionResponse, Status> {
         let shared = Arc::clone(&self.shared);
-        let done = kinetio::spawn_blocking(move || shared.exceptions.remove(&shared.rules, req.id));
+        let done = kinetio::spawn_blocking(move || {
+            let held = shared.rules.steady();
+            shared.exceptions.remove(&held.rules, req.id)
+        });
         let gone = done.await.map_err(failed)?;
         let text = format!("removed an exception: {}", self.exception(&gone));
         self.changed(&ctx, REMOVED, text).await;
@@ -70,6 +74,10 @@ impl ExceptionService for Api {
 impl Api {
     /// What `e` does and why there is one, for a sentence.
     fn exception(&self, e: &Exception) -> String {
-        format!("{}. Reason: {}", e.what(&self.shared.rules), e.reason())
+        format!(
+            "{}. Reason: {}",
+            e.what(&self.shared.rules.now()),
+            e.reason()
+        )
     }
 }

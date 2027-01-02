@@ -11,7 +11,7 @@
 use std::io;
 use std::path::Path;
 
-const MAX_FILE_BYTES: u64 = 4 << 20;
+pub const MAX_FILE_BYTES: usize = 4 << 20;
 
 /// The lines of one thing in such a file.
 pub struct Block<'a> {
@@ -47,7 +47,7 @@ pub fn open<T: Default>(
     let mut text = String::new();
     match std::fs::File::open(&path) {
         Ok(f) => f
-            .take(MAX_FILE_BYTES)
+            .take(MAX_FILE_BYTES as u64)
             .read_to_string(&mut text)
             .map_err(named)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),

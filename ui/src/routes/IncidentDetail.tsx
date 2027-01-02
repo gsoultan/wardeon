@@ -5,7 +5,7 @@
 // the alerts themselves. All of it but the titles of rules comes from events
 // and notes, so it is rendered as text only.
 
-import { Alert, Badge, Breadcrumbs, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Timeline, Title } from '@mantine/core'
+import { Alert, Breadcrumbs, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Timeline, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
 import { IconArrowsExchange, IconCircleCheck, IconNote, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
@@ -15,6 +15,7 @@ import { about, AlertTable } from '../components/AlertTable'
 import { MoveDialog, type Move } from '../components/MoveDialog'
 import { Severity } from '../components/Severity'
 import { Standing } from '../components/Standing'
+import { Techniques } from '../components/Techniques'
 import { TextLink } from '../components/TextLink'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import { AlertStatus, type Alert as Found, type GetIncidentResponse, type Incident } from '../gen/wardeon/v1/detection_pb'
@@ -110,7 +111,7 @@ function Details({ incident: i, alerts, history }: DetailsProps) {
               {attack.length > 0 && (
                 <Table.Tr>
                   <Table.Th w="36%" scope="row"><Text size="sm" c="dimmed">MITRE ATT&amp;CK</Text></Table.Th>
-                  <Table.Td><Group gap={4}>{attack.map((t) => <Badge key={t} variant="outline" color="teal" tt="none">{t}</Badge>)}</Group></Table.Td>
+                  <Table.Td><Techniques ids={attack} /></Table.Td>
                 </Table.Tr>
               )}
             </Table.Tbody>

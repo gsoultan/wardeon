@@ -5,7 +5,7 @@
 // All of it but the rule's own words comes from events, so it is rendered as
 // text only.
 
-import { Alert, Badge, Breadcrumbs, Button, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
+import { Alert, Breadcrumbs, Button, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
 import { IconBellOff, IconCircleCheck, IconNote, IconShieldBolt, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
@@ -16,6 +16,7 @@ import { EventTable } from '../components/EventTable'
 import { ExceptionDialog, type Task as Except } from '../components/ExceptionDialog'
 import { Severity } from '../components/Severity'
 import { Standing } from '../components/Standing'
+import { Techniques } from '../components/Techniques'
 import { TextLink } from '../components/TextLink'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import { Role } from '../gen/wardeon/v1/access_pb'
@@ -133,7 +134,7 @@ function Details({ alert: a, events, history, incident, exceptionFields }: Detai
               {attack.length > 0 && (
                 <Table.Tr>
                   <Table.Th w="36%" scope="row"><Text size="sm" c="dimmed">MITRE ATT&amp;CK</Text></Table.Th>
-                  <Table.Td><Group gap={4}>{attack.map((t) => <Badge key={t} variant="outline" color="teal" tt="none">{t}</Badge>)}</Group></Table.Td>
+                  <Table.Td><Techniques ids={attack} /></Table.Td>
                 </Table.Tr>
               )}
             </Table.Tbody>

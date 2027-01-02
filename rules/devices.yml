@@ -204,7 +204,7 @@ level: low
 description: >-
   Somebody changed how a firewall, a router or a switch is set up. Check that
   it was planned.
-tags: [attack.persistence, attack.defense-evasion, attack.t1562.004]
+tags: [attack.persistence, attack.defense-evasion, attack.t1686]
 falsepositives:
   - Planned work
 logsource:
@@ -279,7 +279,7 @@ description: >-
   Somebody changed or emptied the log of a firewall, a router or a switch, or
   told it to send nothing any more. That is the first thing to do for whoever
   wants to go unseen.
-tags: [attack.defense-evasion, attack.t1562.002, attack.t1070]
+tags: [attack.defense-evasion, attack.t1685.001, attack.t1070]
 falsepositives:
   - Planned work on where the logs go
 logsource:

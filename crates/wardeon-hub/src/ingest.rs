@@ -28,10 +28,10 @@ use wardeon_core::{Event, Limits, ecs, source};
 use wardeon_detect::correlate::EventRef;
 use wardeon_detect::decode::{Spare, decode};
 use wardeon_detect::engine::Scratch;
-use wardeon_detect::ruleset::Memory;
+use wardeon_detect::ruleset::{Memory, Ruleset};
 
 use crate::access::Access;
-use crate::accounts::{HUB, MAX_NAME_BYTES};
+use crate::accounts::{Failed, HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
 use crate::configuration::Configuration;
 use crate::countries::{Countries, Keeper as Mapper, Table};
@@ -54,6 +54,8 @@ use wardeon_update::Keys;
 
 /// How long an event of the hub's own may take to store.
 const NOTE: Duration = Duration::from_secs(2);
+/// How long the thread may take until it goes by other rules.
+const ADOPT: Duration = Duration::from_secs(30);
 /// Batches waiting for the thread. Each is at most a message.
 const QUEUE: usize = 16;
 /// Batches taken together.
@@ -87,6 +89,8 @@ struct Job {
 
 enum Msg {
     Take(Job),
+    /// Goes on with these rules, and says when it does.
+    Rules(Arc<Ruleset>, oneshot::Sender<()>),
     Stop,
 }
 
@@ -155,7 +159,7 @@ pub fn start(
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let (notices, woken) = Notices::open(&shared.settings)?;
-    let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules)?;
+    let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules.now())?;
     let (threats, lists) = Threats::open(&shared.settings.data)?;
     let from = shared.settings.countries.clone();
     let countries = Countries::open(&shared.settings.data, from)?;
@@ -253,7 +257,7 @@ impl Ingest {
             queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
-            playbooks: Playbooks::open(data, &shared.rules).unwrap().0,
+            playbooks: Playbooks::open(data, &shared.rules.now()).unwrap().0,
             threats: Threats::open(data).unwrap().0,
             countries: Countries::open(data, settings.countries.clone()).unwrap(),
             shared,
@@ -282,6 +286,24 @@ impl Ingest {
                 |p| format!("{p}; send again later"),
             ))),
         }
+    }
+
+    /// Has the thread go on with `rules`, and waits until it does. Not for
+    /// one that serves.
+    ///
+    /// # Errors
+    /// If the hub is stopping, or the thread is held up.
+    pub fn adopt(&self, rules: Arc<Ruleset>) -> Result<(), Failed> {
+        let (done, adopted) = oneshot::channel();
+        let all = async {
+            self.queue.send(Msg::Rules(rules, done)).await.ok()?;
+            adopted.await.ok()
+        };
+        let done = kinetio::block_on(async { kinetio::time::timeout(ADOPT, all).await });
+        done.ok().flatten().ok_or_else(|| {
+            let why = "the hub is stopping or held up; this holds once it runs again";
+            Failed::File(std::io::Error::other(why))
+        })
     }
 
     /// Takes an event of the hub's own. Waits for it to be stored, but not
@@ -411,6 +433,7 @@ struct Work {
     spare: Spare,
     text: String,
     scratch: Scratch,
+    rules: Arc<Ruleset>,
     memory: Memory,
     jobs: Vec<Job>,
     reads: Vec<Read>,
@@ -438,7 +461,8 @@ impl Work {
             places: countries.table(),
             threats,
             countries,
-            memory: shared.rules.memory(),
+            memory: shared.rules.now().memory(),
+            rules: shared.rules.now(),
             shared,
             notices,
             playbooks,
@@ -476,6 +500,12 @@ impl Work {
             while let Some(m) = next.take() {
                 match m {
                     Msg::Take(job) => self.jobs.push(job),
+                    Msg::Rules(rules, done) => {
+                        // What came before is for the rules before.
+                        self.take(now());
+                        self.adopt(rules);
+                        let _ = done.send(());
+                    }
                     Msg::Stop => stopping = true,
                 }
                 if self.jobs.len() < MAX_TOGETHER && !stopping {
@@ -489,6 +519,28 @@ impl Work {
             }
         }
         self.finish();
+    }
+
+    /// Goes on with `rules`. What correlations counted stays, if they are the
+    /// same, and so do the open alerts.
+    fn adopt(&mut self, rules: Arc<Ruleset>) {
+        let none = Ruleset::default().memory();
+        let counted = std::mem::replace(&mut self.memory, none);
+        self.memory = self.rules.carry(counted, &rules);
+        self.scratch = Scratch::new();
+        let shared = Arc::clone(&self.shared);
+        shared.exceptions.adopt(&rules);
+        self.playbooks.adopt(&rules);
+        let mut open = alerts::lock(&shared.open);
+        let result = open.adopt(&rules, &mut self.versions);
+        shared.counts.open.store(open.len(), Relaxed);
+        drop(open);
+        if let Err(e) = result {
+            eprintln!("wardeon-hub: an alert could not be stored: {e}");
+        }
+        shared.rules.adopt(&rules);
+        self.rules = rules;
+        self.write_alerts();
     }
 
     /// Takes the batches in `jobs` and answers each.
@@ -587,7 +639,7 @@ impl Work {
                 events::put(rows, &self.event, id, sender, ready.given, &mut self.text)
                     .map_err(|_| Refused::Bad("an event is too large to store"))?;
             }
-            let rules = &self.shared.rules;
+            let rules = &self.rules;
             for &rule in rules.matches(&self.event, &mut self.scratch) {
                 if !rules.matters(rule) {
                     continue;
@@ -706,16 +758,15 @@ impl Work {
                         continue;
                     }
                     let raise = Raise {
-                        rules: &shared.rules,
+                        rules: &self.rules,
                         event: &self.event,
                         sender,
                         now: read.now,
                     };
                     let (scratch, versions) = (&mut self.scratch, &mut self.versions);
-                    shared
-                        .rules
+                    self.rules
                         .follow(hit.rule, &self.event, at, &mut self.memory, |m| {
-                            if shared.rules.raises(m.rule)
+                            if self.rules.raises(m.rule)
                                 && !shared.exceptions.cover(m.rule, raise.event, read.now)
                                 && let Err(e) = open.raise(&raise, &m, scratch, versions)
                             {
@@ -749,10 +800,10 @@ impl Work {
             Ok(()) => {
                 self.notices.opened(open.opened(), open.last_id());
                 let mut incidents = incidents::lock(&shared.incidents);
-                open.met(|rule, a, sender| {
+                open.met(|a, sender| {
                     incidents.see(a);
-                    if self.playbooks.wants(rule) {
-                        self.playbooks.see(Seen::new(a, rule, sender));
+                    if self.playbooks.wants(&a.rule_id) {
+                        self.playbooks.see(Seen::new(a, sender));
                     }
                 });
             }
@@ -869,7 +920,7 @@ mod tests {
             Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.path().display().to_string()));
         let shared = Shared::open(settings.unwrap(), now()).unwrap();
         let (notices, _) = Notices::open(&shared.settings).unwrap();
-        let (playbooks, _) = Playbooks::open(&shared.settings.data, &shared.rules).unwrap();
+        let (playbooks, _) = Playbooks::open(&shared.settings.data, &shared.rules.now()).unwrap();
         let (threats, _) = Threats::open(&shared.settings.data).unwrap();
         let countries =
             Countries::open(&shared.settings.data, crate::countries::Source::Off).unwrap();

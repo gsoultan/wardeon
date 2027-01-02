@@ -486,6 +486,13 @@ impl Exceptions {
         })
     }
 
+    /// Goes on with `rules` in place of the ones before. For the thread that
+    /// takes events, while nobody changes the exceptions.
+    pub fn adopt(&self, rules: &Ruleset) {
+        let live = Live::new(self.live().book.clone(), rules);
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = live;
+    }
+
     fn live(&self) -> RwLockReadGuard<'_, Live> {
         self.live.read().unwrap_or_else(PoisonError::into_inner)
     }

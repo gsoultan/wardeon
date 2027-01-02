@@ -104,7 +104,8 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.HubService", "GetStatus" | "SearchEvents")
         | (
             "wardeon.v1.DetectionService",
-            "ListAlerts" | "GetAlert" | "ListIncidents" | "GetIncident" | "ListRules",
+            "ListAlerts" | "GetAlert" | "ListIncidents" | "GetIncident" | "ListRules"
+            | "GetCoverage",
         )
         | ("wardeon.v1.ExceptionService", "ListExceptions")
         | ("wardeon.v1.ConfigurationService", "ListChecks" | "GetCheck" | "ListCheckedHosts")
@@ -112,6 +113,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
         | ("wardeon.v1.PlaybookService", "ListPlaybooks")
         | ("wardeon.v1.ResponseService", "ListActions" | "ListResponders")
+        | ("wardeon.v1.RuleService", "GetRule")
         | ("wardeon.v1.ThreatService", "ListThreatLists")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | (

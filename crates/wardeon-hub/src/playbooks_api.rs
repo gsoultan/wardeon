@@ -46,7 +46,7 @@ impl PlaybookService for Api {
         _ctx: Context<'_>,
         _req: ListPlaybooksRequest,
     ) -> Result<ListPlaybooksResponse, Status> {
-        let (playbooks, unreadable) = self.ingest.playbooks.all(&self.shared.rules);
+        let (playbooks, unreadable) = self.ingest.playbooks.all(&self.shared.rules.now());
         Ok(ListPlaybooksResponse {
             playbooks,
             unreadable: count(unreadable),
@@ -59,7 +59,7 @@ impl PlaybookService for Api {
         req: ListTriggersRequest,
     ) -> Result<ListTriggersResponse, Status> {
         Ok(ListTriggersResponse {
-            triggers: triggers(req.kind, &self.shared.rules),
+            triggers: triggers(req.kind, &self.shared.rules.now()),
         })
     }
 
@@ -69,7 +69,7 @@ impl PlaybookService for Api {
         req: TryPlaybookRequest,
     ) -> Result<TryPlaybookResponse, Status> {
         let given = req.playbook.unwrap_or_default();
-        let p = sound(&given, &self.shared.rules).map_err(Status::invalid_argument)?;
+        let p = sound(&given, &self.shared.rules.now()).map_err(Status::invalid_argument)?;
         let access = Arc::clone(&self.access);
         self.read(move |shared| {
             let desk = &shared.actions.desk;
@@ -91,7 +91,10 @@ impl PlaybookService for Api {
         let given = req.playbook.unwrap_or_default();
         let (shared, who) = (Arc::clone(&self.shared), self.who(&ctx));
         let all = Arc::clone(&self.ingest.playbooks);
-        let done = kinetio::spawn_blocking(move || all.set(&shared.rules, &given, &who, now()));
+        let done = kinetio::spawn_blocking(move || {
+            let held = shared.rules.steady();
+            all.set(&held.rules, &given, &who, now())
+        });
         let c = done.await.map_err(failed)?;
         let (action, did, name) = match &c.before {
             None => ("playbook-added", "added", &c.now.name),
@@ -114,7 +117,10 @@ impl PlaybookService for Api {
     ) -> Result<RemovePlaybookResponse, Status> {
         let shared = Arc::clone(&self.shared);
         let all = Arc::clone(&self.ingest.playbooks);
-        let done = kinetio::spawn_blocking(move || all.remove(&shared.rules, req.id));
+        let done = kinetio::spawn_blocking(move || {
+            let held = shared.rules.steady();
+            all.remove(&held.rules, req.id)
+        });
         let gone = done.await.map_err(failed)?;
         let text = format!("removed the playbook {:?}", gone.name);
         self.changed(&ctx, "playbook-removed", text).await;

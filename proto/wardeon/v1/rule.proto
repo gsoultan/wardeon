@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/detection.proto";
+import "wardeon/v1/ingest.proto";
+
+// Changes what the hub looks for, while it runs. DetectionService lists the
+// rules.
+service RuleService {
+  // One rule with its text.
+  rpc GetRule(GetRuleRequest) returns (GetRuleResponse);
+  // Reads a rule, runs its own tests and then holds it against events that
+  // are stored already. Changes nothing.
+  rpc TryRule(TryRuleRequest) returns (TryRuleResponse);
+  // Writes a rule of one's own, or one in place of another. From then on it
+  // runs. Refused if it cannot run, or if a rule that runs now would stop.
+  rpc SetRule(SetRuleRequest) returns (SetRuleResponse);
+  // Removes a rule written here. What it took the place of runs again.
+  rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
+  // Turns any rule on or off.
+  rpc SwitchRule(SwitchRuleRequest) returns (SwitchRuleResponse);
+  // Reads the folder of rules on the hub again.
+  rpc ReloadRules(ReloadRulesRequest) returns (ReloadRulesResponse);
+}
+
+message GetRuleRequest {
+  string id = 1;
+}
+
+message GetRuleResponse {
+  Rule rule = 1;
+  // In the Sigma format, as its author wrote it.
+  string text = 2;
+  // Who wrote it here and when; empty and 0 for one that is not from here.
+  string by = 3;
+  int64 changed_unix_nanos = 4;
+  // Who turned it on or off and when; empty and 0 if it is as it came.
+  string switched_by = 5;
+  int64 switched_unix_nanos = 6;
+  // The titles of the rules that run and count what this one matches.
+  repeated string followed_by = 7;
+}
+
+message TryRuleRequest {
+  // One rule in the Sigma format, of 64 KiB at most.
+  string text = 1;
+  // The id of the rule it is to take the place of; empty for a new one.
+  string id = 2;
+  // How many hours of stored events to hold it against, 720 at most; 0 for
+  // none.
+  uint32 hours = 3;
+}
+
+message TryRuleResponse {
+  // Why it cannot be saved as it is, with the line if it is about one. Then
+  // nothing below is set.
+  string problem = 1;
+  Rule rule = 2;
+  // What it was held against: how many events, and the time of the first and
+  // the last. A rule on single events begins with the newest, one that
+  // follows others with the oldest.
+  uint64 looked = 3;
+  int64 from_unix_nanos = 4;
+  int64 until_unix_nanos = 5;
+  // Whether there are more than it had time for.
+  bool out_of_time = 6;
+  // How often it matched, and the first events it found, 10 at most.
+  uint64 matches = 7;
+  repeated Event events = 8;
+  // The titles of the rules that would raise no alert of their own any more,
+  // as this one counts what they match and does not say `generate: true`.
+  repeated string silences = 9;
+}
+
+message SetRuleRequest {
+  string text = 1;
+  // The id of the rule it is to take the place of; empty for a new one. A
+  // rule keeps its id.
+  string id = 2;
+  // What GetRule said, so that nobody overwrites what somebody else wrote in
+  // the meantime.
+  int64 changed_unix_nanos = 3;
+}
+
+message SetRuleResponse {
+  Rule rule = 1;
+}
+
+message RemoveRuleRequest {
+  string id = 1;
+}
+
+message RemoveRuleResponse {}
+
+message SwitchRuleRequest {
+  string id = 1;
+  bool on = 2;
+}
+
+message SwitchRuleResponse {}
+
+message ReloadRulesRequest {}
+
+message ReloadRulesResponse {
+  uint32 running = 1;
+  uint32 failed = 2;
+}

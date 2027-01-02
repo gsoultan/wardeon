@@ -365,7 +365,7 @@ description: >-
   Somebody turned off the audit, or took rules out of it, so that from then on
   what happens on this host is not recorded. If nobody of you did it, take it
   as what comes before the attack.
-tags: [attack.defense-evasion, attack.t1562.012]
+tags: [attack.defense-evasion, attack.t1685.004]
 falsepositives:
   - A change to the rules that you make yourself
 logsource:

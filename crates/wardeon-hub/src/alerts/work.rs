@@ -500,6 +500,7 @@ mod tests {
                     statuses: statuses.to_vec(),
                     owner: owner.to_owned(),
                 },
+                technique: String::new(),
             };
             let all = self.list_of(&q).alerts;
             all.iter().map(|a| a.id).collect()
@@ -710,6 +711,7 @@ mod tests {
                     statuses: vec![New, InProgress],
                     owner: String::new(),
                 },
+                technique: String::new(),
             };
             let page = w.list_of(&q);
             ids.extend(page.alerts.iter().map(|a| a.id));

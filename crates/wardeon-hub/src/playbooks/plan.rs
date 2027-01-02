@@ -32,8 +32,8 @@ const MAX_TRIALS: usize = 10;
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub alert: u64,
-    /// Its rule, by its place among the rules.
-    pub rule: u32,
+    /// The id of its rule.
+    pub rule: String,
     pub title: String,
     /// What it is about. Nothing if it is about many things.
     about: Vec<(String, String)>,
@@ -69,12 +69,12 @@ impl From<String> for Left {
 }
 
 impl Seen {
-    /// `a`, which is of rule `rule` and which `sender` told of.
-    pub fn new(a: &Alert, rule: u32, sender: &str) -> Seen {
+    /// `a`, which `sender` told of.
+    pub fn new(a: &Alert, sender: &str) -> Seen {
         let about = { a.about.iter() }.map(|f| (f.name.clone(), f.value.clone()));
         let mut seen = Seen {
             alert: a.id,
-            rule,
+            rule: a.rule_id.clone(),
             title: a.title.clone(),
             about: about.collect(),
             host: String::new(),
@@ -192,15 +192,13 @@ pub fn past(
             hour.pop_front();
         }
         let (mut ran, mut over) = (false, false);
-        let mut hosts: Vec<String> = { a.senders.iter() }
-            .map(|s| Seen::new(a, 0, s).host)
-            .collect();
+        let mut hosts: Vec<String> = { a.senders.iter() }.map(|s| Seen::new(a, s).host).collect();
         hosts.dedup();
         if p.scope == Scope::EveryHost {
             hosts.truncate(1);
         }
         for h in hosts {
-            let target = Seen::new(a, 0, &h).target(p, &is_here);
+            let target = Seen::new(a, &h).target(p, &is_here);
             let host = if p.scope == Scope::EveryHost {
                 String::new()
             } else {

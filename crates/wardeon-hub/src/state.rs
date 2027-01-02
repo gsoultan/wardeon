@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
 use talus::Talus;
-use wardeon_detect::builtin;
-use wardeon_detect::ruleset::{Ruleset, Source, State};
 use wardeon_detect::sigma::MAX_FILE_BYTES;
 
 use crate::actions::Actions;
@@ -20,6 +18,7 @@ use crate::devices::Devices;
 use crate::events;
 use crate::exceptions::Exceptions;
 use crate::incidents::Incidents;
+use crate::rules::Rules;
 
 /// The most files read from the operator's folder of rules.
 const MAX_RULE_FILES: usize = 10_000;
@@ -48,7 +47,7 @@ pub struct Counts {
 /// Everything the hub holds that outlives a request.
 pub struct Shared {
     pub settings: Settings,
-    pub rules: Ruleset,
+    pub rules: Rules,
     pub events: Talus,
     pub alerts: Talus,
     pub open: Mutex<Alerts>,
@@ -70,8 +69,8 @@ impl Shared {
     /// # Errors
     /// If a folder in `settings` cannot be used.
     pub fn open(settings: Settings, now: i64) -> io::Result<Shared> {
-        let rules = rules(&settings)?;
-        let exceptions = Exceptions::open(&settings.data, &rules)?;
+        let rules = Rules::open(&settings)?;
+        let exceptions = Exceptions::open(&settings.data, &rules.now())?;
         let devices = Arc::new(Devices::open(&settings.data)?);
         let actions = Actions::open(&settings.data)?;
         let events = events::open(
@@ -82,7 +81,7 @@ impl Shared {
         let alerts = alerts::open(&settings.data.join("alerts"))?;
         let unread = |e| io::Error::other(format!("cannot read the stored alerts: {e}"));
         let worked = Worked::load(&alerts).map_err(unread)?;
-        let open = Alerts::load(&alerts, &rules, &worked, now).map_err(unread)?;
+        let open = Alerts::load(&alerts, &rules.now(), &worked, now).map_err(unread)?;
         let incidents = Incidents::load(&alerts, &worked, now).map_err(unread)?;
         let counts = Counts::default();
         counts.open.store(open.len(), Relaxed);
@@ -153,26 +152,6 @@ pub fn folder(dir: &std::path::Path, what: &str) -> io::Result<Vec<(String, Stri
     }
     files.sort();
     Ok(files)
-}
-
-/// The built-in rules, then the operator's, which may replace them.
-fn rules(settings: &Settings) -> io::Result<Ruleset> {
-    let files = match &settings.rules {
-        Some(dir) => folder(dir, "rules")?,
-        None => Vec::new(),
-    };
-    let mut sources: Vec<Source<'_>> = builtin::sources().collect();
-    sources.extend(files.iter().map(|(origin, text)| Source { origin, text }));
-    let set = Ruleset::load(&sources);
-    for i in set.infos() {
-        if let State::Failed(why) = &i.state {
-            eprintln!(
-                "wardeon-hub: rule {:?} from {} does not run: {why}",
-                i.title, i.origin
-            );
-        }
-    }
-    Ok(set)
 }
 
 /// Reads one file of rules, a little past the size at which it is refused
