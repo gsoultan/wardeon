@@ -44,6 +44,9 @@ pub struct Config {
     pub ca: Option<PathBuf>,
     pub files: Vec<PathBuf>,
     pub journald: bool,
+    /// Which of `files` is the log of Linux's audit, and what not to send of
+    /// it.
+    pub audit: Option<Audit>,
     /// The logs of Windows to read.
     pub logs: Vec<Log>,
     pub start: Start,
@@ -69,6 +72,55 @@ pub struct Config {
     pub updates: Option<PathBuf>,
     /// Where it says what came of one.
     pub report: PathBuf,
+}
+
+/// The log of Linux's audit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Audit {
+    pub path: PathBuf,
+    /// The kinds of records nobody wants; `CRED_*` is all that begin so.
+    pub skip: Vec<String>,
+}
+
+/// What nobody wants of it: what those who make containers do all day.
+const AUDIT_NOISE: &str = "NETFILTER_CFG,BPF";
+/// The same where the journal tells it, in words: who signed in, what was run
+/// with sudo, which services began.
+const AUDIT_TWICE: &str = "USER_AUTH,USER_ACCT,USER_START,USER_END,USER_LOGIN,USER_LOGOUT,\
+    USER_CMD,USER_ERR,USER_MGMT,USER_CHAUTHTOK,CRED_*,LOGIN,SERVICE_*,SYSTEM_*,CRYPTO_*,\
+    ADD_*,DEL_*,GRP_*,NETFILTER_CFG,BPF";
+
+/// The log of the audit: where it is, or whether to read it where it usually
+/// is. One that is not there is waited for.
+fn audit(journald: bool, get: &impl Fn(&str) -> Option<String>) -> io::Result<Option<Audit>> {
+    const AUDIT: &str = "WARDEON_AGENT_AUDIT";
+    const SKIP: &str = "WARDEON_AGENT_AUDIT_SKIP";
+    let given = get(AUDIT);
+    let path = match given.as_deref().map(str::trim) {
+        Some("off") => return Ok(None),
+        None | Some("" | "on") if system::AUDIT_LOG.is_empty() => {
+            return if given.is_some_and(|v| v.trim() == "on") {
+                Err(bad(AUDIT, "only Linux has it".into()))
+            } else {
+                Ok(None)
+            };
+        }
+        None | Some("" | "on") => PathBuf::from(system::AUDIT_LOG),
+        Some(v) if Path::new(v).is_absolute() => Path::new(v).components().collect(),
+        Some(v) => {
+            let why = format!("must be on, off or the absolute path of the log, got {v:?}");
+            return Err(bad(AUDIT, why));
+        }
+    };
+    let usual = if journald { AUDIT_TWICE } else { AUDIT_NOISE };
+    let listed = get(SKIP).unwrap_or_else(|| usual.into());
+    let parts = listed.split(',').map(str::trim).filter(|s| !s.is_empty());
+    let skip: Vec<String> = parts.map(str::to_ascii_uppercase).collect();
+    if skip.len() > MAX_SKIPPED {
+        let why = format!("at most {MAX_SKIPPED}, got {}", skip.len());
+        return Err(bad(SKIP, why));
+    }
+    Ok(Some(Audit { path, skip }))
 }
 
 /// Most paths to check or to skip.
@@ -276,7 +328,7 @@ impl Config {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let files = paths("WARDEON_AGENT_FILES", String::new(), MAX_FILES, &get)?;
+        let mut files = paths("WARDEON_AGENT_FILES", String::new(), MAX_FILES, &get)?;
         let integrity = Scope {
             paths: paths(
                 "WARDEON_AGENT_INTEGRITY_PATHS",
@@ -295,6 +347,12 @@ impl Config {
         let checks = on_off("WARDEON_AGENT_INTEGRITY", &get)?.unwrap_or(true);
         let journald = on_off("WARDEON_AGENT_JOURNALD", &get)?
             .unwrap_or_else(|| Path::new("/run/systemd/journal").exists());
+        let audit = audit(journald, &get)?;
+        if let Some(a) = &audit
+            && !files.contains(&a.path)
+        {
+            files.push(a.path.clone());
+        }
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
             None | Some("" | "end") => Start::End,
             Some("beginning") => Start::Beginning,
@@ -331,6 +389,7 @@ impl Config {
             ca,
             files,
             journald,
+            audit,
             logs: logs(&get)?,
             start,
             max_line,
@@ -367,7 +426,13 @@ mod tests {
         let c = c.as_ref();
         assert_eq!(c.map(|c| c.hub.as_str()), Some("http://127.0.0.1:7880"));
         assert_eq!(c.map(|c| c.start), Some(Start::End));
-        assert_eq!(c.map(|c| c.files.len()), Some(0));
+        // Nothing but the log of the audit, where there is one.
+        let audit = c.and_then(|c| c.audit.as_ref()).map(|a| a.path.clone());
+        assert_eq!(audit.is_some(), cfg!(not(windows)));
+        assert_eq!(
+            c.map(|c| c.files.clone()),
+            Some(audit.into_iter().collect())
+        );
         assert_eq!(c.map(|c| c.inventory), Some(true));
         let off = with(&[("WARDEON_AGENT_INVENTORY", "off")]);
         assert!(off.is_ok_and(|c| !c.inventory));
@@ -393,7 +458,8 @@ mod tests {
         } else {
             "/var/log/auth.log, /var/log/nginx/access.log"
         };
-        let c = with(&[("WARDEON_AGENT_FILES", two)]).ok();
+        let off = ("WARDEON_AGENT_AUDIT", "off");
+        let c = with(&[("WARDEON_AGENT_FILES", two), off]).ok();
         let files = c.map(|c| c.files).unwrap_or_default();
         assert_eq!(files.len(), 2);
         // One kind of slash is enough.
@@ -545,6 +611,39 @@ mod tests {
         let want = [of("Security", &[1, 2]), of("A B/Operational", &[4])];
         assert_eq!(logs(&set).unwrap_or_default(), want);
         assert!(logs(&[("WARDEON_AGENT_EVENT_LOGS", "")]).is_ok_and(|l| l.is_empty()));
+    }
+
+    #[test]
+    fn the_audit_of_linux_is_read_without_what_the_journal_tells() {
+        let of = |pairs: &[(&str, &str)]| with(pairs).map(|c| (c.files, c.audit));
+        let journal = |v| ("WARDEON_AGENT_JOURNALD", v);
+        const AUDIT: &str = "WARDEON_AGENT_AUDIT";
+        assert!(of(&[(AUDIT, "off")]).is_ok_and(|(f, a)| f.is_empty() && a.is_none()));
+        assert!(of(&[(AUDIT, "audit.log")]).is_err_and(|e| e.to_string().contains(AUDIT)));
+        if cfg!(windows) {
+            assert!(of(&[]).is_ok_and(|(_, a)| a.is_none()));
+            assert!(of(&[(AUDIT, "on")]).is_err());
+            return;
+        }
+        let skip = |pairs: &[(&str, &str)]| {
+            let audit = of(pairs).ok().and_then(|(_, a)| a);
+            audit.map(|a| a.skip).unwrap_or_default()
+        };
+        let has = |all: &[String], one: &str| all.iter().any(|s| s == one);
+        let told = skip(&[journal("on")]);
+        assert!(has(&told, "USER_CMD") && has(&told, "CRED_*") && !has(&told, "AVC"));
+        assert_eq!(skip(&[journal("off")]), ["NETFILTER_CFG", "BPF"]);
+        let own = ("WARDEON_AGENT_AUDIT_SKIP", " avc, ,Tty");
+        assert_eq!(skip(&[own]), ["AVC", "TTY"]);
+        // It is followed once, as what it is, also if it is a file to send.
+        let path = PathBuf::from(system::AUDIT_LOG);
+        let file = ("WARDEON_AGENT_FILES", "/a,/var/log/audit/audit.log");
+        assert!(of(&[file]).is_ok_and(|(f, _)| f == [PathBuf::from("/a"), path]));
+        let moved = of(&[(AUDIT, "/srv//audit.log")])
+            .ok()
+            .and_then(|(f, a)| Some((f, a?.path)));
+        let at = PathBuf::from("/srv/audit.log");
+        assert_eq!(moved, Some((vec![at.clone()], at)));
     }
 
     #[test]

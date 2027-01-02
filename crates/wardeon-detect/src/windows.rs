@@ -311,7 +311,7 @@ pub fn is_nothing(value: &str) -> bool {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::engine::{Engine, Scratch};
     use crate::sigma::{Body, parse};
@@ -330,7 +330,7 @@ mod tests {
 
     /// Of `events`, the places of those that a rule with this log source and
     /// selection matches.
-    fn hits(log_source: &str, selection: &str, events: &[Event]) -> Vec<usize> {
+    pub(crate) fn hits(log_source: &str, selection: &str, events: &[Event]) -> Vec<usize> {
         let text = format!(
             "title: T\nid: I\nlogsource:\n  {log_source}\ndetection:\n  s:\n    {selection}\n  condition: s\n"
         );

@@ -133,6 +133,9 @@ pub fn integrity_skip() -> String {
 pub const EVENT_LOGS: &str = "";
 pub const EVENT_SKIP: &str = "";
 
+/// Where the audit service writes.
+pub const AUDIT_LOG: &str = "/var/log/audit/audit.log";
+
 /// Reads them.
 ///
 /// # Errors

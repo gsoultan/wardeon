@@ -358,6 +358,9 @@ pub fn integrity_skip() -> String {
     .join(",")
 }
 
+/// Windows has its own logs for that.
+pub const AUDIT_LOG: &str = "";
+
 /// The logs that are read unless the settings say otherwise. Not every host
 /// has all of them: Sysmon, PowerShell 7 and the SSH server bring their own.
 pub const EVENT_LOGS: &str = "\

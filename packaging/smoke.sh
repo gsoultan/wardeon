@@ -80,6 +80,15 @@ for _ in $(seq 20); do
 done
 [ "${found:-}" ] || fail "what is written to the journal does not reach the hub"
 
+# What the audit service writes, which only root may read.
+[ -s /usr/share/wardeon-agent/audit.rules ] || fail "what to have recorded is not in the package"
+[ -e /var/log/audit/audit.log ] || install -D -m 600 /dev/null /var/log/audit/audit.log
+sleep 3 # It looks for files that were not there every 2 s.
+id="msg=audit($(date +%s).123:4294967000)"
+printf 'type=SYSCALL %s: arch=c000003e syscall=59 success=yes pid=7 auid=1000 uid=0 exe="/usr/bin/id" key="smoke"\035SYSCALL=execve AUID="smoke" UID="root"\ntype=EXECVE %s: argc=2 a0="id" a1="%s"\n' \
+    "$id" "$id" "$word" >>/var/log/audit/audit.log
+says 15 "smoke as root ran id $word" || fail "what the audit records does not reach the hub"
+
 says 30 "Began to check" || fail "no file is checked"
 # The agent reads the settings of this host, as far as its unit lets it.
 checks() {

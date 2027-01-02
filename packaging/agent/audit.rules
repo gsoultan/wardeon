@@ -1,0 +1,37 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# What Linux records for Wardeon. Needs the audit service:
+#   sudo apt install auditd          # "audit" on Red Hat, Fedora and SUSE
+#   sudo cp /usr/share/wardeon-agent/audit.rules /etc/audit/rules.d/wardeon.rules
+#   sudo augenrules --load
+# The agent reads /var/log/audit/audit.log and needs to be told nothing.
+
+# Rules for what the kernel does not have (arch=b32 on some) are passed over.
+-i
+# What may wait to be written. What is more than that is lost, not the host.
+-b 8192
+-f 1
+
+# Commands of whoever logged in, also once they are root, and of cron.
+-a always,exit -F arch=b64 -S execve,execveat -F success=1 -F auid!=unset -k wardeon-command
+-a always,exit -F arch=b32 -S execve,execveat -F success=1 -F auid!=unset -k wardeon-command
+# Commands that services run which are not root, such as a web server.
+-a always,exit -F arch=b64 -S execve,execveat -F success=1 -F auid=unset -F uid!=0 -k wardeon-service
+-a always,exit -F arch=b32 -S execve,execveat -F success=1 -F auid=unset -F uid!=0 -k wardeon-service
+
+# Modules of the kernel that somebody loads or takes out.
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F auid!=unset -k wardeon-module
+# Another kernel started without the one that checks it.
+-a always,exit -F arch=b64 -S kexec_load,kexec_file_load -k wardeon-kexec
+# A process that takes hold of another: PTRACE_ATTACH and PTRACE_SEIZE.
+-a always,exit -F arch=b64 -S ptrace -F a0=0x10 -k wardeon-attach
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4206 -k wardeon-attach
+# Programs that from now on run as their owner.
+-a always,exit -F arch=b64 -S chmod,fchmod -F a1&04000 -F success=1 -F auid!=unset -k wardeon-setuid
+-a always,exit -F arch=b64 -S fchmodat -F a2&04000 -F success=1 -F auid!=unset -k wardeon-setuid
+-a always,exit -F arch=b64 -S fchmodat2 -F a2&04000 -F success=1 -F auid!=unset -k wardeon-setuid
+
+# Where programs connect to. That is a lot on most hosts, so take away the #
+# only where you want it.
+#-a always,exit -F arch=b64 -S connect -F a2=16 -F auid!=unset -k wardeon-connect

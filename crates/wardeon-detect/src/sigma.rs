@@ -11,7 +11,7 @@
 use std::fmt;
 use std::net::IpAddr;
 
-use wardeon_core::{Severity, ecs, source};
+use wardeon_core::{Severity, audit, ecs, source};
 
 use crate::decode;
 use crate::network::cidr;
@@ -174,6 +174,8 @@ pub struct Step {
     pub severity: Severity,
     /// The same as Windows writes it, in place of all of those.
     pub windows: Option<String>,
+    /// The same as Linux's audit service writes it, in lines.
+    pub audit: Option<String>,
     /// How many times it happens; `{n}` in its text counts them from 1.
     pub repeat: u32,
     /// The time between one and the next.
@@ -344,8 +346,8 @@ fn rule(d: &Node) -> Res<Rule> {
         (Some(det), None) => {
             let mut all = source_tests(d)?;
             let mut budget = MAX_TESTS;
-            let windows = is_about_windows(d)?;
-            all.push(detection(det, &mut budget, windows)?);
+            let names = names(d)?;
+            all.push(detection(det, &mut budget, names)?);
             let e = Expr::And(all);
             if depth(&e) > MAX_DEPTH {
                 return err(det.line, "the condition is nested too deeply");
@@ -432,6 +434,7 @@ fn step(n: &Node) -> Res<Step> {
         fields: Vec::new(),
         severity: Severity::Info,
         windows: None,
+        audit: None,
         repeat: 1,
         every_nanos: 1_000_000_000,
     };
@@ -440,6 +443,8 @@ fn step(n: &Node) -> Res<Step> {
             "source" => s.source = v.text().unwrap_or_default().to_owned(),
             "message" => s.message = v.text().unwrap_or_default().to_owned(),
             "windows" => s.windows = Some(windows::written(entries(v)?)),
+            // The byte before the names it adds is no text.
+            "audit" => s.audit = v.text().map(|t| t.replace('␝', "\u{1d}")),
             "severity" => {
                 let Some(level) = v.text().and_then(Severity::parse) else {
                     return err(v.line, "not a severity");
@@ -548,12 +553,61 @@ fn any_of(field: &Field, patterns: impl Iterator<Item = Vec<Part>>) -> Expr {
     )
 }
 
-/// Whether a rule is about Windows, whose names for things it then uses.
-fn is_about_windows(d: &Node) -> Res<bool> {
-    let product = d.get("logsource").map(|l| string(l, "product"));
-    Ok(product
-        .transpose()?
-        .is_some_and(|p| p.eq_ignore_ascii_case("windows")))
+/// Whose names for things a rule uses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    /// Those of Sigma, or of our own events.
+    Usual,
+    Windows,
+    /// Those in the records of Linux's audit.
+    Audit,
+}
+
+fn names(d: &Node) -> Res<Names> {
+    let of = |name| {
+        d.get("logsource")
+            .map_or(Ok(String::new()), |l| string(l, name))
+    };
+    let (product, service) = (of("product")?, of("service")?);
+    Ok(if product.eq_ignore_ascii_case("windows") {
+        Names::Windows
+    } else if service.eq_ignore_ascii_case(source::AUDIT) {
+        Names::Audit
+    } else {
+        Names::Usual
+    })
+}
+
+/// What `name` in the records of Linux's audit is in an event.
+fn audited(name: &str) -> Named {
+    let of = |n: &str| Field::Named(n.to_owned());
+    let own = || of(&format!("{}{name}", audit::DATA));
+    Named::One(match name {
+        "type" => of(audit::TYPE),
+        "SYSCALL" => of("auditd.data.syscall"),
+        "exe" => of(ecs::PROCESS_EXECUTABLE),
+        "comm" => of(ecs::PROCESS_NAME),
+        "cwd" => of(ecs::PROCESS_WORKING_DIRECTORY),
+        "pid" => of(ecs::PROCESS_PID),
+        "ppid" => of(ecs::PARENT_PID),
+        "uid" | "euid" => of(ecs::USER_ID),
+        "auid" => of(audit::LOGIN_ID),
+        "acct" => of(ecs::USER_NAME),
+        "addr" => of(ecs::SOURCE_IP),
+        "cmd" => of(ecs::PROCESS_COMMAND_LINE),
+        // Of a command it is the same as its line.
+        "proctitle" => {
+            let line = of(ecs::PROCESS_COMMAND_LINE);
+            return Named::Either(line, of("process.title"));
+        }
+        // A file, or what was run or loaded.
+        "name" => return Named::Either(of(ecs::FILE_PATH), own()),
+        _ if name.contains('.') => of(name),
+        _ => match field(name) {
+            Field::Named(n) if n == name => own(),
+            known => known,
+        },
+    })
 }
 
 /// The makers of devices as Sigma names them, and the sources their lines
@@ -678,6 +732,10 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
                 tests.push(Expr::Not(Box::new(windows::is_windows())));
             }
         }
+        "network_connection" if product == "linux" => tests.extend([
+            source_is(&[source::AUDIT]),
+            is(ecs::EVENT_ACTION, &["connected"]),
+        ]),
         // What the agent tells of the files it checks.
         "file_event" if product == "linux" => tests.extend([
             source_is(&[source::INTEGRITY]),
@@ -761,8 +819,8 @@ fn counted(name: &str) -> Field {
     }
 }
 
-fn detection(d: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
-    let mut names = Vec::new();
+fn detection(d: &Node, budget: &mut usize, names: Names) -> Res<Expr> {
+    let mut parts = Vec::new();
     let mut condition = None;
     for (k, v) in entries(d)? {
         match k.as_str() {
@@ -773,7 +831,7 @@ fn detection(d: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
                     "`timeframe` was replaced by correlation rules in Sigma 2; use one",
                 );
             }
-            _ => names.push((k.as_str(), selection(v, budget, windows)?)),
+            _ => parts.push((k.as_str(), selection(v, budget, names)?)),
         }
     }
     let Some(c) = condition else {
@@ -782,17 +840,17 @@ fn detection(d: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
     let Some(text) = c.text() else {
         return err(c.line, "`condition` must be one line of text");
     };
-    Condition::parse(text, c.line, &names, MAX_TESTS)
+    Condition::parse(text, c.line, &parts, MAX_TESTS)
 }
 
 /// A search identifier: a mapping (all of its fields), a list of mappings
 /// (any of them) or a list of keywords (any of them).
-fn selection(n: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
+fn selection(n: &Node, budget: &mut usize, names: Names) -> Res<Expr> {
     match &n.kind {
         Kind::Map(m) => {
             let mut all = Vec::new();
             for (k, v) in m {
-                all.push(item(k, v, budget, windows)?);
+                all.push(item(k, v, budget, names)?);
             }
             if all.is_empty() {
                 return err(n.line, "this selection is empty");
@@ -803,8 +861,8 @@ fn selection(n: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
             let mut any = Vec::new();
             for i in items {
                 any.push(match &i.kind {
-                    Kind::Map(_) => selection(i, budget, windows)?,
-                    _ => item("", i, budget, windows)?,
+                    Kind::Map(_) => selection(i, budget, names)?,
+                    _ => item("", i, budget, names)?,
                 });
             }
             if any.is_empty() {
@@ -812,7 +870,7 @@ fn selection(n: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
             }
             Ok(Expr::Or(any))
         }
-        Kind::Scalar(_) => item("", n, budget, windows),
+        Kind::Scalar(_) => item("", n, budget, names),
         Kind::Null => err(n.line, "this selection is empty"),
     }
 }
@@ -878,7 +936,7 @@ fn modifiers(line: u32, list: &[&str]) -> Res<Mods> {
 }
 
 /// One `field|modifiers: values` entry, or keywords if the name is empty.
-fn item(key: &str, v: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
+fn item(key: &str, v: &Node, budget: &mut usize, names: Names) -> Res<Expr> {
     let mut words = key.split('|');
     let name = words.next().unwrap_or("");
     let mods = modifiers(v.line, &words.collect::<Vec<_>>())?;
@@ -887,10 +945,12 @@ fn item(key: &str, v: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
             return err(v.line, "keywords can only be text or `|re`");
         }
         Named::One(Field::Any)
-    } else if windows {
-        windows::named(name)
     } else {
-        Named::One(field(name))
+        match names {
+            Names::Windows => windows::named(name),
+            Names::Audit => audited(name),
+            Names::Usual => Named::One(field(name)),
+        }
     };
     let single = std::slice::from_ref(v);
     let values: &[Node] = match &v.kind {
@@ -904,7 +964,7 @@ fn item(key: &str, v: &Node, budget: &mut usize, windows: bool) -> Res<Expr> {
             Some(n) => n,
             None => return err(v.line, format!("the rule has more than {MAX_TESTS} values")),
         };
-        tests.push(if windows {
+        tests.push(if names == Names::Windows {
             windows_test(&target, value, &mods)?
         } else {
             named_test(&target, value, &mods)?
@@ -1543,5 +1603,74 @@ mod tests {
             unreachable!()
         };
         assert_eq!(size(e), 5);
+    }
+
+    #[test]
+    fn rules_about_the_audit_use_the_names_of_its_records() {
+        use crate::windows::tests::hits;
+        let mut reader = audit::Reader::new("web-01", &[], wardeon_core::Limits::DEFAULT);
+        let mut all = Vec::new();
+        let lines = concat!(
+            "type=SYSCALL msg=audit(1.000:1): arch=c000003e syscall=59 success=yes ppid=3 pid=4 ",
+            "auid=1000 uid=0 tty=pts1 comm=\"chattr\" exe=\"/usr/bin/chattr\" key=\"mine\"\n",
+            "type=EXECVE msg=audit(1.000:1): argc=3 a0=\"chattr\" a1=\"-i\" a2=\"/etc/shadow\"\n",
+            "type=CWD msg=audit(1.000:1): cwd=\"/root\"\n",
+            "type=PROCTITLE msg=audit(1.000:1): proctitle=63\n",
+            "type=SYSCALL msg=audit(1.000:2): arch=c000003e syscall=42 success=no exit=-111 pid=5 ",
+            "auid=1000 uid=33 comm=\"nc\" exe=\"/usr/bin/nc\" key=(null)\n",
+            "type=SOCKADDR msg=audit(1.000:2): saddr=02000050CB0071070000000000000000\n",
+            "type=PROCTITLE msg=audit(1.000:2): proctitle=6E63\n",
+            "type=SYSCALL msg=audit(1.000:3): arch=c000003e syscall=87 success=yes pid=6 ",
+            "auid=1000 uid=0 comm=\"rm\" exe=\"/usr/bin/rm\" key=\"delete\"\n",
+            "type=PATH msg=audit(1.000:3): item=0 name=\"/var/log/auth.log\" nametype=DELETE\n",
+            "type=PROCTITLE msg=audit(1.000:3): proctitle=726D\n",
+            "type=USER_LOGIN msg=audit(1.000:4): pid=7 uid=0 auid=4294967295 ",
+            "msg='op=login acct=\"eve\" exe=\"/usr/sbin/sshd\" addr=203.0.113.9 res=failed'\n",
+        );
+        for line in lines.lines() {
+            reader.line(line.as_bytes(), false, |e| all.push(e.clone()));
+        }
+        assert_eq!(all.len(), 4);
+        // The same from something else, which a rule of the audit is not for.
+        let mut other = wardeon_core::Event::new(0, "app", wardeon_core::Limits::DEFAULT);
+        other.push_field("auditd.data.a1", "-i");
+        other.push_field(ecs::EVENT_ACTION, "connected");
+        other.push_field(ecs::DESTINATION_PORT, "80");
+        all.push(other);
+        let audit = "product: linux\n  service: auditd";
+        for (selection, want) in [
+            ("type: EXECVE", vec![0]),
+            ("type: PATH", vec![2]),
+            ("type: USER_LOGIN", vec![3]),
+            ("a0|contains: chattr", vec![0]),
+            ("a1|contains: '-i'", vec![0]),
+            ("SYSCALL: connect", vec![1]),
+            ("syscall: unlink", vec![2]),
+            ("success: 'yes'", vec![0, 2]),
+            ("exit: -111", vec![1]),
+            ("res: failed", vec![3]),
+            ("key: mine", vec![0]),
+            ("name|startswith: /var/log/", vec![2]),
+            ("nametype: DELETE", vec![2]),
+            ("exe|endswith: /nc", vec![1]),
+            ("comm: rm", vec![2]),
+            ("cwd: /root", vec![0]),
+            ("tty: pts1", vec![0]),
+            ("pid: 5", vec![1]),
+            ("ppid: 3", vec![0]),
+            ("uid: 33", vec![1]),
+            ("auid: 1000", vec![0, 1, 2]),
+            ("acct: eve", vec![3]),
+            ("addr: 203.0.113.9", vec![3]),
+            ("proctitle|contains: /etc/shadow", vec![0]),
+            // And those Sigma has for any program.
+            ("Image: /usr/bin/rm", vec![2]),
+            ("CommandLine|contains: chattr", vec![0]),
+            ("DestinationPort: 80", vec![1]),
+        ] {
+            assert_eq!(hits(audit, selection, &all), want, "{selection}");
+        }
+        let network = "product: linux\n  category: network_connection";
+        assert_eq!(hits(network, "DestinationPort: 80", &all), [1]);
     }
 }

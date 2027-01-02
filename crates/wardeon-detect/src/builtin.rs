@@ -17,6 +17,7 @@ macro_rules! files {
 /// Each file's name and text.
 const FILES: &[(&str, &str)] = files![
     "accounts.yml",
+    "audit.yml",
     "commands.yml",
     "configuration.yml",
     "devices.yml",
@@ -93,6 +94,36 @@ mod tests {
                 "Password of SQL Server wrong",
             ]
         );
+    }
+
+    /// What the rules go by is what the agent's package has the kernel record.
+    #[test]
+    fn what_the_audit_rules_look_at_is_recorded() {
+        const RECORDED: &str = include_str!("../../../packaging/agent/audit.rules");
+        let (_, rules) = FILES.iter().find(|(n, _)| *n == "audit.yml").unwrap();
+        let calls: Vec<&str> = RECORDED
+            .lines()
+            .filter(|l| l.starts_with("-a "))
+            .flat_map(|l| l.split(" -S ").nth(1).unwrap().split(' ').next())
+            .flat_map(|names| names.split(','))
+            .collect();
+        for call in rules.split(" SYSCALL=").skip(1) {
+            let name = call.split([' ', '\n']).next().unwrap();
+            assert!(calls.contains(&name), "nobody records {name}");
+        }
+        let all = |text: &'static str, before| {
+            let keys = text.split(before).skip(1);
+            let mut keys: Vec<&str> = keys.map(|k| k.split(['"', '\n']).next().unwrap()).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            keys
+        };
+        let recorded = all(RECORDED, " -k wardeon-");
+        let used = all(rules, "key=\"wardeon-");
+        assert!(used.len() > 2);
+        for key in used {
+            assert!(recorded.contains(&key), "no rule has the key {key}");
+        }
     }
 
     #[test]

@@ -27,9 +27,9 @@ use wardeon_agent::registry::{self, USUAL};
 use wardeon_agent::tail::{Start, Tail};
 #[cfg(target_os = "linux")]
 use wardeon_agent::watch::Watch;
-use wardeon_core::winlog;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
+use wardeon_core::{audit, winlog};
 
 struct Counting;
 
@@ -169,6 +169,46 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     });
     assert_eq!(n, 0, "reading the journal allocated {n} times");
     assert_eq!(entries, 105 * 90);
+}
+
+#[test]
+fn reading_the_audit_of_linux_allocates_nothing() {
+    let mut text = String::new();
+    for i in 0..20 {
+        let id = format!("msg=audit(1798852887.405:{i})");
+        for line in [
+            format!(
+                "type=SYSCALL {id}: arch=c000003e syscall=59 success=yes exit=0 ppid=2952 pid=3167 \
+                 auid=1000 uid=0 tty=pts1 ses=26 comm=\"bash\" exe=\"/usr/bin/bash\" \
+                 key=\"wardeon-command\"\u{1d}SYSCALL=execve AUID=\"eve\" UID=\"root\""
+            ),
+            format!("type=EXECVE {id}: argc=3 a0=\"bash\" a1=\"-c\" a2=6563686F20226122"),
+            format!("type=CWD {id}: cwd=\"/home/eve\""),
+            format!("type=PATH {id}: item=0 name=\"/usr/bin/bash\" nametype=NORMAL"),
+            format!("type=PROCTITLE {id}: proctitle=62617368002D63"),
+            format!(
+                "type=USER_LOGIN msg=audit(1798852887.406:9{i}): pid=1 uid=0 auid=1000 ses=3 \
+                 msg='op=login acct=\"eve\" addr=203.0.113.7 terminal=ssh res=failed'"
+            ),
+        ] {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    let mut reader = audit::Reader::new("web-01", &[], Limits::DEFAULT);
+    let mut batch = Batch::new();
+    let mut read = 0usize;
+    let n = allocs(|_| {
+        batch.clear("web-01");
+        for line in text.lines() {
+            reader.line(line.as_bytes(), false, |e| {
+                batch.push(e);
+                read += 1;
+            });
+        }
+    });
+    assert_eq!(n, 0, "reading the audit allocated {n} times");
+    assert_eq!(read, 105 * 40);
 }
 
 #[test]

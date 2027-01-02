@@ -73,6 +73,8 @@ fn spawn(dir: &Path, url: &str, checks: bool, registry: &str) -> Child {
         .env("WARDEON_AGENT_KEY", KEY)
         .env("WARDEON_AGENT_FILES", dir.join("app.log"))
         .env("WARDEON_AGENT_JOURNALD", "off")
+        // Not there in most tests, and then waited for.
+        .env("WARDEON_AGENT_AUDIT", audit_log(dir))
         .env("WARDEON_AGENT_EVENT_LOGS", "")
         .env("WARDEON_AGENT_INTEGRITY", if checks { "on" } else { "off" })
         .env("WARDEON_AGENT_INTEGRITY_PATHS", paths)
@@ -83,6 +85,14 @@ fn spawn(dir: &Path, url: &str, checks: bool, registry: &str) -> Child {
         .stderr(Stdio::null())
         .spawn()
         .unwrap()
+}
+
+/// Where an agent in `dir` looks for what Linux's audit writes.
+fn audit_log(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return "off".into();
+    }
+    dir.join("audit.log")
 }
 
 impl Agent {
@@ -419,6 +429,73 @@ fn a_crash_and_a_rotation_together_skip_no_line() {
     }
     // Only what was sent after the last save comes twice.
     assert!(all.len() <= sent + 100, "{} for {sent}", all.len());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_audit_is_told_event_by_event_and_a_crash_cuts_none_in_half() {
+    let addr = free_address();
+    let (to, got) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let mut agent = Agent::start("audit", &addr);
+    let log = audit_log(&agent.dir);
+    let record = |n: u32, kind: &str, rest: &str| {
+        let line = format!("type={kind} msg=audit(1798852887.405:{n}): {rest}");
+        append(&log, &line);
+    };
+    let call = "arch=c000003e syscall=59 success=yes pid=7 auid=1000 uid=0 comm=\"id\" \
+                exe=\"/usr/bin/id\"\u{1d}SYSCALL=execve AUID=\"eve\" UID=\"root\"";
+    // One that says where it ends, and one that only falls silent.
+    record(1, "SYSCALL", call);
+    record(1, "EXECVE", "argc=2 a0=\"id\" a1=\"-u\"");
+    record(1, "PROCTITLE", "proctitle=6964");
+    assert_eq!(lines(&got, 1), ["eve as root ran id -u"]);
+    record(2, "SYSCALL", call);
+    record(2, "EXECVE", "argc=2 a0=\"id\" a1=\"-g\"");
+    assert_eq!(lines(&got, 1), ["eve as root ran id -g"]);
+    // And soon, not when it next looks at every file.
+    let mut delays: Vec<_> = (10..15)
+        .map(|n| {
+            record(n, "SYSCALL", call);
+            let written = Instant::now();
+            line(&got, LONG).expect("nothing was told").0 - written
+        })
+        .collect();
+    delays.sort_unstable();
+    assert!(delays[2] < Duration::from_millis(900), "{delays:?}");
+
+    // Positions are saved while one is half told, and then it crashes.
+    record(3, "SYSCALL", call);
+    for i in 0..30 {
+        append(&agent.log(), &format!("line {i}"));
+        record(3, "PATH", "item=0 name=\"/usr/bin/id\" nametype=NORMAL");
+        sleep(Duration::from_millis(50));
+    }
+    agent.crash();
+    record(3, "EXECVE", "argc=2 a0=\"id\" a1=\"-n\"");
+    record(3, "PROCTITLE", "proctitle=6964");
+    agent.start_again();
+    loop {
+        let line = lines(&got, 1).remove(0);
+        if line == "eve as root ran id -n" {
+            break;
+        }
+        // What was told after the last save may come again, whole.
+        let again = [
+            "eve as root ran id -u",
+            "eve as root ran id -g",
+            "eve as root called execve from /usr/bin/id",
+        ];
+        let whole = line.starts_with("line ") || again.contains(&&*line);
+        assert!(whole, "cut in half: {line}");
+    }
+
+    // Told to stop, it sends what there is.
+    record(4, "SYSCALL", call);
+    sleep(Duration::from_millis(60));
+    agent.stop();
+    let last = lines(&got, 1).remove(0);
+    assert!(last.starts_with("eve as root"), "{last}");
 }
 
 #[test]
