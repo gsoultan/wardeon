@@ -15,6 +15,7 @@ use std::net::IpAddr;
 use wardeon_core::{Event, Limits, Severity, ecs, source, time};
 
 use super::sensor::{self, SNORT, SURICATA};
+use super::zeek::{self, ZEEK};
 use super::{FILE, WEB_ACCESS, line, words, written};
 use crate::json::{self, Broken, Value};
 
@@ -38,6 +39,7 @@ pub struct Spare {
     list: String,
     host: String,
     line: String,
+    log: String,
 }
 
 /// Where the JSON comes from.
@@ -346,6 +348,12 @@ struct Names<'e> {
     /// Members of what Suricata writes, and of what Snort does.
     suricata: u8,
     snort: u8,
+    /// What was found of what only Zeek writes, and the one of its logs this
+    /// is from if that is known.
+    zeek: u8,
+    log: &'e mut String,
+    /// Whether that is from a member, and not from the name of the file.
+    told: bool,
     /// A member that says which of Graylog's formats this is, which is none
     /// of the program's if it is in one; and whether it has the other member
     /// each of those has to have.
@@ -388,6 +396,19 @@ impl Names<'_> {
             Value::Nothing => return,
             Value::Raw(s) => joined(s, list),
         };
+        self.zeek |= zeek::sign(written, name, value);
+        if written == "_path" && zeek::is_log(value) {
+            self.log.clear();
+            self.log.push_str(value);
+            self.told = true;
+            return;
+        }
+        // Others may write them in another order, so what shows that it is
+        // Zeek's may come later.
+        let likely = self.is_zeek() || self.told;
+        if likely && let Some(to) = zeek::known(self.log, name) {
+            return self.put_known(to, name, value);
+        }
         let mut small = [0u8; MAX_KNOWN];
         let known = small.get_mut(..name.len()).and_then(|s| {
             s.copy_from_slice(name.as_bytes());
@@ -458,6 +479,8 @@ impl Names<'_> {
                 }
                 self.keep(to.unwrap_or(name), value);
             }
+            // One that Zeek saw is not the one the entry is from.
+            Kind::Host | Kind::SomeHost if likely => self.keep(name, value),
             Kind::SomeHost if self.way != Way::Gelf => {
                 self.host.clear();
                 self.host.push_str(value);
@@ -490,6 +513,10 @@ impl Names<'_> {
                 None => self.keep(name, value),
             },
         }
+    }
+
+    fn is_zeek(&self) -> bool {
+        self.zeek == zeek::BOTH
     }
 
     fn host(&mut self, value: &str) {
@@ -627,6 +654,21 @@ impl Names<'_> {
         self.put(ecs::EVENT_TYPE, if passed { "allowed" } else { "denied" });
     }
 
+    /// What Zeek saw.
+    fn zeek(&mut self, text: &mut String) {
+        self.event.set_source(ZEEK);
+        if !self.log.is_empty() {
+            copy(Some("zeek."), text);
+            text.push_str(self.log);
+            self.put(zeek::LOG, text);
+        }
+        if self.message.0 == 0 {
+            zeek::message(self.event, self.log, text);
+            self.event.set_message(text);
+            self.message.0 = 1;
+        }
+    }
+
     /// Adds what only all members together say.
     fn finish(&mut self, text: &mut String) {
         if let Some((_, ip, _)) = self.from {
@@ -636,7 +678,10 @@ impl Names<'_> {
         let web = has(self.event, ecs::HTTP_METHOD) && has(self.event, ecs::HTTP_STATUS);
         let host = std::mem::take(self.host);
         let gelf = self.version.is_some() && self.short;
-        if gelf && self.whose {
+        if self.is_zeek() {
+            let to = zeek::known(self.log, "host").unwrap_or("host");
+            self.put(to, &host);
+        } else if gelf && self.whose {
             self.put(ecs::HOST_NAME, &host);
         } else if web && !gelf {
             self.put(ecs::URL_DOMAIN, &host);
@@ -657,7 +702,13 @@ impl Names<'_> {
                 self.url(text);
             }
         }
-        if self.suricata >= 2 {
+        if self.told && !self.is_zeek() {
+            copy(Some(self.log), text);
+            self.keep("path", text);
+        }
+        if self.is_zeek() {
+            self.zeek(text);
+        } else if self.suricata >= 2 {
             self.event.set_source(SURICATA);
             self.suricata();
         } else if self.snort >= 3 {
@@ -788,9 +839,19 @@ pub fn read<'t>(
     let lost = event.lost();
     let named = !matches!(event.source(), FILE | JSON | source::SYSLOG | "");
     let Spare {
-        read, list, host, ..
+        read,
+        list,
+        host,
+        log,
+        ..
     } = spare;
     host.clear();
+    log.clear();
+    let file = event.field("log.file.path").and_then(zeek::log_in);
+    let its = file.map_or(0, |(name, its)| {
+        log.push_str(name);
+        its
+    });
     let mut names = Names {
         had: event.field_count(),
         whose: event.source() == source::SYSLOG && event.field(ecs::HOST_NAME).is_none(),
@@ -803,6 +864,9 @@ pub fn read<'t>(
         from: None,
         suricata: 0,
         snort: 0,
+        zeek: its,
+        log,
+        told: false,
         version: None,
         short: false,
         long: 0,
@@ -967,8 +1031,8 @@ mod tests {
         );
         is(
             &zeek,
-            FILE,
-            "uid: CHhAvVGS1DHFjwGM9, source.port: 5, destination.ip: 192.0.2.1, destination.port: 53, network.transport: udp, query: evil.example, source.ip: fe80::1",
+            ZEEK,
+            "zeek fe80::1 to 192.0.2.1 port 53 udp evil.example",
             &[("uid", "CHhAvVGS1DHFjwGM9"), (ecs::SOURCE_IP, "fe80::1")],
         );
         assert_eq!(zeek.field(ecs::USER_ID), None);
@@ -1548,5 +1612,148 @@ mod tests {
         for n in &names {
             assert!(n.len() <= MAX_KNOWN && *n == n.to_ascii_lowercase(), "{n}");
         }
+    }
+
+    /// A line of the file at `path`.
+    fn of_file(path: &str, text: &str) -> Event {
+        let mut e = Event::new(7, FILE, Limits::DEFAULT);
+        e.set_message(text);
+        e.push_field(ecs::HOST_NAME, "web-1");
+        e.push_field("log.file.path", path);
+        decode(&mut e, &mut Spare::default());
+        e
+    }
+
+    #[test]
+    fn zeek() {
+        let conn = of_file(
+            "/opt/zeek/logs/current/conn.log",
+            r#"{"ts":1798801199.5,"uid":"CHhAvVGS1DHFjwGM9","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"192.0.2.1","id.resp_p":443,"proto":"tcp","service":"ssl","duration":0.2,"orig_bytes":517,"resp_bytes":4096,"conn_state":"SF","local_orig":true,"missed_bytes":0,"history":"ShADadFf"}"#,
+        );
+        is(
+            &conn,
+            ZEEK,
+            "conn 10.0.0.5 to 192.0.2.1 port 443 tcp ssl SF",
+            &[
+                (zeek::LOG, "zeek.conn"),
+                (ecs::SOURCE_IP, "10.0.0.5"),
+                (ecs::SOURCE_PORT, "51234"),
+                (ecs::DESTINATION_IP, "192.0.2.1"),
+                (ecs::DESTINATION_PORT, "443"),
+                (ecs::NETWORK_TRANSPORT, "tcp"),
+                (ecs::NETWORK_PROTOCOL, "ssl"),
+                (ecs::SOURCE_BYTES, "517"),
+                (ecs::DESTINATION_BYTES, "4096"),
+                ("conn_state", "SF"),
+                ("uid", "CHhAvVGS1DHFjwGM9"),
+            ],
+        );
+        assert_eq!(conn.time_unix_nanos(), 1_798_801_199_500_000_000);
+        assert_eq!(conn.field("service"), None);
+
+        // As another program sends it on, in the order of the alphabet.
+        let dns = line(
+            r#"{"_path":"dns","_write_ts":"2027-01-01T10:59:59Z","answers":["192.0.2.9","192.0.2.10"],"id.orig_h":"10.0.0.5","id.orig_p":5353,"id.resp_h":"10.0.0.1","id.resp_p":53,"proto":"udp","qtype_name":"A","query":"bad.example","rcode_name":"NOERROR","ts":"2027-01-01T10:59:59Z"}"#,
+        );
+        is(
+            &dns,
+            ZEEK,
+            "dns 10.0.0.5 to 10.0.0.1 port 53 bad.example A NOERROR",
+            &[
+                (zeek::LOG, "zeek.dns"),
+                (ecs::DNS_QUESTION, "bad.example"),
+                ("answers", "192.0.2.9, 192.0.2.10"),
+            ],
+        );
+        assert_eq!(dns.field("query"), None);
+        assert_eq!(dns.field("path"), None);
+
+        // It is no log of a web server of ours, and the host in it is not
+        // the one it is from.
+        let http = of_file(
+            "/opt/zeek/logs/current/http.log",
+            r#"{"host":"shop.example","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"192.0.2.1","id.resp_p":80,"trans_depth":1,"method":"GET","uri":"/a?b=c","user_agent":"curl/8","status_code":200}"#,
+        );
+        is(
+            &http,
+            ZEEK,
+            "http 10.0.0.5 to 192.0.2.1 port 80 GET shop.example /a?b=c 200",
+            &[
+                (ecs::URL_DOMAIN, "shop.example"),
+                (ecs::URL_PATH, "/a"),
+                (ecs::HTTP_STATUS, "200"),
+                (ecs::USER_AGENT, "curl/8"),
+            ],
+        );
+        assert_eq!(http.field(ecs::OBSERVER_NAME), None);
+
+        let smb = line(
+            r#"{"_path":"smb_files","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":1,"id.resp_h":"10.0.0.9","id.resp_p":445,"action":"SMB::FILE_OPEN","path":"\\\\10.0.0.9\\C$","name":"Temp\\a.exe","size":0}"#,
+        );
+        is(
+            &smb,
+            ZEEK,
+            "smb_files 10.0.0.5 to 10.0.0.9 port 445 Temp\\a.exe",
+            &[
+                ("path", "\\\\10.0.0.9\\C$"),
+                (ecs::FILE_NAME, "Temp\\a.exe"),
+                (ecs::EVENT_ACTION, "SMB::FILE_OPEN"),
+            ],
+        );
+
+        // One that somebody on the network calls itself is not our host.
+        let dhcp = sent(
+            r#"{"_path":"dhcp","ts":1798801199.5,"uids":["C1"],"client_addr":"10.0.0.7","mac":"00:00:5e:00:53:01","host_name":"db-1"}"#,
+            Way::Sent,
+        );
+        assert_eq!(dhcp.field(ecs::HOST_NAME), None);
+        assert_eq!(dhcp.field("host_name"), Some("db-1"));
+
+        let notice = line(
+            r#"{"_path":"notice","ts":1798801199.5,"note":"SSH::Password_Guessing","msg":"203.0.113.7 appears to be guessing SSH passwords (seen in 30 connections).","sub":"Sampled servers:  192.0.2.1","src":"203.0.113.7","peer_descr":"zeek","actions":["Notice::ACTION_LOG"]}"#,
+        );
+        is(
+            &notice,
+            ZEEK,
+            "203.0.113.7 appears to be guessing SSH passwords (seen in 30 connections).",
+            &[
+                (ecs::RULE_NAME, "SSH::Password_Guessing"),
+                (ecs::SOURCE_IP, "203.0.113.7"),
+            ],
+        );
+
+        // Nothing but where it is says that this is Zeek's.
+        let known = of_file(
+            "/opt/zeek/logs/current/known_hosts.log",
+            r#"{"ts":1798801199.5,"host":"10.0.0.5"}"#,
+        );
+        is(
+            &known,
+            ZEEK,
+            "known_hosts 10.0.0.5",
+            &[("host", "10.0.0.5")],
+        );
+    }
+
+    #[test]
+    fn what_only_looks_a_little_like_zeek_is_not() {
+        let app = of_file(
+            "/var/log/app/http.log",
+            r#"{"ts":1798801199.5,"msg":"started","host":"box","service":"shop"}"#,
+        );
+        is(&app, "shop", "started", &[(ecs::OBSERVER_NAME, "box")]);
+        assert_eq!(app.field(zeek::LOG), None);
+        let gelf = line(
+            r#"{"version":"1.1","host":"box","short_message":"hello","_path":"orders","_query":"q"}"#,
+        );
+        // What somebody wrote in a form of ours does not make it Zeek's.
+        for form in [
+            r#"{"ts":1798801199.5,"method":"GET","uri":"/","status":200,"note":"see std::vector, please"}"#,
+            r#"{"time":1798801199.5,"method":"GET","uri":"/","status":200,"note":"A::B","id":{"orig_h":"10.0.0.1"}}"#,
+        ] {
+            let e = line(form);
+            assert_eq!(e.source(), WEB_ACCESS, "{form}");
+        }
+        is(&gelf, FILE, "hello", &[("path", "orders"), ("query", "q")]);
     }
 }

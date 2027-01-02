@@ -175,4 +175,4 @@ requirements:
     title: Attacks on the network are found
     area: Watching
     watches: [T1190, T1046, T1071]
-    yours: That a sensor such as Suricata sees the network, and sends to Wardeon.
+    yours: That a sensor such as Suricata or Zeek sees the network, and sends to Wardeon.

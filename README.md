@@ -9,9 +9,9 @@ Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
 or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
-its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
+its packages, syslog from firewalls, routers and switches, what Suricata, Snort and Zeek see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (235 come with it, and you write your own in the console), alerts that show what they are based on and go to
+rules (247 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -176,6 +176,30 @@ malware that talks over the network, stopped or not. What is less than that
 counts: five different kinds from one address within ten minutes are an alert
 too. And an address that attacked and later logs in over SSH or to Windows is a
 critical one.
+
+### Zeek
+
+Zeek knows few attacks and writes down everything: who spoke to whom, which
+names were asked for, which files went by. Have it write JSON, with this line in
+`local.zeek`:
+
+    @load policy/tuning/json-logs.zeek
+
+Then name the logs you want on the host it runs on. These are the ones that come
+with rules:
+
+    WARDEON_AGENT_FILES=/opt/zeek/logs/current/notice.log,/opt/zeek/logs/current/dns.log,/opt/zeek/logs/current/conn.log,/opt/zeek/logs/current/dce_rpc.log,/opt/zeek/logs/current/smb_files.log,/opt/zeek/logs/current/kerberos.log
+
+`conn.log` and `dns.log` are large on a busy network: an entry for each
+connection and each name. Begin with the others if the disk of the hub is small.
+Every other log of Zeek is read as well, for searching and for rules of your
+own, and Sigma rules with `product: zeek` work as they are.
+
+The rules find what Zeek calls an attack, a computer that searches your network,
+programs put on other computers and started there, tickets collected to guess
+passwords from, and data hidden in DNS. The addresses in all logs and the names
+in `dns.log` are held against your threat lists; add `files.log` for files that
+went by, and `ssl.log` for the names of web servers.
 
 ### Who ran what on Linux
 

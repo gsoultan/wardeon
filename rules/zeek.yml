@@ -1,0 +1,407 @@
+# Zeek, which writes down what every connection on a network was about.
+title: Zeek saw something known to be bad
+id: 3b7e1d90-5c2a-4f68-9e04-a1d6c8b2f701
+status: stable
+level: high
+description: >-
+  Zeek saw an address, a name or a file that is on a list of bad ones it was
+  given, or a file that antivirus programs know as malware. Look at the
+  computer it went to or came from.
+tags: [attack.command-and-control, attack.t1071]
+falsepositives:
+  - A list that is old, or names an address many share
+logsource:
+  product: zeek
+  service: notice
+detection:
+  selection:
+    note:
+      - Intel::Notice
+      - TeamCymruMalwareHashRegistry::Match
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"203.0.113.7","id.resp_p":443,"note":"Intel::Notice","msg":"Intel hit on bad.example at DNS::IN_REQUEST","src":"10.0.0.5","dst":"203.0.113.7","p":443}'
+    benign:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"note":"CaptureLoss::Too_Much_Loss","msg":"The capture loss script detected an estimated loss rate above 20%"}'
+      - source: file
+        message: '{"ts":1798801199.5,"app":"shop","note":"Intel::Notice"}'
+---
+title: Zeek saw an attack that worked
+id: 8f4c2a17-0d6b-4e93-b5a8-7c1e9d3f6b02
+status: stable
+level: critical
+description: >-
+  Zeek saw the answer to an attack, and it was the one the attacker wanted:
+  memory read from a server by Heartbleed, a program fetched through Log4j, or
+  a login over SSH by an address that was guessing passwords. Treat the
+  computer as taken over.
+tags: [attack.initial-access, attack.t1190, attack.t1110.001]
+falsepositives:
+  - Your own vulnerability scanner
+logsource:
+  product: zeek
+  service: notice
+detection:
+  selection:
+    note:
+      - Heartbleed::SSL_Heartbeat_Attack_Success
+      - CVE_2021_44228::LOG4J_SUCCESS
+      - SSH::Login_By_Password_Guesser
+      - FTP::Site_Exec_Success
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"uid":"C1","id.orig_h":"203.0.113.7","id.orig_p":51234,"id.resp_h":"192.0.2.1","id.resp_p":443,"note":"Heartbleed::SSL_Heartbeat_Attack_Success","msg":"An encrypted TLS heartbleed attack was probably detected!","src":"203.0.113.7"}'
+    benign:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"note":"SSH::Password_Guessing","msg":"203.0.113.7 appears to be guessing SSH passwords (seen in 30 connections).","src":"203.0.113.7"}'
+---
+title: Zeek saw somebody attack or search
+id: c1a95e38-7b4d-4260-8f1c-2e6d0b9a5403
+status: stable
+level: medium
+description: >-
+  Zeek knew an attack by how it looks over many connections: passwords being
+  guessed, a database being asked through a web page, or a search for open
+  ports. It does not say that it worked. From the internet that happens to
+  everybody; from inside your network it does not.
+tags: [attack.reconnaissance, attack.t1595, attack.credential-access, attack.t1110, attack.discovery, attack.t1046]
+falsepositives:
+  - Your own vulnerability scanner
+logsource:
+  product: zeek
+  service: notice
+detection:
+  selection:
+    note:
+      - SSH::Password_Guessing
+      - FTP::Bruteforcing
+      - HTTP::SQL_Injection_Attacker
+      - Scan::Address_Scan
+      - Scan::Port_Scan
+      - Heartbleed::SSL_Heartbeat_Attack
+      - CVE_2021_44228::LOG4J_ATTEMPT_HEADER
+  # Those of MITRE's own package, which finds what moves between computers.
+  moves:
+    note|startswith: 'ATTACK::'
+  condition: selection or moves
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"note":"SSH::Password_Guessing","msg":"203.0.113.7 appears to be guessing SSH passwords (seen in 30 connections).","src":"203.0.113.7"}'
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"note":"ATTACK::Lateral_Movement","msg":"Detected SMB::FILE_WRITE to admin file share","src":"10.0.0.5","dst":"10.0.0.9"}'
+    benign:
+      - source: file
+        message: '{"_path":"notice","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"192.0.2.1","id.resp_p":443,"note":"SSL::Invalid_Server_Cert","msg":"SSL certificate validation failed with (self signed certificate)","src":"10.0.0.5"}'
+---
+title: Connection that came to nothing
+id: 6d2f8b04-9a3c-4b71-a7e5-f0c4d1e86a04
+name: zeek_no_answer
+status: stable
+level: informational
+description: >-
+  One of your computers asked for a connection in your network, and nobody
+  answered or it was refused. Other rules count it.
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    conn_state: [S0, REJ, RSTOS0, SH]
+    proto: tcp
+    id.orig_h|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - fc00::/7
+    id.resp_h|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - fc00::/7
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":22,"proto":"tcp","conn_state":"REJ"}'
+    benign:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":22,"proto":"tcp","conn_state":"SF"}'
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C1","id.orig_h":"203.0.113.7","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":22,"proto":"tcp","conn_state":"S0"}'
+---
+title: One of your computers trying the ports of another
+id: e70b3c5d-4f18-4a92-86d1-b9a2e7c03f05
+status: stable
+level: high
+description: >-
+  One computer of your network asked another for 30 different ports within a
+  minute, and was not let in at any of them. Somebody who is inside already
+  looks for a way on. Find out what runs on the first one.
+tags: [attack.discovery, attack.t1046]
+falsepositives:
+  - Your own vulnerability scanner or inventory program
+correlation:
+  type: value_count
+  rules: [zeek_no_answer]
+  group-by: [source.ip, destination.ip]
+  timespan: 1m
+  condition:
+    field: destination.port
+    gte: 30
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":{n},"proto":"tcp","conn_state":"REJ"}'
+        repeat: 30
+    benign:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.0.0.5","id.orig_p":{n},"id.resp_h":"10.0.0.9","id.resp_p":8080,"proto":"tcp","conn_state":"REJ"}'
+        repeat: 100
+---
+title: One of your computers trying one after another
+id: 15c8d6a2-e39f-4b07-9c54-3d7f1a0e8b06
+status: stable
+level: high
+description: >-
+  One computer of your network asked 30 others for a connection within a
+  minute, and none of them answered. That is how a worm, or somebody who is
+  inside already, looks for the next one. Take it off the network and look at
+  it.
+tags: [attack.discovery, attack.t1018, attack.t1046, attack.lateral-movement, attack.t1021]
+falsepositives:
+  - Your own vulnerability scanner or inventory program
+  - A monitoring program while many of its computers are off
+correlation:
+  type: value_count
+  rules: [zeek_no_answer]
+  group-by: [source.ip]
+  timespan: 1m
+  condition:
+    field: destination.ip
+    gte: 30
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.1.{n}","id.resp_p":445,"proto":"tcp","conn_state":"S0"}'
+        repeat: 30
+    benign:
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.1.9","id.resp_p":445,"proto":"tcp","conn_state":"S0"}'
+        repeat: 100
+      - source: file
+        message: '{"_path":"conn","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.1.{n}","id.resp_p":445,"proto":"tcp","conn_state":"SF"}'
+        repeat: 100
+---
+title: Program started on another computer over the network
+id: a94e7f21-6c0d-4d35-b8f2-5e1b9c7d3a07
+status: stable
+level: medium
+description: >-
+  A computer made a service or a planned task on another one over the network.
+  Programs that look after many computers do that, and so does nearly everybody
+  who moves from one Windows computer to the next. Look at which two it was.
+tags: [attack.lateral-movement, attack.t1021.002, attack.execution, attack.t1569.002, attack.t1053.005]
+falsepositives:
+  - A program you look after your computers with; make an exception for its address
+logsource:
+  product: zeek
+  service: dce_rpc
+detection:
+  service:
+    endpoint: svcctl
+    operation|startswith: CreateService
+  task:
+    endpoint: ITaskSchedulerService
+    operation: SchRpcRegisterTask
+  old_task:
+    endpoint: atsvc
+    operation|endswith: JobAdd
+  condition: 1 of them
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"dce_rpc","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":445,"rtt":0.001,"named_pipe":"\\pipe\\svcctl","endpoint":"svcctl","operation":"CreateServiceW"}'
+      - source: file
+        message: '{"_path":"dce_rpc","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":49667,"endpoint":"ITaskSchedulerService","operation":"SchRpcRegisterTask"}'
+    benign:
+      - source: file
+        message: '{"_path":"dce_rpc","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":445,"endpoint":"svcctl","operation":"QueryServiceStatus"}'
+      - source: file
+        message: '{"_path":"dce_rpc","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":135,"endpoint":"epmapper","operation":"ept_map"}'
+---
+title: Program put on the disk of another computer
+id: 47d1b9e6-2f5a-4c80-9d3e-8a6c0f2b7e08
+status: stable
+level: medium
+description: >-
+  A program was opened over the network in a folder only administrators may
+  use, such as `C$` or `ADMIN$`. That is the step before it is started there.
+tags: [attack.lateral-movement, attack.t1021.002, attack.t1570]
+falsepositives:
+  - Installing programs from one place; make an exception for its address
+logsource:
+  product: zeek
+  service: smb_files
+detection:
+  selection:
+    path|endswith:
+      - '\ADMIN$'
+      - '\C$'
+      - '\D$'
+    name|endswith:
+      - .exe
+      - .dll
+      - .sys
+      - .ps1
+      - .bat
+      - .vbs
+      - .msi
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"smb_files","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":445,"action":"SMB::FILE_OPEN","path":"\\\\10.0.0.9\\ADMIN$","name":"PSEXESVC.exe","size":0}'
+    benign:
+      - source: file
+        message: '{"_path":"smb_files","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":445,"action":"SMB::FILE_OPEN","path":"\\\\10.0.0.9\\programs","name":"setup.exe","size":0}'
+      - source: file
+        message: '{"_path":"smb_files","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.9","id.resp_p":445,"action":"SMB::FILE_OPEN","path":"\\\\10.0.0.9\\C$","name":"report.docx","size":0}'
+---
+title: Ticket in an old cipher
+id: d05a6c93-1e7b-4f42-a8c6-4b9d2e0f5c09
+name: zeek_old_ticket
+status: stable
+level: informational
+description: >-
+  A Windows domain gave out a ticket for a service in RC4, from which the
+  password of its account can be guessed. Another rule counts them.
+logsource:
+  product: zeek
+  service: kerberos
+detection:
+  selection:
+    request_type: TGS
+    cipher|startswith: rc4-hmac
+  # Accounts of computers have passwords nobody guesses.
+  strong:
+    - service|endswith: '$'
+    - service|startswith: 'krbtgt'
+  condition: selection and not strong
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"kerberos","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","client":"ann/EXAMPLE.COM","service":"MSSQLSvc/db.example.com:1433","success":true,"cipher":"rc4-hmac"}'
+    benign:
+      - source: file
+        message: '{"_path":"kerberos","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","client":"ann/EXAMPLE.COM","service":"MSSQLSvc/db.example.com:1433","success":true,"cipher":"aes256-cts-hmac-sha1-96"}'
+      - source: file
+        message: '{"_path":"kerberos","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","client":"ann/EXAMPLE.COM","service":"krbtgt/EXAMPLE.COM","success":true,"cipher":"rc4-hmac"}'
+---
+title: Tickets collected to guess passwords from
+id: 72e9f4b8-8d3c-4106-b17a-c5f0a3d6e90a
+status: stable
+level: high
+description: >-
+  One computer asked a Windows domain for tickets of 5 different services in
+  an old cipher within 10 minutes. Anybody with an account can do that, and
+  guess the passwords of those services at home. Give them long passwords, and
+  turn RC4 off.
+tags: [attack.credential-access, attack.t1558.003]
+falsepositives:
+  - An old program or device that knows no other cipher
+correlation:
+  type: value_count
+  rules: [zeek_old_ticket]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: service
+    gte: 5
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"kerberos","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","client":"ann/EXAMPLE.COM","service":"HTTP/app{n}.example.com","success":true,"cipher":"rc4-hmac"}'
+        repeat: 5
+        every: 1s
+    benign:
+      - source: file
+        message: '{"_path":"kerberos","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","client":"ann/EXAMPLE.COM","service":"HTTP/app.example.com","success":true,"cipher":"rc4-hmac"}'
+        repeat: 30
+        every: 1s
+---
+title: Long name asked of the DNS
+id: 0e3d8a7c-b624-49f5-8a90-6f2c1d5b4e0b
+name: zeek_long_name
+status: stable
+level: informational
+description: >-
+  A computer asked for a name with a very long first part, in a way that gives
+  back more than an address. Another rule counts them.
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection:
+    qtype_name: [TXT, 'NULL', CNAME, MX]
+    query|re: '^[^.]{40,}\.'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"dns","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":53,"proto":"udp","query":"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f.t.example","qtype_name":"TXT"}'
+    benign:
+      - source: file
+        message: '{"_path":"dns","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":53,"proto":"udp","query":"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f.cdn.example","qtype_name":"A"}'
+      - source: file
+        message: '{"_path":"dns","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":53,"proto":"udp","query":"_dmarc.example.com","qtype_name":"TXT"}'
+---
+title: Data hidden in DNS
+id: b86f0d2e-3a91-4c57-9be3-0d4e7a1f8c0c
+status: stable
+level: high
+description: >-
+  One computer asked for 50 different names with a very long first part within
+  10 minutes, in a way that gives back more than an address. That is how a
+  program talks to the outside through the DNS where everything else is
+  closed. Find out which program it is.
+tags: [attack.command-and-control, attack.t1071.004, attack.t1572, attack.exfiltration, attack.t1048]
+falsepositives:
+  - Your own mail server, or an antivirus program that asks its maker this way
+  - A resolver that asks for everybody; let Zeek listen in front of it
+correlation:
+  type: value_count
+  rules: [zeek_long_name]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: dns.question.name
+    gte: 50
+wardeon:
+  tests:
+    attack:
+      - source: file
+        message: '{"_path":"dns","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":53,"proto":"udp","query":"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f{n}.t.example","qtype_name":"TXT"}'
+        repeat: 50
+        every: 2s
+    benign:
+      - source: file
+        message: '{"_path":"dns","ts":1798801199.5,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":51234,"id.resp_h":"10.0.0.2","id.resp_p":53,"proto":"udp","query":"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f.t.example","qtype_name":"TXT"}'
+        repeat: 200
+        every: 2s

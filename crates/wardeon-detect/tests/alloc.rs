@@ -56,7 +56,7 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 /// How many kinds of line there are.
-const KINDS: usize = 19;
+const KINDS: usize = 21;
 
 /// Lines of every kind the decoders and the built-in rules know, attacks
 /// among them, with a number that changes from round to round.
@@ -137,6 +137,15 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
             text,
             r#"{{"timestamp":"2027-01-01T10:59:59.209999+0000","flow_id":{n},"event_type":"alert","src_ip":"10.1.0.{ip}","src_port":{n},"dest_ip":"192.0.2.53","dest_port":53,"proto":"UDP","alert":{{"action":"allowed","gid":1,"signature_id":{n},"rev":1,"signature":"ET MALWARE x{n}","category":"Domain Observed Used for C2 Detected","severity":1}},"dns":{{"query":[{{"type":"query","id":{n},"rrname":"c{n}.example","rrtype":"A"}}]}}}}"#
         ),
+        // And Zeek, of which the first has to be counted by a rule.
+        19 => write!(
+            text,
+            r#"{{"_path":"dns","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.1.0.{ip}","id.orig_p":{n},"id.resp_h":"192.0.2.53","id.resp_p":53,"proto":"udp","query":"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f{n}.t.example","qtype_name":"TXT","answers":["a{n}","b"]}}"#
+        ),
+        20 => write!(
+            text,
+            r#"{{"host":"shop.example","_path":"http","ts":1798801199.5,"uid":"C{n}","id.orig_h":"10.1.0.{ip}","id.orig_p":{n},"id.resp_h":"192.0.2.1","id.resp_p":80,"method":"GET","uri":"/p?id={n}","status_code":200}}"#
+        ),
         18 => write!(
             text,
             r#"{{"seconds":1798801199,"action":"would_drop","class":"Attempted User Privilege Gain","priority":1,"gid":1,"sid":{n},"rev":6,"rule":"1:{n}:6","msg":"SERVER-OTHER x{n}","proto":"TCP","src_ap":"10.1.0.{ip}:{n}","dst_ap":"192.0.2.1:80"}}"#
@@ -148,7 +157,7 @@ fn line(e: &mut Event, kind: usize, i: usize, text: &mut String) {
     };
     let from = match kind {
         6 => "app",
-        0..6 | 13..=18 => "file",
+        0..6 | 13..=20 => "file",
         _ => "syslog",
     };
     e.reset(i as i64 * 1_000_000_000, from);
