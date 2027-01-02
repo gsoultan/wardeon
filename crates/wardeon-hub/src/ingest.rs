@@ -37,6 +37,7 @@ use crate::configuration::Configuration;
 use crate::countries::{Countries, Keeper as Mapper, Table};
 use crate::door::Door;
 use crate::events;
+use crate::incidents;
 use crate::inventory::Inventories;
 use crate::notify::{Notices, Teller};
 use crate::playbooks::{Follower, Playbooks, Seen};
@@ -747,7 +748,9 @@ impl Work {
         match result {
             Ok(()) => {
                 self.notices.opened(open.opened(), open.last_id());
+                let mut incidents = incidents::lock(&shared.incidents);
                 open.met(|rule, a, sender| {
+                    incidents.see(a);
                     if self.playbooks.wants(rule) {
                         self.playbooks.see(Seen::new(a, rule, sender));
                     }
@@ -756,7 +759,14 @@ impl Work {
             Err(e) => {
                 open.unsaved();
                 self.broken(&e, "alerts");
+                return;
             }
+        }
+        drop(open);
+        // What is not stored now is once the next alert opens, or after a
+        // restart, which looks at the alerts again.
+        if let Err(e) = incidents::lock(&shared.incidents).write(&shared.alerts) {
+            self.broken(&e, "alerts");
         }
     }
 

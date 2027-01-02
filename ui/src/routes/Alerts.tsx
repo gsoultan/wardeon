@@ -4,37 +4,23 @@
 // What the rules found, the most recently active first.
 
 import { Alert, Button, Group, Loader, SegmentedControl, Stack, Text, Title } from '@mantine/core'
-import { IconCircleCheck, IconUserCheck, IconUserShare } from '@tabler/icons-react'
+import { IconArrowsExchange, IconCircleCheck, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { AlertTable } from '../components/AlertTable'
+import { MoveDialog, type Move } from '../components/MoveDialog'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import type { Alert as Found } from '../gen/wardeon/v1/detection_pb'
-import { Severity } from '../gen/wardeon/v1/ingest_pb'
+import type { Severity } from '../gen/wardeon/v1/ingest_pb'
 import { count, since } from '../lib/format'
 import { call, detection } from '../lib/hub'
-import { MAX_AT_ONCE, mayWork, shown, type Show } from '../lib/work'
+import { LEVELS, MAX_AT_ONCE, mayWork, SHOW, shown, type Show } from '../lib/work'
 import { sessionQuery } from '../queryClient'
 import { useUi } from '../store/ui'
 
 const LIMIT = 50
 /** At most this many pages are held and drawn. */
 const MAX_PAGES = 20
-
-const LEVELS = [
-  { value: String(Severity.UNSPECIFIED), label: 'Any severity' },
-  { value: String(Severity.MEDIUM), label: 'Medium and up' },
-  { value: String(Severity.HIGH), label: 'High and up' },
-  { value: String(Severity.CRITICAL), label: 'Critical' },
-]
-
-/** The views of who may work on alerts, and of everybody. */
-const SHOW: { value: Show; label: string }[] = [
-  { value: 'todo', label: 'To do' },
-  { value: 'mine', label: 'Mine' },
-  { value: 'closed', label: 'Closed' },
-  { value: 'all', label: 'All' },
-]
 
 const FOUND = 'Every event is checked against the rules as it arrives, and what they find appears here.'
 
@@ -60,6 +46,7 @@ export default function Alerts() {
   const [level, setLevel] = useState(LEVELS[0]?.value ?? '0')
   const [picked, pick] = useState<ReadonlySet<bigint>>(new Set())
   const [task, setTask] = useState<Task | null>(null)
+  const [move, setMove] = useState<Move | null>(null)
   const none = () => pick(new Set())
   const take = useTake(me, none)
   const alerts = useInfiniteQuery({
@@ -107,6 +94,7 @@ export default function Alerts() {
               <Button leftSection={<IconUserCheck size={16} aria-hidden />} disabled={chosen.length === 0} loading={take.isPending} onClick={() => take.take(chosen.map((a) => a.id))}>Take</Button>
               <Button variant="default" leftSection={<IconUserShare size={16} aria-hidden />} disabled={chosen.length === 0} onClick={() => act('hand')}>Hand over</Button>
               <Button variant="default" leftSection={<IconCircleCheck size={16} aria-hidden />} disabled={chosen.length === 0} onClick={() => act('close')}>Close</Button>
+              <Button variant="default" leftSection={<IconArrowsExchange size={16} aria-hidden />} disabled={chosen.length === 0} onClick={() => setMove({ alerts: chosen })}>Move to an incident</Button>
               <Text size="sm" c="dimmed" role="status">{chosen.length === 0 ? 'Select alerts to work on them together.' : `${count(chosen.length, 'alert')} selected${chosen.length === MAX_AT_ONCE ? ', the most at once' : ''}.`}</Text>
             </Group>
           )}
@@ -119,6 +107,14 @@ export default function Alerts() {
         </>
       )}
       <WorkDialog task={task} close={() => setTask(null)} done={none} />
+      <MoveDialog
+        move={move}
+        close={() => setMove(null)}
+        done={() => {
+          none()
+          setMove(null)
+        }}
+      />
     </Stack>
   )
 }

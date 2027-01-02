@@ -56,6 +56,9 @@ const SEARCH: &str = "/wardeon.v1.HubService/SearchEvents";
 const ALERTS: &str = "/wardeon.v1.DetectionService/ListAlerts";
 const ALERT: &str = "/wardeon.v1.DetectionService/GetAlert";
 const WORK: &str = "/wardeon.v1.DetectionService/WorkOnAlerts";
+const INCIDENTS: &str = "/wardeon.v1.DetectionService/ListIncidents";
+const INCIDENT: &str = "/wardeon.v1.DetectionService/GetIncident";
+const MOVE: &str = "/wardeon.v1.DetectionService/MoveAlerts";
 const OWNERS: &str = "/wardeon.v1.DetectionService/ListOwners";
 const RULES: &str = "/wardeon.v1.DetectionService/ListRules";
 const SEC: i64 = 1_000_000_000;
@@ -344,6 +347,17 @@ fn failed_logins(n: i64, ip: &str, last: i64) -> Batch {
         ));
         b.push(&e);
     }
+    b
+}
+
+fn signed_in(ip: &str, at: i64) -> Batch {
+    let mut b = Batch::new();
+    b.clear("web-01");
+    let mut e = Event::new(at, "sshd", Limits::DEFAULT);
+    e.set_message(&format!(
+        "Accepted password for root from {ip} port 52223 ssh2"
+    ));
+    b.push(&e);
     b
 }
 
@@ -689,6 +703,126 @@ fn an_analyst_takes_up_an_alert_hands_it_on_and_closes_it() {
         .unwrap();
     assert!(of(&[AlertStatus::New], "") > 0);
     assert_eq!(of(&[AlertStatus::Closed], ""), ids.len());
+}
+
+#[test]
+fn what_one_address_did_is_one_incident_and_an_analyst_may_say_otherwise() {
+    let dir = Dir::new();
+    let now = state::now();
+    let hub = Running::start(&dir);
+    let (ann, eve) = (hub.sign_in("ann", false), hub.sign_in("eve", false));
+    let list = || {
+        let req = pb::ListIncidentsRequest::default();
+        let res: pb::ListIncidentsResponse = hub.call_as(&eve, INCIDENTS, &req).unwrap();
+        res.incidents
+    };
+    let get = |id: u64| {
+        let req = pb::GetIncidentRequest { id };
+        hub.call_as::<pb::GetIncidentResponse>(&eve, INCIDENT, &req)
+    };
+    hub.push(&failed_logins(12, "203.0.113.7", now)).unwrap();
+    assert_eq!(hub.alerts().len(), 1);
+    assert_eq!(list(), [], "one alert is no incident");
+    hub.push(&signed_in("203.0.113.7", now + SEC)).unwrap();
+    let all = hub.alerts();
+    assert!(all.len() > 1, "{all:?}");
+    let one = list();
+    assert_eq!(one.len(), 1);
+    let one = one.first().unwrap().clone();
+    let mut ids: Vec<u64> = all.iter().map(|a| a.id).collect();
+    ids.sort_unstable();
+    assert_eq!(one.alerts, ids);
+    let first = *ids.first().unwrap();
+
+    // Its alerts are worked on together, and it tells all that was done.
+    let take = pb::WorkOnAlertsRequest {
+        ids: ids.clone(),
+        owner: Some("ann".into()),
+        note: "calling the owner".into(),
+        ..Default::default()
+    };
+    hub.call_as::<pb::WorkOnAlertsResponse>(&ann, WORK, &take)
+        .unwrap();
+    let whole = get(one.id).unwrap();
+    assert_eq!(whole.alerts.len(), ids.len());
+    assert!(whole.alerts.iter().all(|a| !a.involves.is_empty()));
+    let said: Vec<_> = whole.history.iter().map(|h| h.alerts.len()).collect();
+    assert_eq!(said, [ids.len()]);
+    let stands = whole.incident.unwrap().work.unwrap();
+    assert_eq!(
+        (stands.status, &*stands.owner),
+        (AlertStatus::InProgress, "ann")
+    );
+    let of = |id: u64| {
+        let req = pb::GetAlertRequest { id };
+        let res: pb::GetAlertResponse = hub.call_as(&eve, ALERT, &req).unwrap();
+        res.incident.map(|i| i.id)
+    };
+    assert_eq!(of(first), Some(one.id));
+
+    // Who may only look moves nothing.
+    let out = pb::MoveAlertsRequest {
+        ids: vec![first],
+        none: true,
+        ..Default::default()
+    };
+    let refused = hub.call_as::<pb::MoveAlertsResponse>(&eve, MOVE, &out);
+    assert!(refused.is_err());
+    assert_eq!(of(first), Some(one.id));
+    for (req, why) in [
+        (pb::MoveAlertsRequest::default(), "1 to 200"),
+        (
+            pb::MoveAlertsRequest {
+                incident: one.id,
+                ..out.clone()
+            },
+            "not to both",
+        ),
+        (
+            pb::MoveAlertsRequest {
+                ids: vec![first, 5],
+                ..out.clone()
+            },
+            "no alert 5",
+        ),
+        (
+            pb::MoveAlertsRequest {
+                incident: 5,
+                none: false,
+                ..out.clone()
+            },
+            "no such incident",
+        ),
+    ] {
+        let res = hub.call_as::<pb::MoveAlertsResponse>(&ann, MOVE, &req);
+        let said = res.unwrap_err();
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    let gone: pb::MoveAlertsResponse = hub.call_as(&ann, MOVE, &out).unwrap();
+    assert_eq!((gone.incident, of(first)), (None, None));
+    let all = pb::MoveAlertsRequest {
+        ids: ids.clone(),
+        ..Default::default()
+    };
+    let made: pb::MoveAlertsResponse = hub.call_as(&ann, MOVE, &all).unwrap();
+    let made = made.incident.unwrap();
+    assert_eq!((&made.alerts, made.by_hand), (&ids, true));
+    assert_eq!(of(first), Some(made.id));
+    assert!(get(one.id).unwrap_err().contains("no such incident"));
+    let n = ids.len();
+    assert_eq!(
+        hub.deeds("alerts-moved"),
+        [
+            "ann took an alert out of every incident from 127.0.0.1".to_owned(),
+            format!("ann made an incident of {n} alerts from 127.0.0.1"),
+        ]
+        .map(|m| (m, "success".to_owned()))
+    );
+    assert!(hub.stop(Duration::from_secs(8)));
+    let hub = Running::start(&dir);
+    let req = pb::ListIncidentsRequest::default();
+    let kept: pb::ListIncidentsResponse = hub.call(INCIDENTS, &req.encode_to_vec()).unwrap();
+    assert_eq!(kept.incidents, [made]);
 }
 
 #[test]
@@ -1100,6 +1234,7 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
         };
         let works = [
             "WorkOnAlerts",
+            "MoveAlerts",
             "ListOwners",
             "RefreshHost",
             "CheckVulnerabilities",

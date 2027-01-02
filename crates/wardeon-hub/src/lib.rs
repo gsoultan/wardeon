@@ -32,6 +32,7 @@ mod events;
 mod exceptions;
 mod exceptions_api;
 mod factor;
+mod incidents;
 mod ingest;
 mod intake;
 mod inventory;

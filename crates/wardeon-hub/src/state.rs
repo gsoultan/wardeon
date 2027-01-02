@@ -19,6 +19,7 @@ use crate::config::Settings;
 use crate::devices::Devices;
 use crate::events;
 use crate::exceptions::Exceptions;
+use crate::incidents::Incidents;
 
 /// The most files read from the operator's folder of rules.
 const MAX_RULE_FILES: usize = 10_000;
@@ -53,6 +54,8 @@ pub struct Shared {
     pub open: Mutex<Alerts>,
     /// What people did about alerts. Locked before `open`, if both are.
     pub worked: RwLock<Worked>,
+    /// Which alerts belong together. Locked after both of those.
+    pub incidents: Mutex<Incidents>,
     pub exceptions: Exceptions,
     pub devices: Arc<Devices>,
     pub actions: Actions,
@@ -80,6 +83,7 @@ impl Shared {
         let unread = |e| io::Error::other(format!("cannot read the stored alerts: {e}"));
         let worked = Worked::load(&alerts).map_err(unread)?;
         let open = Alerts::load(&alerts, &rules, &worked, now).map_err(unread)?;
+        let incidents = Incidents::load(&alerts, &worked, now).map_err(unread)?;
         let counts = Counts::default();
         counts.open.store(open.len(), Relaxed);
         Ok(Shared {
@@ -89,6 +93,7 @@ impl Shared {
             alerts,
             open: Mutex::new(open),
             worked: RwLock::new(worked),
+            incidents: Mutex::new(incidents),
             exceptions,
             devices,
             actions,

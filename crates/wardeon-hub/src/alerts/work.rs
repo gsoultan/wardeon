@@ -365,6 +365,49 @@ pub fn history(db: &Talus, id: u64) -> talus::Result<Vec<pb::WorkEntry>> {
     Ok(all)
 }
 
+/// The most entries of [`history_of`].
+const MAX_TOGETHER: usize = 500;
+
+/// What was done about the alerts `ids`, oldest first. What somebody did
+/// about several at once is one thing.
+///
+/// # Errors
+/// If the store cannot be read.
+pub fn history_of(db: &Talus, ids: &[u64]) -> talus::Result<Vec<pb::IncidentEntry>> {
+    let Some(first) = ids.iter().min() else {
+        return Ok(Vec::new());
+    };
+    let of = |id: &u64| i64::try_from(*id).unwrap_or(i64::MAX);
+    let is = field(WORK).is_in(ids.iter().map(of));
+    let query = Query::range(opened_at(*first), u64::MAX);
+    let query = query.filter(&is).newest_first();
+    let mut all: Vec<pb::IncidentEntry> = Vec::new();
+    db.scan(&query, &mut db.scanner(), |row| {
+        if let Some(id) = number(row.fields.get(WORK))
+            && let Ok(e) = pb::WorkEntry::decode(row.body)
+        {
+            // No two changes have the same time, and all of one have.
+            let same = |l: &pb::IncidentEntry| {
+                let was = l.entry.as_ref();
+                was.is_some_and(|w| w.time_unix_nanos == e.time_unix_nanos)
+            };
+            if let Some(l) = all.last_mut().filter(|l| same(l)) {
+                l.alerts.push(id);
+            } else if all.len() == MAX_TOGETHER {
+                return false;
+            } else {
+                all.push(pb::IncidentEntry {
+                    entry: Some(e),
+                    alerts: vec![id],
+                });
+            }
+        }
+        true
+    })?;
+    all.reverse();
+    Ok(all)
+}
+
 impl Versions {
     /// Adds what was done about the alert `id`. It has no severity, which an
     /// alert always has: that is how the two are told apart.

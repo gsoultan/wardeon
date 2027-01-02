@@ -469,6 +469,26 @@ back, and every change to them is itself an alert.
 [ADR 0016](doc/adr/0016-an-exception-holds-back-the-alert-and-not-the-event.md)
 says what an exception can and cannot cover.
 
+### Incidents
+
+An attack raises several alerts: passwords being guessed, then a login, then a new
+account with root's rights. The hub puts them together as they are raised, and the
+Incidents page shows each attack as one line, and what happened in order of time, with
+what people did about it in between.
+
+An alert joins an incident that changed within the last day and is about the same
+address, or one that changed within the last hour and is about the same host or the same
+account. Two addresses on one host stay two incidents, as a gateway sees those of
+everybody. Accounts that every host has, such as `root`, say nothing. Alerts that are no
+attack, such as an update that is missing, take no part. What alerts share is a guess, so
+an incident hides none of them, and an analyst can move alerts to another incident, to a
+new one or to none. The hub leaves those where they were put.
+
+Taking an incident up, handing it over and closing it does that to all its alerts. Once
+all are closed it is over, and what happens next is another incident.
+[ADR 0030](doc/adr/0030-alerts-of-one-attack-are-one-incident.md) says why it works like
+this.
+
 ## Acting on a host
 
 From an alert, from the page of a host and on the Responses page the hub has a host

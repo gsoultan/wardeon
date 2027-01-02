@@ -24,6 +24,7 @@ import { ApiError } from '../lib/api'
 import { placeOf } from '../lib/countries'
 import { count, searchFor, time } from '../lib/format'
 import { call, detection } from '../lib/hub'
+import { techniques } from '../lib/incidents'
 import { canAsk, knownOf, respondersQuery } from '../lib/responses'
 import { deed, mayWork } from '../lib/work'
 import { sessionQuery } from '../queryClient'
@@ -32,11 +33,6 @@ import { sessionQuery } from '../queryClient'
 function parse(id: string): bigint {
   if (!/^\d{1,19}$/.test(id)) throw new ApiError('This address does not name an alert.')
   return BigInt(id)
-}
-
-/** ATT&CK techniques among the tags, such as T1110.001. */
-function techniques(a: Found): string[] {
-  return a.tags.filter((t) => /^attack\.t\d{4}(\.\d{3})?$/.test(t)).map((t) => t.slice('attack.'.length).toUpperCase())
 }
 
 export default function AlertDetail() {
@@ -60,16 +56,16 @@ export default function AlertDetail() {
       ) : alert.data.alert === undefined ? (
         <Alert color="gray" title="No such alert">It may have been deleted since.</Alert>
       ) : (
-        <Details alert={alert.data.alert} events={alert.data.events} history={alert.data.history} exceptionFields={alert.data.exceptionFields} />
+        <Details alert={alert.data.alert} events={alert.data.events} history={alert.data.history} incident={alert.data.incident} exceptionFields={alert.data.exceptionFields} />
       )}
     </Stack>
   )
 }
 
-type DetailsProps = Pick<GetAlertResponse, 'events' | 'history' | 'exceptionFields'> & { alert: Found }
+type DetailsProps = Pick<GetAlertResponse, 'events' | 'history' | 'incident' | 'exceptionFields'> & { alert: Found }
 
-function Details({ alert: a, events, history, exceptionFields }: DetailsProps) {
-  const attack = techniques(a)
+function Details({ alert: a, events, history, incident, exceptionFields }: DetailsProps) {
+  const attack = techniques(a.tags)
   const known = a.about.filter((f) => f.value !== '')
 
   return (
@@ -82,6 +78,7 @@ function Details({ alert: a, events, history, exceptionFields }: DetailsProps) {
         </Group>
         <Title order={1}>{a.title}</Title>
         <Text>{a.description}</Text>
+        {incident && <Text>Part of the incident <TextLink to="/incidents/$id" params={{ id: String(incident.id) }}>{incident.title}</TextLink>{incident.alerts.length > 1 && `, with ${count(incident.alerts.length - 1, 'other alert')}`}.</Text>}
         <Work alert={a} exceptionFields={exceptionFields} />
       </Stack>
       <SimpleGrid cols={{ base: 1, lg: 2 }}>
