@@ -50,6 +50,9 @@ const SESSION_IDLE: Duration = Duration::from_secs(2 * 3600);
 /// Sessions at once: of one account, and of all.
 const MAX_SESSIONS_EACH: usize = 20;
 const MAX_SESSIONS: usize = 1000;
+/// Addresses remembered of one session. A browser takes turns between its
+/// IPv4 and its IPv6 address, and a laptop moves to another network.
+const MAX_PLACES: usize = 4;
 
 /// How often the file is asked whether it has changed.
 const LOOK: Duration = Duration::from_secs(1);
@@ -209,8 +212,9 @@ struct Session {
     factor: Secret,
     began: Instant,
     used: Instant,
-    /// Where the last request with it came from.
-    at: Option<IpAddr>,
+    /// Where requests with it came from and when the last from there did, the
+    /// latest first.
+    at: [Option<(IpAddr, Instant)>; MAX_PLACES],
 }
 
 impl Session {
@@ -220,6 +224,24 @@ impl Session {
             a.password == self.password
                 && a.factor.as_ref().is_some_and(|f| f.secret == self.factor)
         })
+    }
+
+    /// A request came from `address`.
+    fn came_from(&mut self, address: IpAddr, now: Instant) {
+        let is = |p: &Option<(IpAddr, Instant)>| p.is_none_or(|(a, _)| a == address);
+        let place = self.at.iter().position(is).unwrap_or(MAX_PLACES - 1);
+        if let Some(until) = self.at.get_mut(..=place) {
+            until.rotate_right(1);
+        }
+        if let Some(first) = self.at.first_mut() {
+            *first = Some((address, now));
+        }
+    }
+
+    /// Whether one came from `address` of late.
+    fn is_at(&self, address: IpAddr) -> bool {
+        let mut all = self.at.iter().flatten();
+        all.any(|(a, when)| *a == address && when.elapsed() < SESSION_IDLE)
     }
 }
 
@@ -395,17 +417,19 @@ impl Access {
     pub fn session(&self, req: &Request<'_>) -> Option<Who> {
         let secret = cookie(req)?;
         let who = self.whose(secret)?;
-        if let Some(s) = self.live().sessions.get_mut(&digest(secret)) {
-            s.at = address(req);
+        if let Some(s) = self.live().sessions.get_mut(&digest(secret))
+            && let Some(from) = address(req)
+        {
+            s.came_from(from, Instant::now());
         }
         Some(who)
     }
 
-    /// Whether somebody who is signed in was last seen at `address`.
+    /// Whether somebody who is signed in came from `address` of late.
     pub fn comes_from(&self, address: IpAddr) -> bool {
         let live = self.live();
         let of = |s: &Session| {
-            s.at == Some(address)
+            s.is_at(address)
                 && s.used.elapsed() < SESSION_IDLE
                 && s.began.elapsed() < SESSION_AGE
                 && s.stands(live.book.account(&s.account))
@@ -501,7 +525,7 @@ impl Access {
                 factor,
                 began: now,
                 used: now,
-                at: None,
+                at: [None; MAX_PLACES],
             },
         );
         Ok(secret)
@@ -929,6 +953,34 @@ mod tests {
         people(dir.path());
         let access = Access::open(dir.path()).unwrap();
         (dir, access)
+    }
+
+    #[test]
+    fn a_session_is_at_each_address_it_came_from_of_late() {
+        let mut s = Session {
+            account: String::new(),
+            password: Password::new(PASSWORD).unwrap(),
+            factor: crate::factor::new_secret().unwrap(),
+            began: Instant::now(),
+            used: Instant::now(),
+            at: [None; MAX_PLACES],
+        };
+        let at = |n| ip(n).unwrap();
+        let now = Instant::now();
+        // Two that take turns push nobody out.
+        for n in [9, 1, 2, 1, 2, 1] {
+            s.came_from(at(n), now);
+        }
+        assert!([1, 2, 9].iter().all(|n| s.is_at(at(*n))));
+        assert!(!s.is_at(at(3)));
+        for n in [3, 4] {
+            s.came_from(at(n), now);
+        }
+        assert!([1, 2, 3, 4].iter().all(|n| s.is_at(at(*n))));
+        assert!(!s.is_at(at(9)), "more than there is room for");
+        let past = now.checked_sub(SESSION_IDLE).unwrap();
+        s.came_from(at(2), past);
+        assert!(!s.is_at(at(2)), "it is long gone");
     }
 
     #[test]
