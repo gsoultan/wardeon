@@ -28,6 +28,7 @@ const FILES: &[(&str, &str)] = files![
     "sensors.yml",
     "ssh.yml",
     "system.yml",
+    "threats.yml",
     "vulnerability.yml",
     "wardeon.yml",
     "web.yml",

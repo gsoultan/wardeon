@@ -45,6 +45,15 @@ pub const RULE_NAME: &str = "rule.name";
 pub const RULE_CATEGORY: &str = "rule.category";
 /// What a device found in what passed it: an attack or a virus, by name.
 pub const THREAT_NAME: &str = "threat.name";
+/// The list of bad addresses, names and files that something in the event is
+/// on. The hub says so.
+pub const THREAT_LIST: &str = "threat.feed.name";
+/// Which field of the event that is.
+pub const THREAT_FIELD: &str = "threat.enrichments.matched.field";
+/// What is in that field.
+pub const THREAT_VALUE: &str = "threat.enrichments.matched.atomic";
+/// The SHA-256 of a file.
+pub const FILE_SHA256: &str = "file.hash.sha256";
 /// A file by its name alone.
 pub const FILE_NAME: &str = "file.name";
 /// `tcp`, `udp`, `icmp` and so on.

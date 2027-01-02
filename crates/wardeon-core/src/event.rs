@@ -231,6 +231,28 @@ impl Event {
         }
     }
 
+    /// Takes out every field with this name, as of a name that only the hub
+    /// may use.
+    pub fn remove_field(&mut self, name: &str) {
+        let mut start = 0usize;
+        let mut i = 0;
+        while let Some(span) = self.fields.get(i).copied() {
+            let (name_end, value_end) = (span.name_end as usize, span.value_end as usize);
+            if self.text.get(start..name_end) != Some(name) {
+                start = value_end;
+                i += 1;
+                continue;
+            }
+            self.text.drain(start..value_end);
+            self.fields.remove(i);
+            let gone = u32::try_from(value_end - start).unwrap_or(u32::MAX);
+            for later in self.fields.iter_mut().skip(i) {
+                later.name_end = later.name_end.saturating_sub(gone);
+                later.value_end = later.value_end.saturating_sub(gone);
+            }
+        }
+    }
+
     /// When the event was recorded, in nanoseconds since the Unix epoch.
     pub fn time_unix_nanos(&self) -> i64 {
         self.time_unix_nanos
@@ -370,6 +392,28 @@ mod tests {
             max_value_bytes: 8,
             max_message_bytes: 10,
         }
+    }
+
+    #[test]
+    fn a_field_is_taken_out_wherever_it_is_and_the_others_stay() {
+        let mut e = Event::new(1, "app", Limits::DEFAULT);
+        for (n, v) in [
+            ("x", "1"),
+            ("a", "2"),
+            ("x", ""),
+            ("x", "3"),
+            ("bb", "4"),
+            ("x", "5"),
+        ] {
+            e.push_field(n, v);
+        }
+        e.remove_field("none");
+        assert_eq!(e.field_count(), 6);
+        e.remove_field("x");
+        assert_eq!(e.fields().collect::<Vec<_>>(), [("a", "2"), ("bb", "4")]);
+        e.push_field("x", "6");
+        assert_eq!((e.field("x"), e.field("bb")), (Some("6"), Some("4")));
+        assert_eq!(e.field_at(2), Some(("x", "6")));
     }
 
     #[test]

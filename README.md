@@ -338,6 +338,29 @@ the start of each description, and stay under the same licences:
 
 [OSV](https://osv.dev) gathers the first four.
 
+## Threat lists
+
+Others publish which networks criminals use, which servers command stolen computers and
+what bad files are like. The hub holds every event against the lists you choose on the
+Threat lists page, and raises an alert when
+
+- a host of yours talked to an address or a domain on one, or asked for the address of
+  such a domain,
+- somebody signed in from an address on one,
+- a file on one turned up.
+
+That an address on a list knocked at your door is no alert, as on the internet they do all
+day. The event says so, in `threat.feed.name`, and a rule of your own can use it.
+
+Spamhaus DROP, Feodo Tracker and the exits of Tor are offered by name and need no account.
+Any other works that is text with an address, a network, a domain or the MD5, SHA-1 or
+SHA-256 of a file in each line, as CSV and JSON lines are too. If its address has a key of
+yours in it, nobody is shown it again. You can also write a list of your own. There can be
+20 lists with 500,000 entries together, and they are kept in `threats` in the hub's data.
+No list is got unless you add it, and what your hosts do is told to nobody.
+[ADR 0027](doc/adr/0027-every-event-is-held-against-lists-of-what-is-bad.md) says how it
+works.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to

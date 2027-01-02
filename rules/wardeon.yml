@@ -1121,3 +1121,36 @@ wardeon:
     benign:
       - source: wardeon.hub
         message: gembit signed in to the console
+---
+title: A threat list was changed or removed
+id: 0d6a3c58-9e47-4b12-8f70-a5c1d2e7b906
+status: stable
+level: low
+description: >-
+  An administrator changed or removed a list of what is known to be bad. What
+  was on it raises no alert any more, so whoever takes over an account may
+  begin with this. The message says which list it is.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [threat-list-changed, threat-list-removed]
+  condition: selection
+falsepositives:
+  - Somebody keeps the lists as they should be.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit removed the threat list "Botnets"'
+        fields: {event.action: threat-list-removed, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit changed the threat list "Botnets": it is written here. It is off.'
+        fields: {event.action: threat-list-changed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit added the threat list "Botnets": it is from https://feodotracker.abuse.ch.'
+        fields: {event.action: threat-list-added, user.name: gembit}

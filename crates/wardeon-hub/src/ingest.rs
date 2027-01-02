@@ -3,13 +3,14 @@
 
 //! Taking events in: `wardeon.v1.IngestService` and the thread behind it.
 //!
-//! One thread takes every batch. It names the fields, matches the rules,
-//! stores the events and follows what matched, in that order, so an alert
-//! never points at an event that was not stored. With one thread there is
-//! one set of buffers, one regular expression cache, one order of events for
-//! the rules that count, and no lock between any of them; the threads that
-//! serve requests never wait for a disk. Batches that arrive while it works
-//! are taken together and share one write.
+//! One thread takes every batch. It names the fields, holds them against the
+//! lists of what is known to be bad, matches the rules, stores the events and
+//! follows what matched, in that order, so an alert never points at an event
+//! that was not stored. With one thread there is one set of buffers, one
+//! regular expression cache, one order of events for the rules that count,
+//! and no lock between any of them; the threads that serve requests never
+//! wait for a disk. Batches that arrive while it works are taken together and
+//! share one write.
 //!
 //! The queue before it is short. When it is full, senders wait, and TCP
 //! holds back what they have not sent.
@@ -41,6 +42,7 @@ use crate::playbooks::{Follower, Playbooks, Seen};
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
 use crate::state::{Shared, now};
+use crate::threats::{Getter, Known, Threats};
 use crate::update::rollout::Told;
 use crate::update::{Keeper, Updates, of_agent};
 #[cfg(test)]
@@ -104,6 +106,7 @@ pub struct Ingest {
     pub(crate) updates: Arc<Updates>,
     pub(crate) notices: Arc<Notices>,
     pub(crate) playbooks: Arc<Playbooks>,
+    pub(crate) threats: Arc<Threats>,
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
     pub(crate) configuration: Arc<Configuration>,
@@ -150,8 +153,10 @@ pub fn start(
     let (queue, rx) = mpsc::channel(QUEUE);
     let (notices, woken) = Notices::open(&shared.settings)?;
     let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules)?;
+    let (threats, lists) = Threats::open(&shared.settings.data)?;
     let (told, followed) = (Arc::clone(&notices), Arc::clone(&playbooks));
-    let taker = Work::new(Arc::clone(&shared), told, followed, shutdown);
+    let held = Arc::clone(&threats);
+    let taker = Work::new(Arc::clone(&shared), told, followed, held, shutdown);
     let (updates, asked) = Updates::new(&shared.settings, trusted.releases);
     let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
     let inventory = Arc::new(inventory);
@@ -173,7 +178,9 @@ pub fn start(
         updates: Arc::clone(&updates),
         notices,
         playbooks,
+        threats: Arc::clone(&threats),
     };
+    let getter = Getter::new(threats, lists);
     let follower = Follower::new(seen, ingest.clone());
     let teller = Teller::new(woken, ingest.clone());
     let finder = Finder::new(vulnerabilities, changed, ingest.clone());
@@ -194,6 +201,7 @@ pub fn start(
                 drop(kinetio::spawn(teller.run()));
                 drop(kinetio::spawn(finder.run()));
                 drop(kinetio::spawn(follower.run()));
+                drop(kinetio::spawn(getter.run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -239,6 +247,7 @@ impl Ingest {
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
             playbooks: Playbooks::open(data, &shared.rules).unwrap().0,
+            threats: Threats::open(data).unwrap().0,
             shared,
             access: Arc::clone(access),
         };
@@ -383,6 +392,9 @@ struct Work {
     shared: Arc<Shared>,
     notices: Arc<Notices>,
     playbooks: Arc<Playbooks>,
+    threats: Arc<Threats>,
+    /// What is on the lists, for the batches taken together.
+    known: Arc<Known>,
     shutdown: Shutdown,
     event: Event,
     spare: Spare,
@@ -407,9 +419,12 @@ impl Work {
         shared: Arc<Shared>,
         notices: Arc<Notices>,
         playbooks: Arc<Playbooks>,
+        threats: Arc<Threats>,
         shutdown: Shutdown,
     ) -> Work {
         Work {
+            known: threats.known(),
+            threats,
             memory: shared.rules.memory(),
             shared,
             notices,
@@ -468,6 +483,8 @@ impl Work {
         self.reads.clear();
         self.hits.clear();
         self.used = 0;
+        // The same for all of this, as what matched is read a second time.
+        self.known = self.threats.known();
         let jobs = std::mem::take(&mut self.jobs);
         for (job, j) in (0u32..).zip(&jobs) {
             let (rows, hits) = (self.used, self.hits.len());
@@ -540,8 +557,12 @@ impl Work {
         let mut fresh = true;
         for (n, raw) in (0u32..).zip(batch.events()) {
             let raw = raw.map_err(|_| Refused::Bad("malformed batch"))?;
-            let (cut, given) = prepare(raw, &mut self.event, &mut self.spare, sender, now)?;
-            trimmed += u32::from(cut > 0);
+            let known = (&*self.known, &mut self.text);
+            let ready = prepare(raw, &mut self.event, &mut self.spare, known, sender, now)?;
+            trimmed += u32::from(ready.cut > 0);
+            if let Some(list) = ready.list {
+                self.known.count(list, now);
+            }
             if fresh || self.rows_full() {
                 fresh = false;
                 self.start_rows();
@@ -549,7 +570,7 @@ impl Work {
             let at = self.used - 1;
             if let Some(rows) = self.rows.get_mut(at) {
                 let id = first_id + u64::from(n);
-                events::put(rows, &self.event, id, sender, given, &mut self.text)
+                events::put(rows, &self.event, id, sender, ready.given, &mut self.text)
                     .map_err(|_| Refused::Bad("an event is too large to store"))?;
             }
             let rules = &self.shared.rules;
@@ -658,7 +679,8 @@ impl Work {
                 // Read again rather than kept: most events match nothing,
                 // and a copy of each would cost more than this.
                 let ready = raw.ok().and_then(|r| {
-                    prepare(r, &mut self.event, &mut self.spare, sender, read.now).ok()
+                    let known = (&*self.known, &mut self.text);
+                    prepare(r, &mut self.event, &mut self.spare, known, sender, read.now).ok()
                 });
                 let shown = ready.is_some() && !shared.exceptions.cover_all(&self.event, read.now);
                 let at = EventRef {
@@ -762,18 +784,34 @@ fn sender(batch: &Batch) -> &str {
     s.get(..end).unwrap_or("")
 }
 
-/// Reads one event and names what is in it. Gives how much was cut, and the
-/// time the sender gave if it was not believed.
+/// What became of an event that was read.
+struct Ready {
+    /// How much of it was cut.
+    cut: u32,
+    /// The time the sender gave, if it was not believed.
+    given: Option<i64>,
+    /// The list that something in it is on.
+    list: Option<u8>,
+}
+
+/// Reads one event, names what is in it and says so if something is on a list
+/// of `known`.
 fn prepare(
     raw: &[u8],
     event: &mut Event,
     spare: &mut Spare,
+    (known, value): (&Known, &mut String),
     sender: &str,
     now: i64,
-) -> Result<(u32, Option<i64>), Refused> {
+) -> Result<Ready, Refused> {
     let cut = decode_event(raw, event).map_err(|_| Refused::Bad("malformed event"))?;
     let ours = source::is_ours(event.source());
     decode(event, spare);
+    // Nobody else says what is on the hub's lists. Most events have no such
+    // field, and are only looked through.
+    for name in [ecs::THREAT_LIST, ecs::THREAT_FIELD, ecs::THREAT_VALUE] {
+        event.remove_field(name);
+    }
     // A log line may say in its header that it is from the hub or from an
     // agent's own checks. Whoever can write to the log wrote that.
     let from = event.source();
@@ -784,12 +822,13 @@ fn prepare(
     if event.field(ecs::HOST_NAME).is_none() {
         event.push_field(ecs::HOST_NAME, sender);
     }
+    let list = known.mark(event, value);
     let time = event.time_unix_nanos();
     let given = (time <= 0 || time > now.saturating_add(MAX_AHEAD)).then_some(time);
     if given.is_some() {
         event.set_time_unix_nanos(now);
     }
-    Ok((cut, given))
+    Ok(Ready { cut, given, list })
 }
 
 #[cfg(test)]
@@ -807,7 +846,14 @@ mod tests {
         let shared = Shared::open(settings.unwrap(), now()).unwrap();
         let (notices, _) = Notices::open(&shared.settings).unwrap();
         let (playbooks, _) = Playbooks::open(&shared.settings.data, &shared.rules).unwrap();
-        Work::new(Arc::new(shared), notices, playbooks, Shutdown::new())
+        let (threats, _) = Threats::open(&shared.settings.data).unwrap();
+        Work::new(
+            Arc::new(shared),
+            notices,
+            playbooks,
+            threats,
+            Shutdown::new(),
+        )
     }
 
     fn job(events: u32) -> (Job, oneshot::Receiver<Back>) {

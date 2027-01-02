@@ -14,7 +14,7 @@ import { call, channels } from '../lib/hub'
 import type { ChannelForm } from './ChannelDialog'
 
 /** In place of a secret the hub has and does not tell. */
-const KEPT = 'Unchanged'
+export const KEPT = 'Unchanged'
 
 const SECURITY = [
   { value: String(MailSecurity.STARTTLS), label: 'STARTTLS, port 587' },
