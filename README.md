@@ -177,6 +177,32 @@ counts: five different kinds from one address within ten minutes are an alert
 too. And an address that attacked and later logs in over SSH or to Windows is a
 critical one.
 
+### Who ran what on Linux
+
+Linux can record every command, with who typed it: also once they are root,
+and also those of a web server that somebody broke into. Its audit service
+writes that down, and the agent sends it. On each host that has an agent:
+
+    sudo apt install auditd
+    sudo cp /usr/share/wardeon-agent/audit.rules /etc/audit/rules.d/wardeon.rules
+    sudo augenrules --load
+
+On Red Hat, Fedora and SUSE the package is `audit`. The agent sees by itself
+that the log is there.
+
+`eve as root ran cat /etc/shadow` is then an event, with the two names, the
+program, its parent and its folder in fields of their own. Besides commands,
+that file has the kernel record modules that are loaded, another kernel that is
+started, processes that take hold of others, and programs that from then on run
+as their owner. Ten rules look at it, for instance for a web server that runs a
+shell, or a program that is in no file. Rules of Sigma with `service: auditd`
+work too. Searching for `user.audit.name = "eve"` shows what eve did, under
+whatever name.
+
+What is typed on a command line is in there, and so are passwords that somebody
+types there. Where programs connect to can be recorded as well, which is a lot:
+take away the `#` in the last line of that file.
+
 ### Containers, functions and your own programs
 
 What can send JSON over HTTP needs no agent. Add it on the Agents page, which
@@ -561,6 +587,8 @@ through it count for all its clients together.
 | `WARDEON_AGENT_INSECURE_HTTP` | `off` | Whether it may send its key to another machine without TLS |
 | `WARDEON_AGENT_FILES` | none | Log files to follow: absolute paths with commas between them, at most 256 |
 | `WARDEON_AGENT_JOURNALD` | on where systemd runs | Whether to read the journal |
+| `WARDEON_AGENT_AUDIT` | `on`, on Linux | Whether to send what Linux's audit service writes to `/var/log/audit/audit.log`, or where else that is |
+| `WARDEON_AGENT_AUDIT_SKIP` | what the journal tells too, if that is read, and `NETFILTER_CFG,BPF` | The kinds of its records to leave out, with `*` for all that begin so |
 | `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |

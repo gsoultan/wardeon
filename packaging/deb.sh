@@ -46,6 +46,9 @@ package() {
     install -D -m 644 "$out/$name.copyright" "$root/usr/share/doc/$name/copyright"
     # Only root reads it: the agent's holds its key.
     install -D -m 600 "$from/$part.env" "$root/etc/wardeon/$part.env"
+    if [ -e "$from/audit.rules" ]; then
+        install -D -m 644 "$from/audit.rules" "$root/usr/share/$name/audit.rules"
+    fi
     echo "/etc/wardeon/$part.env" >"$root/DEBIAN/conffiles"
     for script in postinst prerm postrm; do
         sed "s|@NAME@|$name|g; s|@UNITS@|$2|; s|@READY@|$3|; s|@ALWAYS@|$4|; s|@PURGE@|$5|

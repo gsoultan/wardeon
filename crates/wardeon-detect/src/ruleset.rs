@@ -10,8 +10,7 @@
 
 use std::collections::HashMap;
 
-use wardeon_core::winlog::Reader;
-use wardeon_core::{Event, Limits, Severity, ecs};
+use wardeon_core::{Event, Limits, Severity, audit, ecs, winlog};
 
 use crate::correlate::{EventRef, TOTAL_BYTES, Table};
 use crate::decode::{Spare, decode};
@@ -559,7 +558,8 @@ impl Ruleset {
         let mut memory = self.memory();
         let mut time = 1_767_000_000_000_000_000i64;
         let mut e = Event::new(time, "", Limits::DEFAULT);
-        let mut windows = Reader::new(Limits::DEFAULT);
+        let mut windows = winlog::Reader::new(Limits::DEFAULT);
+        let mut audit = audit::Reader::new("test-host", &[], Limits::DEFAULT);
         let mut matched = false;
         let mut seq = 0;
         for step in case {
@@ -575,6 +575,13 @@ impl Ruleset {
                     && let Some((read, _)) = windows.read(&fill(xml))
                 {
                     e.clone_from(read);
+                }
+                if let Some(lines) = &step.audit {
+                    let mut take = |read: &Event| e.clone_from(read);
+                    for l in fill(lines).lines() {
+                        audit.line(l.as_bytes(), false, &mut take);
+                    }
+                    audit.flush(take);
                 }
                 if e.field(ecs::HOST_NAME).is_none() {
                     e.push_field(ecs::HOST_NAME, "test-host");

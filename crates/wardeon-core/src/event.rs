@@ -369,7 +369,7 @@ fn push(
 /// `s` cut to at most `max` bytes on a character boundary, and whether it
 /// was cut. Cutting inside a character would store invalid UTF-8 halves that
 /// different readers decode differently.
-fn cut_to(s: &str, max: usize) -> (&str, bool) {
+pub(crate) fn cut_to(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
         return (s, false);
     }

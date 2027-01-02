@@ -36,6 +36,7 @@ use kinetio::sync::mpsc::{self, Receiver, Sender};
 use kinetio_http::grpc::Channel;
 use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ClientConfig;
+use wardeon_core::audit::Reader;
 use wardeon_core::service::BAD_SETTINGS;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits};
@@ -61,6 +62,10 @@ const IDLE_MAX: Duration = Duration::from_millis(100);
 /// within this time travel together, or a busy log would cost a call and
 /// several wakes for each line.
 const GATHER: Duration = Duration::from_millis(10);
+
+/// How long the lines of one event of the audit may take to come. The kernel
+/// writes them at once.
+const AUDIT_QUIET: Duration = Duration::from_millis(250);
 
 /// Positions are saved this long after the hub took a batch, once for all
 /// batches in between, and when the agent stops.
@@ -257,9 +262,9 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
     })?;
     let mut state = State::load(config.state.as_deref());
     say!(
-        "version {}, shipping {} file(s){}{}{} to {} as {}",
+        "version {}, shipping {} file(s){}{}{}{} to {} as {}",
         wardeon_core::VERSION,
-        config.files.len(),
+        config.files.len() - usize::from(config.audit.is_some()),
         if config.journald {
             " and the journal"
         } else {
@@ -269,6 +274,11 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
             ""
         } else {
             " and the event logs"
+        },
+        if config.audit.as_ref().is_some_and(|a| a.path.exists()) {
+            " and the audit log"
+        } else {
+            ""
         },
         if config.integrity.is_some() {
             " and changes to files that matter"
@@ -340,6 +350,13 @@ async fn run(
             tail: Tail::new(p, config.max_line, config.start, state.file(p)),
             label: p.to_string_lossy().into_owned(),
             failing: None,
+            audit: config.audit.as_ref().filter(|a| a.path == **p).map(|a| {
+                let reader = Reader::new(&config.name, &a.skip, Limits::DEFAULT);
+                Audited {
+                    reader,
+                    done_at: None,
+                }
+            }),
         })
         .collect();
     let mut watch = Watch::new(&config.files);
@@ -373,7 +390,9 @@ async fn run(
         if stopping {
             watch.mark_all();
         }
-        let mut busy = read_files(&shared, &config, &mut watch, &mut files, &mut event);
+        let mut busy = read_files(
+            &shared, &config, &mut watch, &mut files, &mut event, stopping,
+        );
         // Send what is pending as soon as nothing is in flight. Lines that
         // arrive during a send gather into the next batch, so batches grow
         // with load and a quiet host sends each line at once.
@@ -489,6 +508,10 @@ async fn run(
             idle = (idle * 2).min(IDLE_MAX);
         }
         until = until.min(retry_at.unwrap_or(beat_at));
+        let audited = files.iter().filter_map(|f| f.audit.as_ref()?.done_at);
+        if let Some(at) = audited.min() {
+            until = until.min(at);
+        }
         // With no room, a change is no reason to wake: only the hub is.
         let full = watch.any();
         let changed = async {
@@ -524,6 +547,15 @@ struct Followed {
     label: String,
     /// Why it could not be read the last time, so that it is said once.
     failing: Option<io::ErrorKind>,
+    /// What puts its lines together, if it is the log of the audit.
+    audit: Option<Audited>,
+}
+
+/// The lines of the audit that belong together.
+struct Audited {
+    reader: Reader,
+    /// When those that are here are all there are.
+    done_at: Option<Instant>,
 }
 
 /// Reads the files that have something new into the pending batch, until it
@@ -534,6 +566,7 @@ fn read_files(
     watch: &mut Watch,
     followed: &mut [Followed],
     event: &mut Event,
+    stopping: bool,
 ) -> bool {
     let mut read_any = false;
     let mut p = lock(&shared.pending);
@@ -541,18 +574,38 @@ fn read_files(
         p.batch.clear(&config.name);
     }
     for (i, f) in followed.iter_mut().enumerate() {
-        if !watch.take(i) {
+        let ready = watch.take(i);
+        let over = |a: &Audited| a.done_at.is_some_and(|t| Instant::now() >= t);
+        if !ready && !f.audit.as_ref().is_some_and(over) {
             continue;
         }
         let Pending { batch, files, .. } = &mut *p;
         let label = &f.label;
+        if let Some(a) = f.audit.as_mut().filter(|_| !ready) {
+            a.done_at = None;
+            a.reader.flush(|e| {
+                batch.push(e);
+                read_any = true;
+            });
+            if let Some(slot) = files.get_mut(i) {
+                *slot = Some(f.tail.position());
+            }
+            continue;
+        }
         let result = f.tail.poll(|line, cut| {
             if batch.encoded_len() >= MAX_BATCH_BYTES {
                 return false;
             }
-            wardeon_agent::line::build(event, &config.name, label, line, cut);
-            batch.push(event);
-            read_any = true;
+            if let Some(a) = &mut f.audit {
+                a.reader.line(line, cut, |e| {
+                    batch.push(e);
+                    read_any = true;
+                });
+            } else {
+                wardeon_agent::line::build(event, &config.name, label, line, cut);
+                batch.push(event);
+                read_any = true;
+            }
             true
         });
         let failing = result.as_ref().err().map(io::Error::kind);
@@ -565,6 +618,20 @@ fn read_files(
             Err(_) => {}
         }
         f.failing = failing;
+        if let Some(a) = &mut f.audit {
+            if stopping {
+                a.reader.flush(|e| {
+                    batch.push(e);
+                    read_any = true;
+                });
+            }
+            a.done_at = a.reader.is_open().then(|| Instant::now() + AUDIT_QUIET);
+            // Until it is all told, whoever starts again begins where this is
+            // not: a few events may come twice then, and none is lost.
+            if a.done_at.is_some() {
+                continue;
+            }
+        }
         if let Some(slot) = files.get_mut(i) {
             *slot = Some(f.tail.position());
         }
