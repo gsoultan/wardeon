@@ -296,12 +296,12 @@ struct Doing {
 struct Live {
     book: Book,
     /// Those that are on, by the place of their rules among the rules.
-    of_rule: HashMap<u32, Vec<Arc<Entry>>>,
+    of_rule: HashMap<String, Vec<Arc<Entry>>>,
 }
 
 impl Live {
     fn new(book: Book, rules: &Ruleset) -> Live {
-        let mut of_rule: HashMap<u32, Vec<Arc<Entry>>> = HashMap::new();
+        let mut of_rule: HashMap<String, Vec<Arc<Entry>>> = HashMap::new();
         for e in book.all.iter().filter(|e| e.p.enabled) {
             // One whose rule was removed or changed since follows the others.
             let one = |id: &&String| {
@@ -311,13 +311,8 @@ impl Live {
                 };
                 follows(&p, rules).is_ok()
             };
-            for rule in
-                e.p.rule_ids
-                    .iter()
-                    .filter(one)
-                    .filter_map(|i| rules.find(i))
-            {
-                of_rule.entry(rule).or_default().push(Arc::clone(e));
+            for rule in e.p.rule_ids.iter().filter(one) {
+                of_rule.entry(rule.clone()).or_default().push(Arc::clone(e));
             }
         }
         Live { book, of_rule }
@@ -371,6 +366,13 @@ impl Playbooks {
         Ok((Arc::new(all), seen))
     }
 
+    /// Goes on with `rules` in place of the ones before. For the thread that
+    /// takes events, while nobody changes the playbooks.
+    pub fn adopt(&self, rules: &Ruleset) {
+        let live = Live::new(self.live().book.clone(), rules);
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = live;
+    }
+
     fn live(&self) -> RwLockReadGuard<'_, Live> {
         self.live.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -379,9 +381,9 @@ impl Playbooks {
         self.doing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether one follows rule `rule`.
-    pub fn wants(&self, rule: u32) -> bool {
-        self.live().of_rule.contains_key(&rule)
+    /// Whether one follows the rule with this id.
+    pub fn wants(&self, rule: &str) -> bool {
+        self.live().of_rule.contains_key(rule)
     }
 
     /// Has the task see to an alert. Never waits.
@@ -392,8 +394,8 @@ impl Playbooks {
     }
 
     /// Those that follow rule `rule`.
-    fn of(&self, rule: u32) -> Vec<Arc<Entry>> {
-        self.live().of_rule.get(&rule).cloned().unwrap_or_default()
+    fn of(&self, rule: &str) -> Vec<Arc<Entry>> {
+        self.live().of_rule.get(rule).cloned().unwrap_or_default()
     }
 
     /// All of them by name, and how many more there are that cannot be read.

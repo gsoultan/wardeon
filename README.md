@@ -11,7 +11,7 @@ or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (193 come with it), alerts that show what they are based on and go to
+rules (217 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -406,6 +406,26 @@ the first address, the last one and the two letters of the country, packed with 
 not. `off` does without. [ADR 0028](doc/adr/0028-the-hub-knows-the-country-of-an-address-by-itself.md)
 says why it is done like this.
 
+## Rules
+
+The console lists every rule with what it looks for. An administrator writes
+new ones there in the [Sigma](https://sigmahq.io) format, changes those that
+come with Wardeon, and turns off what says nothing useful. Before a rule is
+saved it can be tried on up to 30 days of stored events: it shows how often it
+would have matched, and on what. From then on it runs, without a restart and
+without losing what other rules have counted so far. A rule that another one
+counts cannot be turned off alone, and every change is itself an alert.
+
+Files in the folder of `WARDEON_HUB_RULES` work as well, for rules that you
+keep in version control. Choose Read the folder again after you change them.
+[ADR 0031](doc/adr/0031-rules-change-while-the-hub-runs.md) says what takes the
+place of what.
+
+The ATT&CK map shows which of the 227 techniques of
+[MITRE ATT&CK](https://attack.mitre.org) your rules look for and which of them
+alerts told of, and leads to both. © 2026 The MITRE Corporation. This work is
+reproduced and distributed with the permission of The MITRE Corporation.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to
@@ -569,7 +589,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_DATA` | `/var/lib/wardeon` | The folder for events and alerts |
 | `WARDEON_HUB_DISK_MIB` | `5120` | The most disk events may take; the oldest are deleted first |
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
-| `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own. One with the id of a built-in rule takes its place |
+| `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own, read at the start and when you ask for it in the console. One with the id of a built-in rule takes its place |
 | `WARDEON_HUB_CHECKS` | none | A folder with checks of your own of how hosts are set up. One with the id of a built-in check takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
 | `WARDEON_HUB_CONNECTIONS` | `500` | The most connections open at once. About twice as many agents fit, since each needs one for half of the time |

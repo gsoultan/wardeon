@@ -4,31 +4,39 @@
 // Every rule the hub knows, those that cannot run first.
 
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, TextInput, Title } from '@mantine/core'
-import { useDebouncedValue } from '@mantine/hooks'
-import { useInfiniteQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { notifications } from '@mantine/notifications'
+import { IconPlus, IconRefresh } from '@tabler/icons-react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Role } from '../gen/wardeon/v1/access_pb'
 import { RuleState, type Rule } from '../gen/wardeon/v1/detection_pb'
 import { Severity } from '../components/Severity'
-import { count } from '../lib/format'
-import { call, detection } from '../lib/hub'
+import { TextLink } from '../components/TextLink'
+import { count, sentence } from '../lib/format'
+import { call, detection, rules as hubRules } from '../lib/hub'
+import { afresh, CHANGE_MS, MAX_FILTER, RULES, STATE, tests } from '../lib/rules'
+import { useTyped } from '../lib/useTyped'
+import { sessionQuery } from '../queryClient'
 
 const LIMIT = 100
 /** At most this many pages are held and drawn. */
 const MAX_PAGES = 20
-const MAX_FILTER = 100
-
-const STATE: Record<RuleState, { label: string; color: string }> = {
-  [RuleState.UNSPECIFIED]: { label: 'unknown', color: 'gray' },
-  [RuleState.RUNNING]: { label: 'running', color: 'teal' },
-  [RuleState.OFF]: { label: 'off', color: 'gray' },
-  [RuleState.FAILED]: { label: 'failed', color: 'red' },
-}
 
 export default function Rules() {
-  const [typed, setTyped] = useState('')
-  const [filter] = useDebouncedValue(typed.trim(), 250)
+  const { q: filter = '' } = useSearch({ from: '/rules' })
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const [typed, type] = useTyped(filter, (q) => void navigate({ to: '/rules', search: q === '' ? {} : { q }, replace: true, resetScroll: false }))
+  const mayChange = useQuery(sessionQuery).data?.session?.role === Role.ADMIN
+  const reload = useMutation({
+    mutationFn: () => call(() => hubRules.reloadRules({}, { timeoutMs: CHANGE_MS })),
+    onSuccess: (r) => {
+      notifications.show({ title: 'The folder is read again', message: `${count(r.running, 'rule')} run${r.running === 1 ? 's' : ''}${r.failed > 0 ? `, and ${r.failed.toLocaleString()} cannot` : ''}.` })
+      return afresh(client)
+    },
+  })
   const rules = useInfiniteQuery({
-    queryKey: ['detection', 'rules', filter],
+    queryKey: [...RULES, 'list', filter],
     queryFn: ({ signal, pageParam }) => call(() => detection.listRules({ limit: LIMIT, offset: pageParam, filter }, { signal, timeoutMs: 10_000 })),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
@@ -37,20 +45,27 @@ export default function Rules() {
     },
     placeholderData: (before) => before,
   })
-  const total = rules.data?.pages.at(-1)?.total ?? 0
+  const last = rules.data?.pages.at(-1)
+  const [total, unreadable] = [last?.total ?? 0, last?.unreadable ?? 0]
 
   return (
     <Stack gap="lg">
-      <Group justify="space-between" align="flex-end">
+      <Group justify="space-between">
         <Title order={1}>Rules</Title>
-        {rules.isFetching && <Loader size="xs" aria-label="Refreshing" />}
+        <Group gap="xs">
+          {rules.isFetching && <Loader size="xs" aria-label="Refreshing" />}
+          {mayChange && <Button variant="default" leftSection={<IconRefresh size={16} aria-hidden />} loading={reload.isPending} onClick={() => reload.mutate()}>Read the folder again</Button>}
+          {mayChange && <Button leftSection={<IconPlus size={16} aria-hidden />} onClick={() => void navigate({ to: '/rules/new', search: {} })}>Add a rule</Button>}
+        </Group>
       </Group>
+      {reload.isError && <Alert color="red" title="The folder is not read" role="alert">{reload.error.message}</Alert>}
+      {unreadable > 0 && <Alert color="yellow" title={`${count(unreadable, 'rule')} cannot be used`}>This version of Wardeon cannot read them, so nothing is held against them. They are kept for a newer one.</Alert>}
       <TextInput
         label="Filter"
         placeholder="Name, tag or ATT&CK technique, such as T1110"
         maxLength={MAX_FILTER}
         value={typed}
-        onChange={(e) => setTyped(e.currentTarget.value)}
+        onChange={(e) => type(e.currentTarget.value)}
       />
       {rules.isPending ? (
         <Group gap="xs"><Loader size="xs" /><Text>Loading rules…</Text></Group>
@@ -60,7 +75,7 @@ export default function Rules() {
         <Alert color="gray" title="No rules match">Try part of a name, or clear the filter.</Alert>
       ) : (
         <>
-          <Text size="sm" c="dimmed">{count(total, 'rule')}. Add your own in the Sigma format to the folder in WARDEON_HUB_RULES, and restart the hub.</Text>
+          <Text size="sm" c="dimmed">{count(total, 'rule')}, in the Sigma format. {mayChange ? 'Write your own here, or put files with them in the folder of WARDEON_HUB_RULES and have it read again.' : 'An administrator can write more, change them and turn them off.'}</Text>
           <RuleTable rules={rules.data.pages.flatMap((p) => p.rules)} />
           {rules.hasNextPage && (
             <Group>
@@ -71,12 +86,6 @@ export default function Rules() {
       )}
     </Stack>
   )
-}
-
-/** What a rule was tested on before it was let run. */
-function tests(r: Rule): string {
-  if (r.attackTests === 0 && r.benignTests === 0) return 'none'
-  return `${count(r.attackTests, 'attack')}, ${r.benignTests} benign`
 }
 
 function RuleTable({ rules }: { rules: readonly Rule[] }) {
@@ -98,9 +107,9 @@ function RuleTable({ rules }: { rules: readonly Rule[] }) {
               <Table.Td><Badge variant="light" miw="max-content" color={STATE[r.state].color}>{STATE[r.state].label}</Badge></Table.Td>
               <Table.Td><Severity level={r.severity} /></Table.Td>
               <Table.Td>
-                <Text fw={500}>{r.title}</Text>
+                {r.id === '' ? <Text fw={500} style={{ wordBreak: 'break-word' }}>{r.title}</Text> : <TextLink to="/rules/$id" params={{ id: r.id }} fw={500} style={{ wordBreak: 'break-word' }}>{r.title || r.id}</TextLink>}
                 <Text size="sm" c="dimmed">{r.description}</Text>
-                {r.reason !== '' && <Text size="sm" c="red" style={{ wordBreak: 'break-word' }}>{r.reason}</Text>}
+                {r.reason !== '' && <Text size="sm" c="red" style={{ wordBreak: 'break-word' }}>{sentence(r.reason)}</Text>}
                 {r.state === RuleState.RUNNING && !r.raises && <Text size="sm" c="dimmed">Raises no alert itself; other rules build on it.</Text>}
               </Table.Td>
               <Table.Td><Text size="sm">{tests(r)}</Text></Table.Td>

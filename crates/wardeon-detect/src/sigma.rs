@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::net::IpAddr;
+use std::ops::Range;
 
 use wardeon_core::{Severity, audit, ecs, source};
 
@@ -250,29 +251,38 @@ fn err<T>(line: u32, what: impl Into<String>) -> Res<T> {
 /// Reads every rule in a file: one result per document, so a mistake in one
 /// rule does not take the others with it.
 pub fn parse(text: &str) -> Vec<Result<Rule, Error>> {
-    let whole = |e: yaml::Error| Error {
-        line: e.line,
-        what: e.what,
-        id: String::new(),
-        title: String::new(),
+    parse_at(text).into_iter().map(|(r, _)| r).collect()
+}
+
+/// The same, each with where its document is in `text`.
+pub fn parse_at(text: &str) -> Vec<(Result<Rule, Error>, Range<usize>)> {
+    let whole = |e: yaml::Error| {
+        let e = Error {
+            line: e.line,
+            what: e.what,
+            id: String::new(),
+            title: String::new(),
+        };
+        vec![(Err(e), 0..text.len())]
     };
     if text.len() > MAX_FILE_BYTES {
-        return vec![Err(whole(yaml::Error {
+        return whole(yaml::Error {
             line: 0,
             what: format!("the file is larger than {MAX_FILE_BYTES} bytes"),
-        }))];
+        });
     }
-    match yaml::parse(text) {
-        Err(e) => vec![Err(whole(e))],
+    match yaml::parse_at(text) {
+        Err(e) => whole(e),
         Ok(docs) => docs
-            .iter()
-            .map(|d| {
-                rule(d).map_err(|e| Error {
+            .into_iter()
+            .map(|(d, at)| {
+                let read = rule(&d).map_err(|e| Error {
                     line: e.line,
                     what: e.what,
-                    id: string(d, "id").unwrap_or_default(),
-                    title: string(d, "title").unwrap_or_default(),
-                })
+                    id: string(&d, "id").unwrap_or_default(),
+                    title: string(&d, "title").unwrap_or_default(),
+                });
+                (read, at)
             })
             .collect(),
     }
@@ -1583,6 +1593,22 @@ mod tests {
         ] {
             let e = c(body).unwrap_err();
             assert!(e.what.contains(want), "{body}\n{e}");
+        }
+    }
+
+    #[test]
+    fn each_rule_is_found_in_its_file() {
+        let (a, b) = ("# Ours\ntitle: A\nid: a\n", "title: B\r\nid: b");
+        for text in [
+            format!("{a}---\n{b}"),
+            format!("\u{feff}---\n{a}--- # next\n{b}"),
+        ] {
+            let all = parse_at(&text);
+            let at: Vec<&str> = all
+                .iter()
+                .map(|(_, r)| text.get(r.clone()).unwrap())
+                .collect();
+            assert_eq!(at, [a, b]);
         }
     }
 

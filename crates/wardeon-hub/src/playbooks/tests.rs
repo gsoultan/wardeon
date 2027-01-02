@@ -124,15 +124,14 @@ fn alert(rule: &str, field: &str, value: &str, hosts: &[&str], ago: i64) -> Aler
 
 fn target(p: &Playbook, a: &Alert) -> Result<String, String> {
     let here = |ip: std::net::IpAddr| ip.to_string() == "198.51.100.7";
-    Seen::new(a, 0, "web-01").target(p, here).map_err(|l| l.why)
+    Seen::new(a, "web-01").target(p, here).map_err(|l| l.why)
 }
 
 #[test]
 fn a_playbook_is_kept_and_follows_its_rules_while_it_is_on() {
     let dir = Dir::new();
     let (all, _seen) = open(&dir);
-    let rule = rules().find(GUESSED).unwrap();
-    assert!(!all.wants(rule));
+    assert!(!all.wants(GUESSED));
     let given = Playbook {
         name: " Keep\u{e9} guessers \\out ".into(),
         keep: vec![
@@ -145,8 +144,8 @@ fn a_playbook_is_kept_and_follows_its_rules_while_it_is_on() {
     };
     let made = set(&all, &given).unwrap();
     assert!(made.before.is_none() && made.now.id > 0);
-    assert!(all.wants(rule));
-    assert!(!all.wants(rules().find("used").unwrap()));
+    assert!(all.wants(GUESSED));
+    assert!(!all.wants("used"));
     let mode = std::fs::metadata(dir.path().join(FILE)).unwrap();
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
 
@@ -163,14 +162,14 @@ fn a_playbook_is_kept_and_follows_its_rules_while_it_is_on() {
         (told[0].by.as_str(), told[0].changed_unix_nanos),
         ("gembit", NOW)
     );
-    assert!(all.wants(rule));
+    assert!(all.wants(GUESSED));
 
     let off = Playbook {
         enabled: false,
         ..p.clone()
     };
     assert_eq!(set(&all, &off).unwrap().before.unwrap(), p);
-    assert!(!all.wants(rule));
+    assert!(!all.wants(GUESSED));
     assert_eq!(all.remove(&rules(), p.id).unwrap(), off);
     assert!(matches!(all.remove(&rules(), p.id), Err(Failed::Asked(_))));
     assert_eq!(set(&all, &off).err().unwrap(), "this playbook is gone");
@@ -246,7 +245,7 @@ fn one_that_cannot_be_read_is_not_followed_and_not_lost() {
     // What a later version added may be a limit.
     std::fs::write(&path, text.replace("most 20", "most 20\nonly-at night")).unwrap();
     let (all, _seen) = open(&dir);
-    assert!(!all.wants(rules().find(GUESSED).unwrap()));
+    assert!(!all.wants(GUESSED));
     assert_eq!(all.all(&rules()).1, 1);
     set(&all, &block()).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();

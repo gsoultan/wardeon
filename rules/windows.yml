@@ -598,7 +598,7 @@ level: high
 description: >-
   Somebody emptied a log of Windows. What was in it until then is here, as
   the agent sent it: look at what happened just before.
-tags: [attack.defense-evasion, attack.t1070.001]
+tags: [attack.defense-evasion, attack.t1685.005]
 falsepositives:
   - Setting up a host from an image
 logsource:
@@ -628,7 +628,7 @@ description: >-
   Windows is set to keep old events rather than write new ones, and its
   Security log is full. Nothing more is written to it, and so nothing more is
   seen, until somebody empties it or lets it replace old events.
-tags: [attack.defense-evasion, attack.t1562.002]
+tags: [attack.defense-evasion, attack.t1685.001]
 logsource:
   product: windows
   service: security
@@ -650,7 +650,7 @@ level: high
 description: >-
   The audit policy was changed so that something is no longer written to the
   Security log. Attackers do this so that what follows is not seen.
-tags: [attack.defense-evasion, attack.t1562.002]
+tags: [attack.defense-evasion, attack.t1685.001]
 falsepositives:
   - An administrator, or a group policy, that changed what is audited
 logsource:
@@ -942,7 +942,7 @@ level: critical
 description: >-
   A script reaches into PowerShell to stop Defender from seeing what it runs,
   or PowerShell from writing it down. There is no good reason to do that.
-tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.002]
+tags: [attack.defense-evasion, attack.t1685, attack.t1685.001]
 logsource:
   product: windows
   category: ps_script
@@ -1111,7 +1111,7 @@ level: high
 description: >-
   Microsoft Defender no longer looks at files as they are opened, or for
   viruses at all. Attackers do this before they bring their tools.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - Another antivirus being installed, which takes its place
 logsource:
@@ -1135,7 +1135,7 @@ level: high
 description: >-
   A folder, a kind of file or a program was added to what Microsoft Defender
   does not look at. Attackers add the folder that their tools are in.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - Software whose maker asks for it, such as a database or Wardeon's agent
 logsource:

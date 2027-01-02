@@ -281,7 +281,7 @@ description: >-
   A package is gone that records what happens on this host, limits what
   programs may do, or keeps attackers out. Somebody who broke in does that
   to work in peace. If it was you, something else should do its work.
-tags: [attack.defense-evasion, attack.t1562.001]
+tags: [attack.defense-evasion, attack.t1685]
 falsepositives:
   - A change to another product
 logsource:

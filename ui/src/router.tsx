@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
+import { techniqueOf } from './lib/attack'
 import { checkChoice } from './lib/configuration'
-import { choice } from './lib/inventory'
+import { choice, textOf } from './lib/inventory'
 import { weakChoice } from './lib/vulnerabilities'
 import { Shell } from './routes/Shell'
 
 // Every page is its own chunk; the shell is the only route in the entry.
 const root = createRootRoute({ component: Shell })
 const overview = createRoute({ getParentRoute: () => root, path: '/', component: lazyRouteComponent(() => import('./routes/Overview')) })
-const alerts = createRoute({ getParentRoute: () => root, path: '/alerts', component: lazyRouteComponent(() => import('./routes/Alerts')) })
+const alerts = createRoute({ getParentRoute: () => root, path: '/alerts', validateSearch: (s: Record<string, unknown>) => techniqueOf(s.technique), component: lazyRouteComponent(() => import('./routes/Alerts')) })
 const alert = createRoute({ getParentRoute: () => root, path: '/alerts/$id', component: lazyRouteComponent(() => import('./routes/AlertDetail')) })
 const incidents = createRoute({ getParentRoute: () => root, path: '/incidents', component: lazyRouteComponent(() => import('./routes/Incidents')) })
 const incident = createRoute({ getParentRoute: () => root, path: '/incidents/$id', component: lazyRouteComponent(() => import('./routes/IncidentDetail')) })
@@ -33,14 +34,29 @@ const check = createRoute({ getParentRoute: () => root, path: '/configuration/$c
 const responses = createRoute({ getParentRoute: () => root, path: '/responses', component: lazyRouteComponent(() => import('./routes/Responses')) })
 const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
 const devices = createRoute({ getParentRoute: () => root, path: '/devices', component: lazyRouteComponent(() => import('./routes/Devices')) })
-const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
+const rules = createRoute({
+  getParentRoute: () => root,
+  path: '/rules',
+  validateSearch: (s: Record<string, unknown>): { q?: string } => (textOf(s.q) === '' ? {} : { q: textOf(s.q) }),
+  component: lazyRouteComponent(() => import('./routes/Rules')),
+})
+const rule = createRoute({ getParentRoute: () => root, path: '/rules/$id', component: lazyRouteComponent(() => import('./routes/RuleDetail')) })
+const ruleChange = createRoute({ getParentRoute: () => root, path: '/rules/$id/change', component: lazyRouteComponent(() => import('./routes/RuleEdit')) })
+const ruleNew = createRoute({
+  getParentRoute: () => root,
+  path: '/rules/new',
+  // The rule it begins as a copy of.
+  validateSearch: (s: Record<string, unknown>): { from?: string } => (typeof s.from === 'object' || s.from === undefined ? {} : { from: String(s.from) }),
+  component: lazyRouteComponent(() => import('./routes/RuleNew')),
+})
+const attack = createRoute({ getParentRoute: () => root, path: '/attack', validateSearch: (s: Record<string, unknown>) => techniqueOf(s.technique), component: lazyRouteComponent(() => import('./routes/Attack')) })
 const threats = createRoute({ getParentRoute: () => root, path: '/threats', component: lazyRouteComponent(() => import('./routes/ThreatLists')) })
 const playbooks = createRoute({ getParentRoute: () => root, path: '/playbooks', component: lazyRouteComponent(() => import('./routes/Playbooks')) })
 const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions', component: lazyRouteComponent(() => import('./routes/Exceptions')) })
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, incidents, incident, events, search, files, inventory, host, weak, weakness, checks, check, responses, agents, devices, rules, threats, playbooks, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, incidents, incident, events, search, files, inventory, host, weak, weakness, checks, check, responses, agents, devices, rules, rule, ruleChange, ruleNew, attack, threats, playbooks, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

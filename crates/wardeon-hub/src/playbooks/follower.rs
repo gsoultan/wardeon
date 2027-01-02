@@ -51,7 +51,7 @@ impl Follower {
     /// Works until the hub stops.
     pub async fn run(mut self) {
         while let Some(seen) = self.seen.recv().await {
-            for e in self.playbooks.of(seen.rule) {
+            for e in self.playbooks.of(&seen.rule) {
                 self.follow(&e, &seen).await;
             }
             let missed = self.playbooks.missed.swap(0, Relaxed);

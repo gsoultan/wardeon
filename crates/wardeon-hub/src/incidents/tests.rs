@@ -67,6 +67,7 @@ fn every() -> List {
         before: 0,
         after: 0,
         show: Show::default(),
+        technique: String::new(),
     }
 }
 
@@ -263,7 +264,7 @@ impl World {
             .unwrap();
         self.versions.write(&self.db).unwrap();
         let mut all = lock(&self.incidents);
-        open.met(|_, a, _| all.see(a));
+        open.met(|a, _| all.see(a));
         all.write(&self.db).unwrap();
         open.last_id()
     }

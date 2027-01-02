@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/detection.proto.
  */
 export const file_wardeon_v1_detection: GenFile = /*@__PURE__*/
-  fileDesc("Chp3YXJkZW9uL3YxL2RldGVjdGlvbi5wcm90bxIKd2FyZGVvbi52MSLoAwoFQWxlcnQSCgoCaWQYASABKAQSDwoHcnVsZV9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRImCghzZXZlcml0eRgFIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDAoEdGFncxgGIAMoCRIXCg9mYWxzZV9wb3NpdGl2ZXMYByADKAkSIAoFYWJvdXQYCCADKAsyES53YXJkZW9uLnYxLkZpZWxkEgwKBG1hbnkYCSABKAgSJAoHbWF0Y2hlZBgKIAMoCzITLndhcmRlb24udjEuTWF0Y2hlZBIPCgdtZXNzYWdlGAsgASgJEg4KBnNvdXJjZRgMIAEoCRIPCgdzZW5kZXJzGA0gAygJEg0KBWNvdW50GA4gASgEEhgKEGZpcnN0X3VuaXhfbmFub3MYDyABKAMSFwoPbGFzdF91bml4X25hbm9zGBAgASgDEiQKBmV2ZW50cxgRIAMoCzIULndhcmRlb24udjEuRXZlbnRSZWYSGgoSdXBkYXRlZF91bml4X25hbm9zGBIgASgDEh4KBHdvcmsYEyABKAsyEC53YXJkZW9uLnYxLldvcmsSIwoIaW52b2x2ZXMYFCADKAsyES53YXJkZW9uLnYxLkZpZWxkIqMBCgRXb3JrEicKBnN0YXR1cxgBIAEoDjIXLndhcmRlb24udjEuQWxlcnRTdGF0dXMSJAoHdmVyZGljdBgCIAEoDjITLndhcmRlb24udjEuVmVyZGljdBINCgVvd25lchgDIAEoCRINCgVub3RlcxgEIAEoDRISCgpjaGFuZ2VkX2J5GAUgASgJEhoKEmNoYW5nZWRfdW5peF9uYW5vcxgGIAEoAyKcAQoJV29ya0VudHJ5EhcKD3RpbWVfdW5peF9uYW5vcxgBIAEoAxIKCgJieRgCIAEoCRInCgZzdGF0dXMYAyABKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEiQKB3ZlcmRpY3QYBCABKA4yEy53YXJkZW9uLnYxLlZlcmRpY3QSDQoFb3duZXIYBSABKAkSDAoEbm90ZRgGIAEoCSI1CgdNYXRjaGVkEg0KBWZpZWxkGAEgASgJEg0KBXZhbHVlGAIgASgJEgwKBHRlc3QYAyABKAkiLwoIRXZlbnRSZWYSFwoPdGltZV91bml4X25hbm9zGAEgASgDEgoKAmlkGAIgASgEIr0BChFMaXN0QWxlcnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIqCgxtaW5fc2V2ZXJpdHkYAiABKA4yFC53YXJkZW9uLnYxLlNldmVyaXR5EhkKEWJlZm9yZV91bml4X25hbm9zGAMgASgDEhgKEGFmdGVyX3VuaXhfbmFub3MYBCABKAMSKQoIc3RhdHVzZXMYBSADKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEg0KBW93bmVyGAYgASgJIlcKEkxpc3RBbGVydHNSZXNwb25zZRIhCgZhbGVydHMYASADKAsyES53YXJkZW9uLnYxLkFsZXJ0Eh4KFm5leHRfYmVmb3JlX3VuaXhfbmFub3MYAiABKAMiHQoPR2V0QWxlcnRSZXF1ZXN0EgoKAmlkGAEgASgEItQBChBHZXRBbGVydFJlc3BvbnNlEiAKBWFsZXJ0GAEgASgLMhEud2FyZGVvbi52MS5BbGVydBIhCgZldmVudHMYAiADKAsyES53YXJkZW9uLnYxLkV2ZW50EiYKB2hpc3RvcnkYAyADKAsyFS53YXJkZW9uLnYxLldvcmtFbnRyeRIrChBleGNlcHRpb25fZmllbGRzGAQgAygLMhEud2FyZGVvbi52MS5GaWVsZBImCghpbmNpZGVudBgFIAEoCzIULndhcmRlb24udjEuSW5jaWRlbnQivAIKCEluY2lkZW50EgoKAmlkGAEgASgEEg0KBXRpdGxlGAIgASgJEiYKCHNldmVyaXR5GAMgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRINCgVydWxlcxgEIAMoCRIOCgZhbGVydHMYBSADKAQSDAoEdGFncxgGIAMoCRIjCghpbnZvbHZlcxgHIAMoCzIRLndhcmRlb24udjEuRmllbGQSGAoQZmlyc3RfdW5peF9uYW5vcxgIIAEoAxIXCg9sYXN0X3VuaXhfbmFub3MYCSABKAMSGgoSdXBkYXRlZF91bml4X25hbm9zGAogASgDEg8KB2J5X2hhbmQYCyABKAgSHgoEd29yaxgMIAEoCzIQLndhcmRlb24udjEuV29yaxIMCgRsZWZ0GA0gASgNEg0KBWFwYXJ0GA4gASgIIsABChRMaXN0SW5jaWRlbnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIqCgxtaW5fc2V2ZXJpdHkYAiABKA4yFC53YXJkZW9uLnYxLlNldmVyaXR5EhkKEWJlZm9yZV91bml4X25hbm9zGAMgASgDEhgKEGFmdGVyX3VuaXhfbmFub3MYBCABKAMSKQoIc3RhdHVzZXMYBSADKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEg0KBW93bmVyGAYgASgJImAKFUxpc3RJbmNpZGVudHNSZXNwb25zZRInCglpbmNpZGVudHMYASADKAsyFC53YXJkZW9uLnYxLkluY2lkZW50Eh4KFm5leHRfYmVmb3JlX3VuaXhfbmFub3MYAiABKAMiIAoSR2V0SW5jaWRlbnRSZXF1ZXN0EgoKAmlkGAEgASgEIkUKDUluY2lkZW50RW50cnkSJAoFZW50cnkYASABKAsyFS53YXJkZW9uLnYxLldvcmtFbnRyeRIOCgZhbGVydHMYAiADKAQijAEKE0dldEluY2lkZW50UmVzcG9uc2USJgoIaW5jaWRlbnQYASABKAsyFC53YXJkZW9uLnYxLkluY2lkZW50EiEKBmFsZXJ0cxgCIAMoCzIRLndhcmRlb24udjEuQWxlcnQSKgoHaGlzdG9yeRgDIAMoCzIZLndhcmRlb24udjEuSW5jaWRlbnRFbnRyeSJAChFNb3ZlQWxlcnRzUmVxdWVzdBILCgNpZHMYASADKAQSEAoIaW5jaWRlbnQYAiABKAQSDAoEbm9uZRgDIAEoCCI8ChJNb3ZlQWxlcnRzUmVzcG9uc2USJgoIaW5jaWRlbnQYASABKAsyFC53YXJkZW9uLnYxLkluY2lkZW50Ip0BChNXb3JrT25BbGVydHNSZXF1ZXN0EgsKA2lkcxgBIAMoBBInCgZzdGF0dXMYAiABKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEiQKB3ZlcmRpY3QYAyABKA4yEy53YXJkZW9uLnYxLlZlcmRpY3QSEgoFb3duZXIYBCABKAlIAIgBARIMCgRub3RlGAUgASgJQggKBl9vd25lciI2ChRXb3JrT25BbGVydHNSZXNwb25zZRIeCgR3b3JrGAEgAygLMhAud2FyZGVvbi52MS5Xb3JrIhMKEUxpc3RPd25lcnNSZXF1ZXN0IiMKEkxpc3RPd25lcnNSZXNwb25zZRINCgVuYW1lcxgBIAMoCSKcAgoEUnVsZRIKCgJpZBgBIAEoCRINCgV0aXRsZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRImCghzZXZlcml0eRgEIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDAoEdGFncxgFIAMoCRIXCg9mYWxzZV9wb3NpdGl2ZXMYBiADKAkSDgoGb3JpZ2luGAcgASgJEiQKBXN0YXRlGAggASgOMhUud2FyZGVvbi52MS5SdWxlU3RhdGUSDgoGcmVhc29uGAkgASgJEhQKDGF0dGFja190ZXN0cxgKIAEoDRIUCgxiZW5pZ25fdGVzdHMYCyABKA0SEwoLY29ycmVsYXRpb24YDCABKAgSDgoGcmFpc2VzGA0gASgIIkEKEExpc3RSdWxlc1JlcXVlc3QSDQoFbGltaXQYASABKA0SDgoGb2Zmc2V0GAIgASgNEg4KBmZpbHRlchgDIAEoCSJDChFMaXN0UnVsZXNSZXNwb25zZRIfCgVydWxlcxgBIAMoCzIQLndhcmRlb24udjEuUnVsZRINCgV0b3RhbBgCIAEoDSp4CgtBbGVydFN0YXR1cxIcChhBTEVSVF9TVEFUVVNfVU5TUEVDSUZJRUQQABIUChBBTEVSVF9TVEFUVVNfTkVXEAESHAoYQUxFUlRfU1RBVFVTX0lOX1BST0dSRVNTEAISFwoTQUxFUlRfU1RBVFVTX0NMT1NFRBADKmYKB1ZlcmRpY3QSFwoTVkVSRElDVF9VTlNQRUNJRklFRBAAEhMKD1ZFUkRJQ1RfSEFORExFRBABEhQKEFZFUkRJQ1RfRVhQRUNURUQQAhIXChNWRVJESUNUX0ZBTFNFX0FMQVJNEAMqagoJUnVsZVN0YXRlEhoKFlJVTEVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJSVUxFX1NUQVRFX1JVTk5JTkcQARISCg5SVUxFX1NUQVRFX09GRhACEhUKEVJVTEVfU1RBVEVfRkFJTEVEEAMygwUKEERldGVjdGlvblNlcnZpY2USSwoKTGlzdEFsZXJ0cxIdLndhcmRlb24udjEuTGlzdEFsZXJ0c1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RBbGVydHNSZXNwb25zZRJFCghHZXRBbGVydBIbLndhcmRlb24udjEuR2V0QWxlcnRSZXF1ZXN0Ghwud2FyZGVvbi52MS5HZXRBbGVydFJlc3BvbnNlElEKDFdvcmtPbkFsZXJ0cxIfLndhcmRlb24udjEuV29ya09uQWxlcnRzUmVxdWVzdBogLndhcmRlb24udjEuV29ya09uQWxlcnRzUmVzcG9uc2USVAoNTGlzdEluY2lkZW50cxIgLndhcmRlb24udjEuTGlzdEluY2lkZW50c1JlcXVlc3QaIS53YXJkZW9uLnYxLkxpc3RJbmNpZGVudHNSZXNwb25zZRJOCgtHZXRJbmNpZGVudBIeLndhcmRlb24udjEuR2V0SW5jaWRlbnRSZXF1ZXN0Gh8ud2FyZGVvbi52MS5HZXRJbmNpZGVudFJlc3BvbnNlEksKCk1vdmVBbGVydHMSHS53YXJkZW9uLnYxLk1vdmVBbGVydHNSZXF1ZXN0Gh4ud2FyZGVvbi52MS5Nb3ZlQWxlcnRzUmVzcG9uc2USSwoKTGlzdE93bmVycxIdLndhcmRlb24udjEuTGlzdE93bmVyc1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RPd25lcnNSZXNwb25zZRJICglMaXN0UnVsZXMSHC53YXJkZW9uLnYxLkxpc3RSdWxlc1JlcXVlc3QaHS53YXJkZW9uLnYxLkxpc3RSdWxlc1Jlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_ingest]);
+  fileDesc("Chp3YXJkZW9uL3YxL2RldGVjdGlvbi5wcm90bxIKd2FyZGVvbi52MSLoAwoFQWxlcnQSCgoCaWQYASABKAQSDwoHcnVsZV9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRImCghzZXZlcml0eRgFIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDAoEdGFncxgGIAMoCRIXCg9mYWxzZV9wb3NpdGl2ZXMYByADKAkSIAoFYWJvdXQYCCADKAsyES53YXJkZW9uLnYxLkZpZWxkEgwKBG1hbnkYCSABKAgSJAoHbWF0Y2hlZBgKIAMoCzITLndhcmRlb24udjEuTWF0Y2hlZBIPCgdtZXNzYWdlGAsgASgJEg4KBnNvdXJjZRgMIAEoCRIPCgdzZW5kZXJzGA0gAygJEg0KBWNvdW50GA4gASgEEhgKEGZpcnN0X3VuaXhfbmFub3MYDyABKAMSFwoPbGFzdF91bml4X25hbm9zGBAgASgDEiQKBmV2ZW50cxgRIAMoCzIULndhcmRlb24udjEuRXZlbnRSZWYSGgoSdXBkYXRlZF91bml4X25hbm9zGBIgASgDEh4KBHdvcmsYEyABKAsyEC53YXJkZW9uLnYxLldvcmsSIwoIaW52b2x2ZXMYFCADKAsyES53YXJkZW9uLnYxLkZpZWxkIqMBCgRXb3JrEicKBnN0YXR1cxgBIAEoDjIXLndhcmRlb24udjEuQWxlcnRTdGF0dXMSJAoHdmVyZGljdBgCIAEoDjITLndhcmRlb24udjEuVmVyZGljdBINCgVvd25lchgDIAEoCRINCgVub3RlcxgEIAEoDRISCgpjaGFuZ2VkX2J5GAUgASgJEhoKEmNoYW5nZWRfdW5peF9uYW5vcxgGIAEoAyKcAQoJV29ya0VudHJ5EhcKD3RpbWVfdW5peF9uYW5vcxgBIAEoAxIKCgJieRgCIAEoCRInCgZzdGF0dXMYAyABKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEiQKB3ZlcmRpY3QYBCABKA4yEy53YXJkZW9uLnYxLlZlcmRpY3QSDQoFb3duZXIYBSABKAkSDAoEbm90ZRgGIAEoCSI1CgdNYXRjaGVkEg0KBWZpZWxkGAEgASgJEg0KBXZhbHVlGAIgASgJEgwKBHRlc3QYAyABKAkiLwoIRXZlbnRSZWYSFwoPdGltZV91bml4X25hbm9zGAEgASgDEgoKAmlkGAIgASgEItABChFMaXN0QWxlcnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIqCgxtaW5fc2V2ZXJpdHkYAiABKA4yFC53YXJkZW9uLnYxLlNldmVyaXR5EhkKEWJlZm9yZV91bml4X25hbm9zGAMgASgDEhgKEGFmdGVyX3VuaXhfbmFub3MYBCABKAMSKQoIc3RhdHVzZXMYBSADKA4yFy53YXJkZW9uLnYxLkFsZXJ0U3RhdHVzEg0KBW93bmVyGAYgASgJEhEKCXRlY2huaXF1ZRgHIAEoCSJXChJMaXN0QWxlcnRzUmVzcG9uc2USIQoGYWxlcnRzGAEgAygLMhEud2FyZGVvbi52MS5BbGVydBIeChZuZXh0X2JlZm9yZV91bml4X25hbm9zGAIgASgDIh0KD0dldEFsZXJ0UmVxdWVzdBIKCgJpZBgBIAEoBCLUAQoQR2V0QWxlcnRSZXNwb25zZRIgCgVhbGVydBgBIAEoCzIRLndhcmRlb24udjEuQWxlcnQSIQoGZXZlbnRzGAIgAygLMhEud2FyZGVvbi52MS5FdmVudBImCgdoaXN0b3J5GAMgAygLMhUud2FyZGVvbi52MS5Xb3JrRW50cnkSKwoQZXhjZXB0aW9uX2ZpZWxkcxgEIAMoCzIRLndhcmRlb24udjEuRmllbGQSJgoIaW5jaWRlbnQYBSABKAsyFC53YXJkZW9uLnYxLkluY2lkZW50IrwCCghJbmNpZGVudBIKCgJpZBgBIAEoBBINCgV0aXRsZRgCIAEoCRImCghzZXZlcml0eRgDIAEoDjIULndhcmRlb24udjEuU2V2ZXJpdHkSDQoFcnVsZXMYBCADKAkSDgoGYWxlcnRzGAUgAygEEgwKBHRhZ3MYBiADKAkSIwoIaW52b2x2ZXMYByADKAsyES53YXJkZW9uLnYxLkZpZWxkEhgKEGZpcnN0X3VuaXhfbmFub3MYCCABKAMSFwoPbGFzdF91bml4X25hbm9zGAkgASgDEhoKEnVwZGF0ZWRfdW5peF9uYW5vcxgKIAEoAxIPCgdieV9oYW5kGAsgASgIEh4KBHdvcmsYDCABKAsyEC53YXJkZW9uLnYxLldvcmsSDAoEbGVmdBgNIAEoDRINCgVhcGFydBgOIAEoCCLAAQoUTGlzdEluY2lkZW50c1JlcXVlc3QSDQoFbGltaXQYASABKA0SKgoMbWluX3NldmVyaXR5GAIgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIZChFiZWZvcmVfdW5peF9uYW5vcxgDIAEoAxIYChBhZnRlcl91bml4X25hbm9zGAQgASgDEikKCHN0YXR1c2VzGAUgAygOMhcud2FyZGVvbi52MS5BbGVydFN0YXR1cxINCgVvd25lchgGIAEoCSJgChVMaXN0SW5jaWRlbnRzUmVzcG9uc2USJwoJaW5jaWRlbnRzGAEgAygLMhQud2FyZGVvbi52MS5JbmNpZGVudBIeChZuZXh0X2JlZm9yZV91bml4X25hbm9zGAIgASgDIiAKEkdldEluY2lkZW50UmVxdWVzdBIKCgJpZBgBIAEoBCJFCg1JbmNpZGVudEVudHJ5EiQKBWVudHJ5GAEgASgLMhUud2FyZGVvbi52MS5Xb3JrRW50cnkSDgoGYWxlcnRzGAIgAygEIowBChNHZXRJbmNpZGVudFJlc3BvbnNlEiYKCGluY2lkZW50GAEgASgLMhQud2FyZGVvbi52MS5JbmNpZGVudBIhCgZhbGVydHMYAiADKAsyES53YXJkZW9uLnYxLkFsZXJ0EioKB2hpc3RvcnkYAyADKAsyGS53YXJkZW9uLnYxLkluY2lkZW50RW50cnkiQAoRTW92ZUFsZXJ0c1JlcXVlc3QSCwoDaWRzGAEgAygEEhAKCGluY2lkZW50GAIgASgEEgwKBG5vbmUYAyABKAgiPAoSTW92ZUFsZXJ0c1Jlc3BvbnNlEiYKCGluY2lkZW50GAEgASgLMhQud2FyZGVvbi52MS5JbmNpZGVudCKdAQoTV29ya09uQWxlcnRzUmVxdWVzdBILCgNpZHMYASADKAQSJwoGc3RhdHVzGAIgASgOMhcud2FyZGVvbi52MS5BbGVydFN0YXR1cxIkCgd2ZXJkaWN0GAMgASgOMhMud2FyZGVvbi52MS5WZXJkaWN0EhIKBW93bmVyGAQgASgJSACIAQESDAoEbm90ZRgFIAEoCUIICgZfb3duZXIiNgoUV29ya09uQWxlcnRzUmVzcG9uc2USHgoEd29yaxgBIAMoCzIQLndhcmRlb24udjEuV29yayITChFMaXN0T3duZXJzUmVxdWVzdCIjChJMaXN0T3duZXJzUmVzcG9uc2USDQoFbmFtZXMYASADKAkiuwIKBFJ1bGUSCgoCaWQYASABKAkSDQoFdGl0bGUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSJgoIc2V2ZXJpdHkYBCABKA4yFC53YXJkZW9uLnYxLlNldmVyaXR5EgwKBHRhZ3MYBSADKAkSFwoPZmFsc2VfcG9zaXRpdmVzGAYgAygJEg4KBm9yaWdpbhgHIAEoCRIkCgVzdGF0ZRgIIAEoDjIVLndhcmRlb24udjEuUnVsZVN0YXRlEg4KBnJlYXNvbhgJIAEoCRIUCgxhdHRhY2tfdGVzdHMYCiABKA0SFAoMYmVuaWduX3Rlc3RzGAsgASgNEhMKC2NvcnJlbGF0aW9uGAwgASgIEg4KBnJhaXNlcxgNIAEoCBILCgNvd24YDiABKAgSEAoIcmVwbGFjZXMYDyABKAkiLgoSR2V0Q292ZXJhZ2VSZXF1ZXN0EhgKEGFmdGVyX3VuaXhfbmFub3MYASABKAMihwEKCVRlY2huaXF1ZRIKCgJpZBgBIAEoCRIPCgdydW5uaW5nGAIgASgNEgwKBGlkbGUYAyABKA0SDgoGYWxlcnRzGAQgASgNEiYKCHNldmVyaXR5GAUgASgOMhQud2FyZGVvbi52MS5TZXZlcml0eRIXCg9sYXN0X3VuaXhfbmFub3MYBiABKAMiWgoTR2V0Q292ZXJhZ2VSZXNwb25zZRIpCgp0ZWNobmlxdWVzGAEgAygLMhUud2FyZGVvbi52MS5UZWNobmlxdWUSGAoQYWZ0ZXJfdW5peF9uYW5vcxgCIAEoAyJBChBMaXN0UnVsZXNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBm9mZnNldBgCIAEoDRIOCgZmaWx0ZXIYAyABKAkiVwoRTGlzdFJ1bGVzUmVzcG9uc2USEgoKdW5yZWFkYWJsZRgDIAEoDRIfCgVydWxlcxgBIAMoCzIQLndhcmRlb24udjEuUnVsZRINCgV0b3RhbBgCIAEoDSp4CgtBbGVydFN0YXR1cxIcChhBTEVSVF9TVEFUVVNfVU5TUEVDSUZJRUQQABIUChBBTEVSVF9TVEFUVVNfTkVXEAESHAoYQUxFUlRfU1RBVFVTX0lOX1BST0dSRVNTEAISFwoTQUxFUlRfU1RBVFVTX0NMT1NFRBADKmYKB1ZlcmRpY3QSFwoTVkVSRElDVF9VTlNQRUNJRklFRBAAEhMKD1ZFUkRJQ1RfSEFORExFRBABEhQKEFZFUkRJQ1RfRVhQRUNURUQQAhIXChNWRVJESUNUX0ZBTFNFX0FMQVJNEAMqagoJUnVsZVN0YXRlEhoKFlJVTEVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJSVUxFX1NUQVRFX1JVTk5JTkcQARISCg5SVUxFX1NUQVRFX09GRhACEhUKEVJVTEVfU1RBVEVfRkFJTEVEEAMy0wUKEERldGVjdGlvblNlcnZpY2USSwoKTGlzdEFsZXJ0cxIdLndhcmRlb24udjEuTGlzdEFsZXJ0c1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RBbGVydHNSZXNwb25zZRJFCghHZXRBbGVydBIbLndhcmRlb24udjEuR2V0QWxlcnRSZXF1ZXN0Ghwud2FyZGVvbi52MS5HZXRBbGVydFJlc3BvbnNlElEKDFdvcmtPbkFsZXJ0cxIfLndhcmRlb24udjEuV29ya09uQWxlcnRzUmVxdWVzdBogLndhcmRlb24udjEuV29ya09uQWxlcnRzUmVzcG9uc2USVAoNTGlzdEluY2lkZW50cxIgLndhcmRlb24udjEuTGlzdEluY2lkZW50c1JlcXVlc3QaIS53YXJkZW9uLnYxLkxpc3RJbmNpZGVudHNSZXNwb25zZRJOCgtHZXRJbmNpZGVudBIeLndhcmRlb24udjEuR2V0SW5jaWRlbnRSZXF1ZXN0Gh8ud2FyZGVvbi52MS5HZXRJbmNpZGVudFJlc3BvbnNlEksKCk1vdmVBbGVydHMSHS53YXJkZW9uLnYxLk1vdmVBbGVydHNSZXF1ZXN0Gh4ud2FyZGVvbi52MS5Nb3ZlQWxlcnRzUmVzcG9uc2USSwoKTGlzdE93bmVycxIdLndhcmRlb24udjEuTGlzdE93bmVyc1JlcXVlc3QaHi53YXJkZW9uLnYxLkxpc3RPd25lcnNSZXNwb25zZRJICglMaXN0UnVsZXMSHC53YXJkZW9uLnYxLkxpc3RSdWxlc1JlcXVlc3QaHS53YXJkZW9uLnYxLkxpc3RSdWxlc1Jlc3BvbnNlEk4KC0dldENvdmVyYWdlEh4ud2FyZGVvbi52MS5HZXRDb3ZlcmFnZVJlcXVlc3QaHy53YXJkZW9uLnYxLkdldENvdmVyYWdlUmVzcG9uc2ViBnByb3RvMw", [file_wardeon_v1_ingest]);
 
 /**
  * A rule that matched, once or many times, about one thing: one address,
@@ -357,6 +357,14 @@ export type ListAlertsRequest = Message<"wardeon.v1.ListAlertsRequest"> & {
    * @generated from field: string owner = 6;
    */
   owner: string;
+
+  /**
+   * Only alerts of rules that name this technique of ATT&CK or a part of it,
+   * such as T1110, by the id it has now or had before; all when empty.
+   *
+   * @generated from field: string technique = 7;
+   */
+  technique: string;
 };
 
 /**
@@ -899,7 +907,7 @@ export type Rule = Message<"wardeon.v1.Rule"> & {
   falsePositives: string[];
 
   /**
-   * The file it came from, or "built in".
+   * The file it came from, "built in" or "the console".
    *
    * @generated from field: string origin = 7;
    */
@@ -941,6 +949,20 @@ export type Rule = Message<"wardeon.v1.Rule"> & {
    * @generated from field: bool raises = 13;
    */
   raises: boolean;
+
+  /**
+   * Whether it was written in the console.
+   *
+   * @generated from field: bool own = 14;
+   */
+  own: boolean;
+
+  /**
+   * Where the rule is from that it took the place of; empty if there is none.
+   *
+   * @generated from field: string replaces = 15;
+   */
+  replaces: string;
 };
 
 /**
@@ -949,6 +971,103 @@ export type Rule = Message<"wardeon.v1.Rule"> & {
  */
 export const RuleSchema: GenMessage<Rule> = /*@__PURE__*/
   messageDesc(file_wardeon_v1_detection, 21);
+
+/**
+ * @generated from message wardeon.v1.GetCoverageRequest
+ */
+export type GetCoverageRequest = Message<"wardeon.v1.GetCoverageRequest"> & {
+  /**
+   * Only alerts active after this; all when 0.
+   *
+   * @generated from field: int64 after_unix_nanos = 1;
+   */
+  afterUnixNanos: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.GetCoverageRequest.
+ * Use `create(GetCoverageRequestSchema)` to create a new message.
+ */
+export const GetCoverageRequestSchema: GenMessage<GetCoverageRequest> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 22);
+
+/**
+ * A technique such as T1110, or a part of one such as T1110.001. A technique
+ * counts what names a part of it too. Rules may name one by the id it had
+ * before ATT&CK 19; it counts as the one it is now.
+ *
+ * @generated from message wardeon.v1.Technique
+ */
+export type Technique = Message<"wardeon.v1.Technique"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * How many rules name it: those that run, and those that are off or failed.
+   *
+   * @generated from field: uint32 running = 2;
+   */
+  running: number;
+
+  /**
+   * @generated from field: uint32 idle = 3;
+   */
+  idle: number;
+
+  /**
+   * The alerts of rules that name it, those closed as false alarms left out,
+   * the most severe of them and when the latest was last active.
+   *
+   * @generated from field: uint32 alerts = 4;
+   */
+  alerts: number;
+
+  /**
+   * @generated from field: wardeon.v1.Severity severity = 5;
+   */
+  severity: Severity;
+
+  /**
+   * @generated from field: int64 last_unix_nanos = 6;
+   */
+  lastUnixNanos: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.Technique.
+ * Use `create(TechniqueSchema)` to create a new message.
+ */
+export const TechniqueSchema: GenMessage<Technique> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 23);
+
+/**
+ * @generated from message wardeon.v1.GetCoverageResponse
+ */
+export type GetCoverageResponse = Message<"wardeon.v1.GetCoverageResponse"> & {
+  /**
+   * By id. Techniques that no rule names are not among them.
+   *
+   * @generated from field: repeated wardeon.v1.Technique techniques = 1;
+   */
+  techniques: Technique[];
+
+  /**
+   * From when on alerts were counted. Later than what was asked for if there
+   * are too many.
+   *
+   * @generated from field: int64 after_unix_nanos = 2;
+   */
+  afterUnixNanos: bigint;
+};
+
+/**
+ * Describes the message wardeon.v1.GetCoverageResponse.
+ * Use `create(GetCoverageResponseSchema)` to create a new message.
+ */
+export const GetCoverageResponseSchema: GenMessage<GetCoverageResponse> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_detection, 24);
 
 /**
  * @generated from message wardeon.v1.ListRulesRequest
@@ -970,7 +1089,8 @@ export type ListRulesRequest = Message<"wardeon.v1.ListRulesRequest"> & {
 
   /**
    * Only rules with this in their title, id, tags or origin, whatever its
-   * capitals; at most 256 bytes.
+   * capitals; at most 256 bytes. A technique of ATT&CK, such as T1110, finds
+   * those that name it or a part of it.
    *
    * @generated from field: string filter = 3;
    */
@@ -982,12 +1102,19 @@ export type ListRulesRequest = Message<"wardeon.v1.ListRulesRequest"> & {
  * Use `create(ListRulesRequestSchema)` to create a new message.
  */
 export const ListRulesRequestSchema: GenMessage<ListRulesRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 22);
+  messageDesc(file_wardeon_v1_detection, 25);
 
 /**
  * @generated from message wardeon.v1.ListRulesResponse
  */
 export type ListRulesResponse = Message<"wardeon.v1.ListRulesResponse"> & {
+  /**
+   * How many written in the console this version cannot read.
+   *
+   * @generated from field: uint32 unreadable = 3;
+   */
+  unreadable: number;
+
   /**
    * Those that failed first, then in the order they were loaded.
    *
@@ -1008,7 +1135,7 @@ export type ListRulesResponse = Message<"wardeon.v1.ListRulesResponse"> & {
  * Use `create(ListRulesResponseSchema)` to create a new message.
  */
 export const ListRulesResponseSchema: GenMessage<ListRulesResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_detection, 23);
+  messageDesc(file_wardeon_v1_detection, 26);
 
 /**
  * Where people are with an alert.
@@ -1209,6 +1336,17 @@ export const DetectionService: GenService<{
     methodKind: "unary";
     input: typeof ListRulesRequestSchema;
     output: typeof ListRulesResponseSchema;
+  },
+  /**
+   * Which techniques of MITRE ATT&CK the rules look for, and how many alerts
+   * told of each.
+   *
+   * @generated from rpc wardeon.v1.DetectionService.GetCoverage
+   */
+  getCoverage: {
+    methodKind: "unary";
+    input: typeof GetCoverageRequestSchema;
+    output: typeof GetCoverageResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_wardeon_v1_detection, 0);

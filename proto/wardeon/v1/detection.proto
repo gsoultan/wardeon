@@ -30,6 +30,9 @@ service DetectionService {
   rpc ListOwners(ListOwnersRequest) returns (ListOwnersResponse);
   // Every rule the hub knows, those that cannot run included.
   rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+  // Which techniques of MITRE ATT&CK the rules look for, and how many alerts
+  // told of each.
+  rpc GetCoverage(GetCoverageRequest) returns (GetCoverageResponse);
 }
 
 // A rule that matched, once or many times, about one thing: one address,
@@ -145,6 +148,9 @@ message ListAlertsRequest {
   repeated AlertStatus statuses = 5;
   // Only alerts this account looks after; all when empty.
   string owner = 6;
+  // Only alerts of rules that name this technique of ATT&CK or a part of it,
+  // such as T1110, by the id it has now or had before; all when empty.
+  string technique = 7;
 }
 
 message ListAlertsResponse {
@@ -299,7 +305,7 @@ message Rule {
   Severity severity = 4;
   repeated string tags = 5;
   repeated string false_positives = 6;
-  // The file it came from, or "built in".
+  // The file it came from, "built in" or "the console".
   string origin = 7;
   RuleState state = 8;
   string reason = 9;
@@ -311,6 +317,38 @@ message Rule {
   bool correlation = 12;
   // Whether a match raises an alert, rather than only feeding other rules.
   bool raises = 13;
+  // Whether it was written in the console.
+  bool own = 14;
+  // Where the rule is from that it took the place of; empty if there is none.
+  string replaces = 15;
+}
+
+message GetCoverageRequest {
+  // Only alerts active after this; all when 0.
+  int64 after_unix_nanos = 1;
+}
+
+// A technique such as T1110, or a part of one such as T1110.001. A technique
+// counts what names a part of it too. Rules may name one by the id it had
+// before ATT&CK 19; it counts as the one it is now.
+message Technique {
+  string id = 1;
+  // How many rules name it: those that run, and those that are off or failed.
+  uint32 running = 2;
+  uint32 idle = 3;
+  // The alerts of rules that name it, those closed as false alarms left out,
+  // the most severe of them and when the latest was last active.
+  uint32 alerts = 4;
+  Severity severity = 5;
+  int64 last_unix_nanos = 6;
+}
+
+message GetCoverageResponse {
+  // By id. Techniques that no rule names are not among them.
+  repeated Technique techniques = 1;
+  // From when on alerts were counted. Later than what was asked for if there
+  // are too many.
+  int64 after_unix_nanos = 2;
 }
 
 message ListRulesRequest {
@@ -319,11 +357,14 @@ message ListRulesRequest {
   // How many to leave out first.
   uint32 offset = 2;
   // Only rules with this in their title, id, tags or origin, whatever its
-  // capitals; at most 256 bytes.
+  // capitals; at most 256 bytes. A technique of ATT&CK, such as T1110, finds
+  // those that name it or a part of it.
   string filter = 3;
 }
 
 message ListRulesResponse {
+  // How many written in the console this version cannot read.
+  uint32 unreadable = 3;
   // Those that failed first, then in the order they were loaded.
   repeated Rule rules = 1;
   // How many there are with the filter, on every page.

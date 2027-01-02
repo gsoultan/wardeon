@@ -165,7 +165,7 @@ fn typed<'v>(value: &'v str, text: &mut String) -> Value<'v> {
 }
 
 /// A row as the console reads it, its fields by name.
-fn event(row: &Row<'_>) -> pb::Event {
+pub fn event(row: &Row<'_>) -> pb::Event {
     let mut e = pb::Event {
         time_unix_nanos: i64::try_from(row.ts).unwrap_or(i64::MAX),
         source: String::from_utf8_lossy(row.source).into_owned(),
@@ -191,6 +191,35 @@ fn event(row: &Row<'_>) -> pb::Event {
     }
     e.fields.sort_by(|a, b| a.name.cmp(&b.name));
     e
+}
+
+/// The number of the event in `row`.
+pub fn number_of(row: &Row<'_>) -> u64 {
+    match row.fields.get(ID) {
+        Some(Value::Int(n)) => u64::try_from(n).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Makes `e` the event in `row` again, as the rules saw it.
+pub fn refill(e: &mut Event, row: &Row<'_>) {
+    let text = String::from_utf8_lossy;
+    let time = i64::try_from(row.ts).unwrap_or(i64::MAX);
+    e.reset(time, &text(row.source));
+    e.set_severity(Severity::from_number(u64::from(row.severity)));
+    e.set_message(&text(row.body));
+    for (name, value) in row.fields.iter() {
+        let name = text(name);
+        if name.starts_with(OWN) {
+            continue;
+        }
+        match value {
+            Value::Int(n) => e.push_field(&name, &n.to_string()),
+            Value::Float(n) => e.push_field(&name, &n.to_string()),
+            Value::Bool(b) => e.push_field(&name, &b.to_string()),
+            Value::Str(s) => e.push_field(&name, &text(s)),
+        };
+    }
 }
 
 /// A severity in the API's type.

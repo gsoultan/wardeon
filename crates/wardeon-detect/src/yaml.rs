@@ -11,6 +11,7 @@
 //! guess, because a rule read wrongly is a rule that silently misses.
 
 use std::fmt;
+use std::ops::Range;
 
 /// The deepest nesting a document may have.
 const MAX_DEPTH: u32 = 16;
@@ -88,13 +89,28 @@ fn err<T>(line: u32, what: impl Into<String>) -> Res<T> {
 /// # Errors
 /// If the text uses YAML this parser does not read, or is malformed.
 pub fn parse(text: &str) -> Res<Vec<Node>> {
+    Ok(parse_at(text)?.into_iter().map(|(n, _)| n).collect())
+}
+
+/// The same, each with where it is in `text`, comments before it included.
+pub fn parse_at(text: &str) -> Res<Vec<(Node, Range<usize>)>> {
     let mut docs = Vec::new();
     let mut lines: Vec<Line<'_>> = Vec::new();
     let mut nodes = 0;
+    let whole = text;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    for (no, raw) in (1u32..).zip(text.lines()) {
+    let mut at = whole.len() - text.len();
+    let mut from = at;
+    for (no, line) in (1u32..).zip(text.split_inclusive('\n')) {
+        let raw = line.strip_suffix('\n').unwrap_or(line);
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let begins = at;
+        at += line.len();
         if raw == "---" || raw == "..." || raw.starts_with("--- ") {
-            finish(&mut lines, &mut nodes, &mut docs)?;
+            if let Some(node) = finish(&mut lines, &mut nodes)? {
+                docs.push((node, from..begins));
+            }
+            from = at;
             if let Some(rest) = raw.strip_prefix("--- ")
                 && !rest.trim_start().is_empty()
                 && !rest.trim_start().starts_with('#')
@@ -111,26 +127,29 @@ pub fn parse(text: &str) -> Res<Vec<Node>> {
             raw,
         });
     }
-    finish(&mut lines, &mut nodes, &mut docs)?;
+    if let Some(node) = finish(&mut lines, &mut nodes)? {
+        docs.push((node, from..at));
+    }
     Ok(docs)
 }
 
 /// Parses the lines gathered for one document, if they hold anything.
-fn finish(lines: &mut Vec<Line<'_>>, nodes: &mut u32, docs: &mut Vec<Node>) -> Res<()> {
+fn finish(lines: &mut Vec<Line<'_>>, nodes: &mut u32) -> Res<Option<Node>> {
     let mut p = Parser {
         lines: std::mem::take(lines),
         at: 0,
         nodes: *nodes,
     };
-    if let Some(first) = p.peek()? {
-        let node = p.node(first.indent, 0)?;
-        if let Some(extra) = p.peek()? {
-            return err(extra.no, "this line does not belong to the value above it");
-        }
-        docs.push(node);
+    let Some(first) = p.peek()? else {
+        *nodes = p.nodes;
+        return Ok(None);
+    };
+    let node = p.node(first.indent, 0)?;
+    if let Some(extra) = p.peek()? {
+        return err(extra.no, "this line does not belong to the value above it");
     }
     *nodes = p.nodes;
-    Ok(())
+    Ok(Some(node))
 }
 
 #[derive(Clone, Copy)]

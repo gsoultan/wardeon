@@ -25,21 +25,23 @@ use crate::exceptions;
 use crate::incidents::{self, To, Unmoved};
 use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
-    AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetIncidentRequest,
-    GetIncidentResponse, GetStatusRequest, GetStatusResponse, HubService, ListAlertsRequest,
-    ListAlertsResponse, ListIncidentsRequest, ListIncidentsResponse, ListOwnersRequest,
-    ListOwnersResponse, ListRulesRequest, ListRulesResponse, MoveAlertsRequest, MoveAlertsResponse,
-    Rule, RuleState, SearchEventsRequest, SearchEventsResponse, Verdict, WorkOnAlertsRequest,
-    WorkOnAlertsResponse,
+    AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetCoverageRequest,
+    GetCoverageResponse, GetIncidentRequest, GetIncidentResponse, GetStatusRequest,
+    GetStatusResponse, HubService, ListAlertsRequest, ListAlertsResponse, ListIncidentsRequest,
+    ListIncidentsResponse, ListOwnersRequest, ListOwnersResponse, ListRulesRequest,
+    ListRulesResponse, MoveAlertsRequest, MoveAlertsResponse, Rule, RuleState, SearchEventsRequest,
+    SearchEventsResponse, Verdict, WorkOnAlertsRequest, WorkOnAlertsResponse,
 };
+use crate::rules;
 use crate::state::{Shared, now};
+use crate::techniques;
 
 /// Reads of the stores at once, across all clients.
 const MAX_READS: usize = 4;
 /// The longest filter for the list of rules.
 const MAX_FILTER_BYTES: usize = 256;
 /// How long one search looks before it returns what it has.
-const SEARCH_TIME: Duration = Duration::from_secs(3);
+pub(crate) const SEARCH_TIME: Duration = Duration::from_secs(3);
 
 /// Everything the console asks for: one per core that serves.
 #[derive(Clone)]
@@ -121,7 +123,8 @@ impl HubService for Api {
         let (s, c) = (&self.shared, &self.shared.counts);
         let stored = s.events.stats();
         let problem = s.problem();
-        let infos = s.rules.infos().iter();
+        let rules = s.rules.now();
+        let infos = rules.infos().iter();
         Ok(GetStatusResponse {
             version: wardeon_core::VERSION.to_owned(),
             healthy: problem.is_none(),
@@ -136,7 +139,7 @@ impl HubService for Api {
             keep_days: u32::try_from(s.settings.keep.as_secs() / 86_400).unwrap_or(u32::MAX),
             batches_delayed: c.delayed.load(Relaxed),
             problem: problem.unwrap_or_default(),
-            rules_running: count(s.rules.running()),
+            rules_running: count(rules.running()),
             rules_failed: count(
                 infos
                     .filter(|i| matches!(i.state, State::Failed(_)))
@@ -186,6 +189,11 @@ impl DetectionService for Api {
                 "a name is at most {MAX_NAME_BYTES} bytes"
             )));
         }
+        if !req.technique.is_empty() && !techniques::is(&req.technique) {
+            return Err(Status::invalid_argument(
+                "a technique of ATT&CK is written as T1110 or T1110.001",
+            ));
+        }
         let q = List {
             limit: limit(req.limit, 50, 200),
             min_severity: req.min_severity,
@@ -195,6 +203,7 @@ impl DetectionService for Api {
                 statuses: req.statuses,
                 owner: req.owner,
             },
+            technique: req.technique,
         };
         self.read(move |s| {
             alerts::list(&s.worked, &s.open, &s.alerts, &q).map_err(SearchError::Store)
@@ -225,7 +234,7 @@ impl DetectionService for Api {
             };
             let exception_fields = alert
                 .as_ref()
-                .map(|a| exceptions::fields(&s.rules, a, &events));
+                .map(|a| exceptions::fields(&s.rules.now(), a, &events));
             let incident = incidents::lock(&s.incidents).of(req.id, &work::read(&s.worked));
             Ok(GetAlertResponse {
                 incident,
@@ -312,6 +321,7 @@ impl DetectionService for Api {
                 statuses: req.statuses,
                 owner: req.owner,
             },
+            technique: String::new(),
         };
         self.read(move |s| {
             let worked = work::read(&s.worked);
@@ -423,6 +433,20 @@ impl DetectionService for Api {
         })
     }
 
+    async fn get_coverage(
+        &self,
+        _ctx: Context<'_>,
+        req: GetCoverageRequest,
+    ) -> Result<GetCoverageResponse, Status> {
+        let after = req.after_unix_nanos.max(0);
+        self.read(move |s| {
+            let deadline = Instant::now() + SEARCH_TIME;
+            techniques::coverage(s.rules.now().infos(), &s.worked, &s.alerts, after, deadline)
+                .map_err(SearchError::Store)
+        })
+        .await
+    }
+
     async fn list_rules(
         &self,
         _ctx: Context<'_>,
@@ -437,11 +461,15 @@ impl DetectionService for Api {
         let most = limit(req.limit, 100, 500);
         self.read(move |s| {
             let failed = |i: &&Info| matches!(i.state, State::Failed(_));
-            let infos = s.rules.infos();
+            let rules = s.rules.now();
+            let infos = rules.infos();
             let all = infos.iter().filter(failed);
             let all = all.chain(infos.iter().filter(|i| !failed(i)));
             let filter = req.filter.to_lowercase();
-            let mut res = ListRulesResponse::default();
+            let mut res = ListRulesResponse {
+                unreadable: count(s.rules.unread()),
+                ..ListRulesResponse::default()
+            };
             for i in all.filter(|i| has(i, &filter)) {
                 let n = usize::try_from(res.total).unwrap_or(usize::MAX);
                 if n >= offset && res.rules.len() < most {
@@ -504,6 +532,9 @@ fn said(req: &WorkOnAlertsRequest, by: &str) -> String {
 
 /// Whether `text`, in lower case, is in what a person knows a rule by.
 fn has(i: &Info, text: &str) -> bool {
+    if techniques::is(text) {
+        return techniques::names(&i.tags, text);
+    }
     let tags = i.tags.iter().map(String::as_str);
     [i.title.as_str(), &i.id, &i.origin]
         .into_iter()
@@ -511,7 +542,7 @@ fn has(i: &Info, text: &str) -> bool {
         .any(|s| s.to_lowercase().contains(text))
 }
 
-fn rule(i: &Info) -> Rule {
+pub(crate) fn rule(i: &Info) -> Rule {
     let (state, reason) = match &i.state {
         State::Running => (RuleState::Running, ""),
         State::Off => (RuleState::Off, ""),
@@ -531,5 +562,7 @@ fn rule(i: &Info) -> Rule {
         benign_tests: count(i.benign_tests),
         correlation: i.correlation,
         raises: i.raises,
+        own: i.origin == rules::ORIGIN,
+        replaces: i.replaced.clone().unwrap_or_default(),
     }
 }
