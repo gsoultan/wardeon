@@ -121,6 +121,17 @@ impl State {
         }
     }
 
+    /// The file at `path` is not followed any more.
+    pub fn forget(&mut self, path: &Path) {
+        self.files.retain(|(p, _)| p != path);
+    }
+
+    /// The files below `folder` there are positions of.
+    pub fn below(&self, folder: &Path) -> Vec<PathBuf> {
+        let all = self.files.iter().map(|(p, _)| p);
+        all.filter(|p| p.starts_with(folder)).cloned().collect()
+    }
+
     /// Writes the positions of what the hub has taken. Says whether that is
     /// done, or to be tried again.
     pub fn save(&mut self) -> bool {

@@ -9,6 +9,7 @@ use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use wardeon_agent::container_logs::Names;
 use wardeon_agent::integrity::Scope;
 use wardeon_agent::registry::{self, Pattern, USUAL};
 use wardeon_agent::respond::Allowed;
@@ -47,6 +48,8 @@ pub struct Config {
     /// Which of `files` is the log of Linux's audit, and what not to send of
     /// it.
     pub audit: Option<Audit>,
+    /// The containers of Docker whose logs to read, and where they are.
+    pub containers: Option<(PathBuf, Names)>,
     /// The logs of Windows to read.
     pub logs: Vec<Log>,
     pub start: Start,
@@ -121,6 +124,18 @@ fn audit(journald: bool, get: &impl Fn(&str) -> Option<String>) -> io::Result<Op
         return Err(bad(SKIP, why));
     }
     Ok(Some(Audit { path, skip }))
+}
+
+/// The containers whose logs to read.
+fn containers(get: &impl Fn(&str) -> Option<String>) -> io::Result<Option<(PathBuf, Names)>> {
+    const LOGS: &str = "WARDEON_AGENT_CONTAINER_LOGS";
+    const FOLDER: &str = "WARDEON_AGENT_CONTAINER_FOLDER";
+    let usual = system::CONTAINERS.into();
+    let [folder] = paths(FOLDER, usual, 1, get)?
+        .try_into()
+        .map_err(|_| bad(FOLDER, "must be an absolute path".into()))?;
+    let names = Names::read(get(LOGS).as_deref()).map_err(|why| bad(LOGS, why))?;
+    Ok(names.map(|n| (folder, n)))
 }
 
 /// Most paths to check or to skip.
@@ -353,6 +368,7 @@ impl Config {
         {
             files.push(a.path.clone());
         }
+        let containers = containers(&get)?;
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
             None | Some("" | "end") => Start::End,
             Some("beginning") => Start::Beginning,
@@ -390,6 +406,7 @@ impl Config {
             files,
             journald,
             audit,
+            containers,
             logs: logs(&get)?,
             start,
             max_line,

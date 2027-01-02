@@ -239,7 +239,20 @@ fields of ECS are kept as they are. Every other field can be searched for by its
 own name. If the message is a line that Wardeon knows, such as one of a web
 server, it is read as that.
 
-Containers of Docker send their output themselves, each under its name:
+The agent reads what the containers of Docker write, if it is told to. In
+`/etc/wardeon/agent.env`, `on` for all of them or some by name:
+
+    WARDEON_AGENT_CONTAINER_LOGS=shop,web-*
+
+Each is found within two seconds after it starts, and is read from its first
+line. Only one that Docker removes again before that is missed. Its events carry its name, and what a web server in it
+writes is read as that of any other. It is off until you turn it on, because
+containers can write a lot and the hub keeps events as long as they fit. This
+reads the files that Docker keeps by itself (its log drivers `json-file` and,
+with the journal, `journald`), not those of the driver `local`.
+
+Containers can also send their output themselves, which needs no agent, each
+under its name:
 
     docker run --log-driver=splunk --log-opt splunk-url=https://siem.example.com \
       --log-opt splunk-token=KEY --log-opt tag={{.Name}} ...
@@ -719,6 +732,8 @@ through it count for all its clients together.
 | `WARDEON_AGENT_AUDIT` | `on`, on Linux | Whether to send what Linux's audit service writes to `/var/log/audit/audit.log`, or where else that is |
 | `WARDEON_AGENT_AUDIT_SKIP` | what the journal tells too, if that is read, and `NETFILTER_CFG,BPF` | The kinds of its records to leave out, with `*` for all that begin so |
 | `WARDEON_AGENT_CONTAINERS` | `on`, where Docker runs | Whether to tell what Docker does, or where its socket is |
+| `WARDEON_AGENT_CONTAINER_LOGS` | `off` | Whether to send what containers write: `on`, or names with commas between them, where `*` is any text. At most 128 at once |
+| `WARDEON_AGENT_CONTAINER_FOLDER` | `/var/lib/docker/containers` | Where Docker keeps its containers. On Windows `C:\ProgramData\docker\containers` |
 | `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |

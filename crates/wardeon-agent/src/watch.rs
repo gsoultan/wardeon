@@ -76,6 +76,39 @@ impl Watch {
         watch
     }
 
+    /// Watches `path` too, which is ready to be read. Gives its number, which
+    /// may be one that was [removed](Self::remove).
+    pub fn add(&mut self, path: PathBuf) -> usize {
+        let new = Watched {
+            path,
+            file: None,
+            folder: None,
+            ready: true,
+            replaced: true,
+        };
+        let free = self
+            .files
+            .iter()
+            .position(|f| f.path.as_os_str().is_empty());
+        let at = free.unwrap_or(self.files.len());
+        match self.files.get_mut(at) {
+            Some(slot) => *slot = new,
+            None => self.files.push(new),
+        }
+        self.settle();
+        at
+    }
+
+    /// Forgets file `i`. The others keep their numbers.
+    pub fn remove(&mut self, i: usize) {
+        let Some(f) = self.files.get_mut(i) else {
+            return;
+        };
+        let before = [f.folder.take(), f.file.take()];
+        (f.path, f.ready, f.replaced) = (PathBuf::new(), false, false);
+        self.release(before);
+    }
+
     /// Why some files cannot be watched, such as too many watches on this
     /// host. They must be looked at instead: see [`mark_all`](Self::mark_all).
     pub fn refused(&self) -> Option<io::ErrorKind> {
@@ -99,7 +132,11 @@ impl Watch {
 
     /// Every file may have something to read.
     pub fn mark_all(&mut self) {
-        for f in &mut self.files {
+        for f in self
+            .files
+            .iter_mut()
+            .filter(|f| !f.path.as_os_str().is_empty())
+        {
             f.ready = true;
         }
     }
@@ -111,7 +148,11 @@ impl Watch {
 
     /// Marks every file, and watches what is at each path now.
     pub fn look(&mut self) {
-        for f in &mut self.files {
+        for f in self
+            .files
+            .iter_mut()
+            .filter(|f| !f.path.as_os_str().is_empty())
+        {
             f.replaced = true;
         }
         if self.watcher.is_some() {
@@ -166,12 +207,18 @@ impl Watch {
             }
             let before = [f.folder, f.file];
             (f.folder, f.file) = (folder.ok().flatten(), file.ok());
-            for old in before.into_iter().flatten() {
-                let used = |f: &Watched| f.file == Some(old) || f.folder == Some(old);
-                if !self.files.iter().any(used) {
-                    // Fails if the file is gone, and its watch with it.
-                    let _ = w.remove(old);
-                }
+            self.release(before);
+        }
+    }
+
+    /// Gives up those of the watches `before` that nobody uses any more.
+    fn release(&mut self, before: [Option<WatchId>; 2]) {
+        let Some(w) = &mut self.watcher else { return };
+        for old in before.into_iter().flatten() {
+            let used = |f: &Watched| f.file == Some(old) || f.folder == Some(old);
+            if !self.files.iter().any(used) {
+                // Fails if the file is gone, and its watch with it.
+                let _ = w.remove(old);
             }
         }
     }
@@ -180,7 +227,7 @@ impl Watch {
 /// Marks the files `c` is about.
 fn note(files: &mut [Watched], c: &Change<'_>) {
     let missed = c.what().has(Changes::MISSED);
-    for f in files {
+    for f in files.iter_mut().filter(|f| !f.path.as_os_str().is_empty()) {
         if missed {
             f.replaced = true;
             continue;
@@ -213,12 +260,26 @@ async fn now<F: Future>(f: F) -> Option<F::Output> {
     .await
 }
 
-#[cfg(all(test, windows))]
-mod tests {
+#[cfg(test)]
+mod everywhere {
     use super::*;
+
+    #[test]
+    fn the_place_of_a_file_that_is_forgotten_is_for_the_next() {
+        let none = |n: &str| std::env::temp_dir().join("wardeon-none").join(n);
+        let mut w = Watch::new(&[none("a")]);
+        assert_eq!((w.add(none("b")), w.add(none("c"))), (1, 2));
+        w.remove(1);
+        w.mark_all();
+        w.look();
+        assert!(w.take(0) && !w.take(1) && w.take(2));
+        assert_eq!((w.add(none("d")), w.add(none("e"))), (1, 3));
+        assert!(w.take(1) && !w.take(2) && w.take(3));
+    }
 
     /// Windows says that a file was written to once whoever does that closes
     /// it, and nobody closes a log.
+    #[cfg(windows)]
     #[test]
     fn files_are_looked_at_and_nothing_is_if_there_are_none() {
         let mut w = Watch::new(&["C:\\a.log".into()]);

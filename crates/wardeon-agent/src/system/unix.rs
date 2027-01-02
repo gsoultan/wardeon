@@ -166,6 +166,9 @@ pub const EVENT_SKIP: &str = "";
 /// Where the audit service writes.
 pub const AUDIT_LOG: &str = "/var/log/audit/audit.log";
 
+/// Where Docker keeps its containers.
+pub const CONTAINERS: &str = "/var/lib/docker/containers";
+
 /// Reads them.
 ///
 /// # Errors

@@ -36,6 +36,15 @@ const FIELDS: [(&[u8], &str); 6] = [
     (b"_TRANSPORT", "log.syslog.transport"),
 ];
 
+/// What Docker says of a container whose output it writes to the journal, if
+/// it is told to. Anybody may say the same, and is believed if it is Docker.
+const CONTAINER: [(&[u8], &str); 3] = [
+    (b"CONTAINER_NAME", ecs::CONTAINER_NAME),
+    (b"CONTAINER_ID_FULL", ecs::CONTAINER_ID),
+    (b"IMAGE_NAME", ecs::CONTAINER_IMAGE),
+];
+const DOCKERD_UNIT: &str = "docker.service";
+
 /// What the helper that asks Docker calls itself, and its unit. Anybody may
 /// write to the journal under the first. The second is from the journal.
 const DOCKER: &str = "wardeon-docker";
@@ -104,6 +113,8 @@ impl<R: BufRead> Reader<R> {
                     && self.event.field("systemd.unit") == Some(DOCKER_UNIT)
                 {
                     self.docker();
+                } else if CONTAINER.iter().any(|(_, n)| self.event.field(n).is_some()) {
+                    self.container();
                 }
                 return Ok(Some((&self.event, &self.cursor)));
             }
@@ -124,6 +135,28 @@ impl<R: BufRead> Reader<R> {
                 }
                 None => self.binary_field()?,
             }
+        }
+    }
+
+    /// Makes the entry what a container wrote, and not Docker.
+    fn container(&mut self) {
+        let Reader { event, kept, .. } = self;
+        kept.clear();
+        if event.field("systemd.unit") == Some(DOCKERD_UNIT) {
+            kept.push_str(event.field(ecs::CONTAINER_NAME).unwrap_or(""));
+        }
+        let (own, name): (&[_], _) = if kept.is_empty() {
+            (&CONTAINER, None)
+        } else {
+            (&FIELDS, Some(kept))
+        };
+        for (_, field) in own {
+            if *field != ecs::HOST_NAME {
+                event.remove_field(field);
+            }
+        }
+        if let Some(name) = name {
+            event.set_source(source::allowed(name));
         }
     }
 
@@ -286,7 +319,7 @@ fn apply(
             _ => Severity::Info,
         }),
         _ => {
-            if let Some((_, ecs_name)) = FIELDS.iter().find(|(n, _)| *n == name) {
+            if let Some((_, ecs_name)) = FIELDS.iter().chain(&CONTAINER).find(|(n, _)| *n == name) {
                 event.push_field(ecs_name, text);
             }
         }
@@ -408,6 +441,34 @@ mod tests {
             assert_eq!(e.source(), "wardeon-docker");
             assert_eq!(e.field("event.action"), None);
         }
+    }
+
+    /// With its `journald` log driver Docker writes for the container.
+    #[test]
+    fn what_a_container_writes_to_the_journal_is_its_own() {
+        let of = |unit: &str| {
+            let text = format!(
+                "__CURSOR=c1\n__REALTIME_TIMESTAMP=5\n_HOSTNAME=web-01\n_UID=0\n_PID=9\n\
+                 CONTAINER_ID_FULL=7db2\nCONTAINER_NAME=shop\nIMAGE_NAME=shop:4\n\
+                 SYSLOG_IDENTIFIER=7db214202aee\n_SYSTEMD_UNIT={unit}\nMESSAGE=hi\n\n"
+            );
+            let mut r = Reader::new(text.as_bytes(), 4096, Limits::DEFAULT);
+            r.next_entry().ok().flatten().map(|(e, _)| e.clone())
+        };
+        let e = of("docker.service").unwrap_or_else(|| panic!());
+        assert_eq!((e.source(), e.message()), ("shop", "hi"));
+        let want = [
+            ("host.name", "web-01"),
+            ("container.id", "7db2"),
+            ("container.name", "shop"),
+            ("container.image.name", "shop:4"),
+        ];
+        assert_eq!(e.fields().collect::<Vec<_>>(), want);
+        // Anybody else is no container for saying so.
+        let e = of("user@1000.service").unwrap_or_else(|| panic!());
+        assert_eq!(e.source(), "7db214202aee");
+        assert_eq!(e.field("container.name"), None);
+        assert_eq!(e.field("process.pid"), Some("9"));
     }
 
     /// Whoever gets a byte that is no UTF-8 into what a program logs would
