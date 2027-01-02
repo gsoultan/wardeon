@@ -406,6 +406,40 @@ fn a_playbook_does_not_do_again_what_somebody_undid() {
     );
 }
 
+/// A block undone on the host, or lifted on the gateway, is a decision too: the
+/// playbook would put it back at the next alert.
+#[test]
+fn a_playbook_does_not_do_again_what_was_undone_on_the_host() {
+    let dir = Dir::new();
+    let all = open(&dir);
+    let p = Playbook {
+        id: 7,
+        most_per_hour: 20,
+        ..Playbook::default()
+    };
+    let asked = |f: &Followed| matches!(f, Followed::Asked(_));
+    // In force, until the host lists it no more.
+    let blocked = |target: &str, at: i64, over: i64| {
+        let Followed::Asked(new) = follow(&all, &p, target, 1, at) else {
+            panic!("it was not asked for");
+        };
+        call(&all, &[], &[], at);
+        call(&all, &[(new[0].id, 3600)], &[(new[0].id, "")], at);
+        call(&all, &[], &[], over);
+        assert_eq!(state(&all, new[0].id, over), State::Ended);
+    };
+    let early = NOW + 20 * MINUTE;
+    blocked("203.0.113.1", NOW, early);
+    let against = Followed::Against("somebody on web-01".into());
+    assert_eq!(follow(&all, &p, "203.0.113.1", 2, early + MINUTE), against);
+    assert!(asked(&follow(&all, &p, "203.0.113.1", 2, early + DAY)));
+    // One that was over when it was to be.
+    let at = early + DAY;
+    blocked("203.0.113.2", at, at + 60 * MINUTE);
+    let again = follow(&all, &p, "203.0.113.2", 3, at + 61 * MINUTE);
+    assert!(asked(&again), "{again:?}");
+}
+
 #[test]
 fn playbooks_leave_room_for_people() {
     let dir = Dir::new();
