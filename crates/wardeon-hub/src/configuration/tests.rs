@@ -65,6 +65,7 @@ fn state(c: &Check, lines: &str) -> CheckState {
 /// All is as it should be, as far as a check asks.
 const GOOD: &str = "
     linux.there = yes
+    wardeon.integrity = on
     sshd.there = yes
     sshd.permitrootlogin = no @ /etc/ssh/sshd_config
     sshd.passwordauthentication = no
@@ -130,6 +131,7 @@ const GOOD: &str = "
 /// Each check has something to find here.
 const BAD: &str = "
     linux.there = yes
+    wardeon.integrity = off
     sshd.there = yes
     sshd.permitrootlogin = yes
     sshd.permitemptypasswords = yes : User deploy
@@ -268,7 +270,7 @@ const BAD_WINDOWS: &str = r"
 #[test]
 fn every_check_passes_where_all_is_well_and_fails_where_nothing_is() {
     let all = load(None).unwrap();
-    assert!(all.len() >= 105, "one of them was not read");
+    assert!(all.len() >= 106, "one of them was not read");
     let of = |windows: bool| -> Vec<&Check> {
         let is = |c: &&Check| c.id.starts_with("windows-") == windows;
         all.iter().filter(is).collect()
@@ -740,12 +742,12 @@ fn what_fails_comes_first_and_the_worst_of_it() {
         one: true,
         words: &[],
         state: CheckState::Unspecified,
-        skip: 104,
+        skip: 105,
         most: 500,
         until: Instant::now(),
     };
     let page = hub.all.list(&late).unwrap();
-    assert!(page.partial && page.checks.len() == 1 && page.total == 105);
+    assert!(page.partial && page.checks.len() == 1 && page.total == 106);
 }
 
 #[test]

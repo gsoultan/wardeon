@@ -30,6 +30,16 @@ struct Told {
     processes: Vec<Process>,
     #[proto(8)]
     accounts: Vec<Account>,
+    #[proto(9)]
+    settings: Vec<Setting>,
+}
+
+#[derive(Message, Default, Debug)]
+struct Setting {
+    #[proto(1)]
+    name: String,
+    #[proto(2)]
+    value: String,
 }
 
 #[derive(Message, Default, Debug)]
@@ -174,7 +184,7 @@ pub(super) struct Host(pub(super) PathBuf);
 impl Host {
     /// What looks at it.
     fn agent(&self) -> Look {
-        Look::new(super::Host::new(&self.0))
+        Look::new(super::Host::new(&self.0), true)
     }
 
     pub(super) fn new(name: &str) -> Host {
@@ -760,4 +770,21 @@ fn a_host_that_shows_nothing_is_no_error() {
     assert_eq!(parts(&look(&mut at, false)), [6, 7]);
     std::fs::remove_file(host.0.join("etc/passwd")).unwrap();
     assert!(look(&mut at, true).is_empty());
+}
+
+/// The hub has a check for it, and no other way to know.
+#[test]
+fn it_is_told_whether_files_are_watched() {
+    let host = Host::new("watched");
+    host.with("etc/passwd", PASSWD).with("etc/group", GROUP);
+    for (integrity, value) in [(true, "on"), (false, "off")] {
+        let mut at = Look::new(super::Host::new(&host.0), integrity);
+        let told = look(&mut at, true);
+        let told = told[&(Part::Settings as u8)].settings.iter();
+        let of: Vec<_> = told.filter(|s| s.name == "wardeon.integrity").collect();
+        assert_eq!((of.len(), of[0].value.as_str()), (1, value));
+        // And only once, as long as it stays so.
+        let again = look(&mut at, false);
+        assert!(!again.contains_key(&(Part::Settings as u8)), "{again:?}");
+    }
 }

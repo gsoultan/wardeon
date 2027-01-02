@@ -441,11 +441,13 @@ pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
     let (channel, name) = (channel.clone(), config.name.clone());
     // Beside what else the agent keeps, in a folder nobody else can read.
     let saved = config.state.as_ref().map(|s| s.with_file_name("programs"));
+    let watched = config.integrity.is_some();
     config.inventory.then(|| {
         drop(kinetio::spawn(inventory::run(
             channel,
             name,
             Host::new(saved),
+            watched,
             asked,
         )));
         ask

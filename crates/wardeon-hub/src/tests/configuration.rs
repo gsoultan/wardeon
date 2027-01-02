@@ -22,7 +22,7 @@ const TAKE_BACK: &str = "/wardeon.v1.ConfigurationService/RemoveAcceptedRisk";
 impl Running {
     /// Has the agent of `host` tell these settings: a name, a value and for
     /// whom.
-    fn is_set(&self, host: &str, settings: &[(&str, &str, &str)]) {
+    pub(super) fn is_set(&self, host: &str, settings: &[(&str, &str, &str)]) {
         let system = Inventory {
             system: Some(System::default()),
             ..Inventory::default()
@@ -73,7 +73,7 @@ impl Running {
         res.hosts
     }
 
-    fn accept(&self, check: &str, host: &str, reason: &str) -> Result<u64, String> {
+    pub(super) fn accept(&self, check: &str, host: &str, reason: &str) -> Result<u64, String> {
         let risk = AcceptedRisk {
             check_id: check.into(),
             host: host.into(),

@@ -50,14 +50,20 @@ enum Sent {
 }
 
 /// Tells the hub at the other end of `channel` what is on `host`, which is
-/// called `sender` there, for as long as it runs. The hub asks for all of it
-/// through `asked`.
-pub async fn run(channel: Channel, sender: String, host: Host, mut asked: Receiver<()>) {
+/// called `sender` there and whose files are watched if `integrity` says so, for
+/// as long as it runs. The hub asks for all of it through `asked`.
+pub async fn run(
+    channel: Channel,
+    sender: String,
+    host: Host,
+    integrity: bool,
+    mut asked: Receiver<()>,
+) {
     let to = Hub {
         channel: channel.with_timeout(ARRIVES).send_gzip(true),
         sender,
     };
-    let mut look = Look::new(host);
+    let mut look = Look::new(host, integrity);
     let mut all = true;
     let mut all_at = Instant::now();
     // What could not be sent. Until it can be there is no reason to look.

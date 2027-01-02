@@ -1,0 +1,225 @@
+id: pci-dss
+name: PCI DSS 4.0.1
+about: >-
+  Whoever takes payments by card, or keeps or passes on the data of cards.
+source: https://www.pcisecuritystandards.org
+requirements:
+  - id: "1.3.1"
+    title: What reaches the systems with card data is limited
+    area: Network
+    checks: [protection-firewall, windows-firewall, windows-firewall-blocks]
+    yours: Which networks may reach them, and why.
+  - id: "2.2.2"
+    title: Accounts that come with a system are changed or turned off
+    area: Secure settings
+    checks:
+      - windows-account-guest
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+  - id: "2.2.4"
+    title: Only what is needed runs
+    area: Secure settings
+    checks:
+      - protection-open-servers
+      - kernel-rare-parts
+      - ssh-x11
+      - windows-open-servers
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-llmnr
+      - windows-autorun
+      - windows-controller-printing
+  - id: "2.2.6"
+    title: Systems are set so that they cannot be misused
+    area: Secure settings
+    checks:
+      - kernel-random-addresses
+      - kernel-links
+      - kernel-shared-files
+      - kernel-core-dumps
+      - kernel-messages
+      - kernel-addresses
+      - kernel-bpf
+      - kernel-ptrace
+      - kernel-mitigations
+      - network-redirects
+      - network-source-routes
+      - network-send-redirects
+      - network-forged-addresses
+      - network-syn-flood
+      - network-broadcasts
+  - id: "2.2.7"
+    title: Administration from afar is encrypted
+    area: Secure settings
+    checks:
+      - ssh-weak-crypto
+      - windows-rdp-tls
+      - windows-rdp-sign-in-first
+      - windows-winrm
+      - protection-open-servers
+      - windows-open-servers
+  - id: "5.2.1"
+    title: Something looks for malware on every system that may get it
+    area: Malware
+    checks:
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+  - id: "5.3.5"
+    title: Nobody can turn that off without leave
+    area: Malware
+    checks: [windows-defender-guards-itself]
+    watches: [T1685]
+  - id: "6.3.1"
+    title: Vulnerabilities are found and ranked
+    area: Vulnerabilities
+    proofs: [compared]
+  - id: "6.3.3"
+    title: What closes them is installed, the worst within a month
+    area: Vulnerabilities
+    checks: [protection-updates, windows-updates]
+    proofs: [patched]
+  - id: "6.4.2"
+    title: Attacks on public web pages are found and stopped
+    area: Vulnerabilities
+    watches: [T1190, T1595]
+    yours: That a gateway such as Gateon stands before each of them, and blocks.
+  - id: "7.2.5"
+    title: Accounts of systems and programs have the least rights they need
+    area: Access
+    checks:
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+  - id: "8.2.1"
+    title: Everybody has an account of their own
+    area: Access
+    checks: [account-same-id, account-root-too, windows-account-guest]
+    yours: That nobody shares one.
+  - id: "8.2.8"
+    title: A session left alone is locked after 15 minutes
+    area: Access
+    checks: [windows-screen-lock]
+  - id: "8.3.1"
+    title: Nobody gets in without proving who they are
+    area: Access
+    checks:
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+      - ssh-trusted-hosts
+      - file-trusted-hosts
+      - windows-ntlm-level
+      - windows-anonymous-accounts
+  - id: "8.3.2"
+    title: Passwords and keys cannot be read where they are kept or sent
+    area: Access
+    checks:
+      - account-password-for-all
+      - account-password-kept
+      - file-passwords
+      - windows-lm-hashes
+      - windows-wdigest
+      - windows-lsa-protected
+      - windows-password-in-registry
+      - protection-open-servers
+      - windows-open-servers
+  - id: "8.3.4"
+    title: Wrong passwords lock an account
+    area: Access
+    checks: [password-lockout, ssh-tries, windows-password-lockout]
+    watches: [T1110]
+  - id: "8.3.6"
+    title: A password has at least 12 characters
+    area: Access
+    checks: [password-quality, password-length, windows-password-length]
+  - id: "10.2.1"
+    title: Systems write down what happens on them
+    area: Logs
+    checks:
+      - protection-logs
+      - protection-audit
+      - ssh-log
+      - windows-powershell-recorded
+      - windows-commands-recorded
+    proofs: [heard]
+  - id: "10.2.1.4"
+    title: Failed sign-ins are written down
+    area: Logs
+    checks: [ssh-log]
+    watches: [T1110]
+  - id: "10.2.1.5"
+    title: Changes of accounts and their rights are written down
+    area: Logs
+    watches: [T1136, T1098]
+  - id: "10.2.1.6"
+    title: That logs were stopped or cleared is written down
+    area: Logs
+    watches: [T1685, T1070]
+  - id: "10.3.3"
+    title: Logs are soon kept somewhere else than where they were written
+    area: Logs
+    proofs: [heard]
+  - id: "10.4.1"
+    title: Somebody looks at what the logs show every day
+    area: Logs
+    proofs: [handled]
+  - id: "10.4.1.1"
+    title: Programs look through the logs
+    area: Logs
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [heard]
+  - id: "10.5.1"
+    title: Logs are kept for 12 months
+    area: Logs
+    keeps-days: 365
+  - id: "10.6.1"
+    title: Clocks are kept right
+    area: Logs
+    checks: [protection-clock, windows-clock]
+  - id: "10.7.2"
+    title: That a protection fails is found and told at once
+    area: Logs
+    watches: [T1685]
+    proofs: [told]
+  - id: "11.3.1"
+    title: Systems are searched for vulnerabilities every three months
+    area: Testing
+    proofs: [compared]
+    yours: Scans over the network, and those from outside by an approved vendor.
+  - id: "11.5.1"
+    title: Intrusions are found on the network
+    area: Testing
+    watches: [T1190, T1595, T1046, T1071]
+    yours: That a sensor such as Suricata sees the network, and sends to Wardeon.
+  - id: "11.5.2"
+    title: Changes of files that matter are found
+    area: Testing
+    checks: [protection-files-watched]
+    watches: [T1554, T1222, T1543]
+  - id: "12.5.1"
+    title: There is a list of all systems
+    area: Organisation
+    proofs: [inventory]
+  - id: "12.10.5"
+    title: Somebody is told of alerts, and knows what to do
+    area: Organisation
+    proofs: [told, handled]
+    yours: The plan for an incident, and that it was tried.

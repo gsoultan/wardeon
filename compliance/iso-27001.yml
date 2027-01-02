@@ -1,0 +1,218 @@
+id: iso-27001
+name: ISO/IEC 27001:2022
+about: >-
+  Whoever wants a certificate that they manage security, in any country and
+  trade. The numbers are those of Annex A.
+source: https://www.iso.org/standard/27001
+requirements:
+  - id: "5.7"
+    title: It is known what threatens
+    area: Organisation
+    watches: [T1071]
+    yours: Who reads about threats, and what follows from it.
+  - id: "5.9"
+    title: There is a list of what there is
+    area: Organisation
+    proofs: [inventory]
+  - id: "5.15"
+    title: Access is given by rule
+    area: Organisation
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+  - id: "5.16"
+    title: Accounts are managed from first to last
+    area: Organisation
+    checks: [account-same-id, account-root-too, windows-account-guest]
+    watches: [T1136]
+  - id: "5.17"
+    title: Passwords and keys are strong and kept well
+    area: Organisation
+    checks:
+      - password-quality
+      - password-length
+      - windows-password-length
+      - account-password-for-all
+      - account-password-kept
+      - file-passwords
+      - windows-lm-hashes
+      - windows-wdigest
+      - windows-lsa-protected
+      - windows-password-in-registry
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+  - id: "5.18"
+    title: Rights are given, looked at and taken back
+    area: Organisation
+    watches: [T1098]
+    yours: Who decides, and when rights were last looked at.
+  - id: "5.25"
+    title: Events are judged, and it is decided which are incidents
+    area: Organisation
+    proofs: [handled]
+  - id: "5.26"
+    title: Incidents are answered
+    area: Organisation
+    proofs: [told, handled]
+    yours: The plan for an incident.
+  - id: "5.28"
+    title: Evidence is collected and kept
+    area: Organisation
+    proofs: [heard]
+    keeps-days: 90
+  - id: "7.7"
+    title: A screen left alone is locked
+    area: Places and devices
+    checks: [windows-screen-lock]
+  - id: "7.10"
+    title: What may be plugged in is limited
+    area: Places and devices
+    checks: [kernel-usb-storage, windows-autorun]
+  - id: "8.2"
+    title: The rights of administrators are limited
+    area: Technology
+    checks:
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+      - ssh-root-password
+    watches: [T1548]
+  - id: "8.3"
+    title: Only those get at data who may
+    area: Technology
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+      - windows-anonymous-shares
+  - id: "8.5"
+    title: Signing in is secure
+    area: Technology
+    checks:
+      - password-lockout
+      - ssh-tries
+      - windows-password-lockout
+      - ssh-trusted-hosts
+      - file-trusted-hosts
+      - windows-ntlm-level
+      - windows-anonymous-accounts
+      - ssh-passwords
+      - ssh-root-password
+      - windows-rdp-sign-in-first
+    watches: [T1110]
+  - id: "8.7"
+    title: Malware is kept out and found
+    area: Technology
+    checks:
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+    watches: [T1204, T1105]
+  - id: "8.8"
+    title: Vulnerabilities are found and closed
+    area: Technology
+    checks: [protection-updates, windows-updates]
+    proofs: [compared, patched]
+  - id: "8.9"
+    title: Systems are set up securely and stay so
+    area: Technology
+    checks:
+      - protection-open-servers
+      - kernel-rare-parts
+      - ssh-x11
+      - windows-open-servers
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-llmnr
+      - windows-autorun
+      - windows-controller-printing
+      - kernel-random-addresses
+      - kernel-links
+      - kernel-shared-files
+      - kernel-core-dumps
+      - kernel-messages
+      - kernel-addresses
+      - kernel-bpf
+      - kernel-ptrace
+      - kernel-mitigations
+    watches: [T1685]
+  - id: "8.15"
+    title: What happens is recorded
+    area: Technology
+    checks:
+      - protection-logs
+      - protection-audit
+      - ssh-log
+      - windows-powershell-recorded
+      - windows-commands-recorded
+    watches: [T1685, T1070]
+    proofs: [heard]
+  - id: "8.16"
+    title: Systems and networks are watched
+    area: Technology
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [heard, told]
+  - id: "8.17"
+    title: Clocks agree
+    area: Technology
+    checks: [protection-clock, windows-clock]
+  - id: "8.18"
+    title: Programs that get around protection are limited and watched
+    area: Technology
+    checks: [sudo-files, su-limited]
+    watches: [T1548, T1003]
+  - id: "8.19"
+    title: Nobody installs what they like
+    area: Technology
+    checks: [windows-installer, windows-printer-drivers]
+    watches: [T1219, T1588]
+  - id: "8.20"
+    title: Networks are protected
+    area: Technology
+    checks:
+      - protection-firewall
+      - windows-firewall
+      - windows-firewall-blocks
+      - network-redirects
+      - network-source-routes
+      - network-send-redirects
+      - network-forged-addresses
+      - network-syn-flood
+      - network-broadcasts
+  - id: "8.24"
+    title: Encryption is used, and of a kind that holds
+    area: Technology
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs
+  - id: "8.32"
+    title: Changes are made on purpose, and seen
+    area: Technology
+    checks: [protection-files-watched]
+    watches: [T1554, T1543]
+    yours: Who agreed to a change.

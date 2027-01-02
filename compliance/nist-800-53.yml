@@ -1,0 +1,212 @@
+id: nist-800-53
+name: NIST SP 800-53 Rev. 5
+about: >-
+  Federal systems of the United States, and whoever wants the most complete
+  list of controls.
+source: https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final
+requirements:
+  - id: "AC-2"
+    title: Accounts are managed, and changes of them seen
+    area: Access
+    checks: [AC-2]
+    watches: [T1136, T1098]
+  - id: "AC-3"
+    title: Everybody gets at what they may and at nothing else
+    area: Access
+    checks: [AC-3]
+  - id: "AC-4"
+    title: Data goes only where it may
+    area: Access
+    checks: [AC-4]
+  - id: "AC-6"
+    title: Nobody has more rights than they need
+    area: Access
+    checks: [AC-6]
+    watches: [T1548]
+  - id: "AC-7"
+    title: Wrong passwords have consequences
+    area: Access
+    checks: [AC-7]
+    watches: [T1110]
+  - id: "AC-11"
+    title: A screen left alone is locked
+    area: Access
+    checks: [AC-11]
+  - id: "AC-12"
+    title: A session ends by itself
+    area: Access
+    checks: [AC-12]
+  - id: "AC-14"
+    title: Little can be done without signing in
+    area: Access
+    checks: [AC-14]
+  - id: "AC-17"
+    title: Access from afar is limited and protected
+    area: Access
+    checks: [AC-17]
+    watches: [T1133]
+  - id: "AU-2"
+    title: It is decided what is recorded
+    area: Logs
+    checks: [AU-2]
+  - id: "AU-3"
+    title: Records say what happened, when, where and who
+    area: Logs
+    checks: [AU-3]
+  - id: "AU-6"
+    title: Somebody looks at the records
+    area: Logs
+    proofs: [handled]
+  - id: "AU-8"
+    title: Records have the right time
+    area: Logs
+    checks: [AU-8]
+  - id: "AU-9"
+    title: Nobody changes or deletes records
+    area: Logs
+    checks: [AU-9]
+    watches: [T1685, T1070]
+  - id: "AU-11"
+    title: Records are kept long enough
+    area: Logs
+    checks: [AU-11]
+  - id: "AU-12"
+    title: Systems write the records
+    area: Logs
+    checks: [AU-12]
+    proofs: [heard]
+  - id: "CM-5"
+    title: Only some may change systems
+    area: Settings and changes
+    checks: [CM-5]
+  - id: "CM-6"
+    title: Systems are set up securely
+    area: Settings and changes
+    checks: [CM-6]
+  - id: "CM-7"
+    title: Only what is needed is there and runs
+    area: Settings and changes
+    checks: [CM-7]
+  - id: "CM-8"
+    title: There is a list of all systems and what is on them
+    area: Settings and changes
+    proofs: [inventory]
+  - id: "CM-11"
+    title: People do not install what they like
+    area: Settings and changes
+    checks: [CM-11]
+    watches: [T1219, T1588]
+  - id: "CM-14"
+    title: Only signed parts are installed
+    area: Settings and changes
+    checks: [CM-14]
+    watches: [T1014]
+  - id: "IA-2"
+    title: People prove who they are
+    area: Signing in
+    checks: [IA-2]
+  - id: "IA-3"
+    title: Devices prove who they are
+    area: Signing in
+    checks: [IA-3]
+  - id: "IA-4"
+    title: Every account is one person or program
+    area: Signing in
+    checks: [IA-4]
+  - id: "IA-5"
+    title: Passwords and keys are strong and kept well
+    area: Signing in
+    checks: [IA-5]
+    watches: [T1552, T1003]
+  - id: "IA-11"
+    title: People prove again who they are when it matters
+    area: Signing in
+    checks: [IA-11]
+  - id: "IR-4"
+    title: Incidents are handled
+    area: Incidents
+    proofs: [handled]
+  - id: "IR-5"
+    title: Incidents are followed and written down
+    area: Incidents
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [handled]
+  - id: "IR-6"
+    title: Incidents are told to who has to know
+    area: Incidents
+    proofs: [told]
+  - id: "MP-7"
+    title: What may be plugged in is limited
+    area: Media
+    checks: [MP-7]
+  - id: "RA-5"
+    title: Systems are searched for vulnerabilities
+    area: Risks
+    proofs: [compared]
+  - id: "SC-3"
+    title: What protects a system is kept apart
+    area: Systems and networks
+    checks: [SC-3]
+  - id: "SC-4"
+    title: Nothing is left behind for the next one to read
+    area: Systems and networks
+    checks: [SC-4]
+  - id: "SC-5"
+    title: A flood does not stop a system
+    area: Systems and networks
+    checks: [SC-5]
+    watches: [T1499]
+  - id: "SC-7"
+    title: The border of the network is watched and guarded
+    area: Systems and networks
+    checks: [SC-7]
+    watches: [T1190, T1046]
+  - id: "SC-8"
+    title: Data is protected on its way
+    area: Systems and networks
+    checks: [SC-8]
+  - id: "SC-12"
+    title: Keys are made and kept well
+    area: Systems and networks
+    checks: [SC-12]
+  - id: "SC-13"
+    title: Encryption is of a kind that holds
+    area: Systems and networks
+    checks: [SC-13]
+  - id: "SC-20"
+    title: Names lead where they should
+    area: Systems and networks
+    checks: [SC-20]
+    watches: [T1557]
+  - id: "SC-28"
+    title: Data is protected where it is kept
+    area: Systems and networks
+    checks: [SC-28]
+  - id: "SC-45"
+    title: Clocks agree
+    area: Systems and networks
+    checks: [SC-45]
+  - id: "SI-2"
+    title: Flaws are fixed
+    area: Integrity
+    checks: [SI-2]
+    proofs: [patched]
+  - id: "SI-3"
+    title: Malware is found and stopped
+    area: Integrity
+    checks: [SI-3]
+    watches: [T1204, T1105]
+  - id: "SI-4"
+    title: Systems are watched for attacks
+    area: Integrity
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [heard, told]
+  - id: "SI-7"
+    title: Changes of programs and files are found
+    area: Integrity
+    checks: [SI-7]
+    watches: [T1554, T1222]
+  - id: "SI-16"
+    title: Memory is protected from programs
+    area: Integrity
+    checks: [SI-16]

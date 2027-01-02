@@ -55,6 +55,12 @@ Some settings are there several times: one for each file or account. Then each
 of them has to be right. If a setting could not be read, the host neither passes
 nor fails.
 
+## What the agent tells of itself
+
+| Setting | What it says |
+| --- | --- |
+| `wardeon.integrity` | Whether the agent watches files for changes: `on` or `off` |
+
 ## What the agent tells of Linux
 
 The agent tells these settings and no others. It sends no file, and no password,

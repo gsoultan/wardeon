@@ -1,0 +1,149 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// What Wardeon sees of what laws and standards ask for. Each requirement that
+// it can see something of is held against what it knows already: the checks of
+// how hosts are set up, the rules that run and the alerts they raised, and how
+// the hub is used. Nobody is compliant because all of them hold: each asks for
+// more than a program sees.
+service ComplianceService {
+  // Every framework, and how many of its requirements hold.
+  rpc ListFrameworks(ListFrameworksRequest) returns (ListFrameworksResponse);
+  // One of them, and what speaks for and against each requirement.
+  rpc GetFramework(GetFrameworkRequest) returns (GetFrameworkResponse);
+}
+
+enum Holding {
+  HOLDING_UNSPECIFIED = 0;
+  // Something speaks against it.
+  HOLDING_FAILS = 1;
+  // Nothing does, but something is not known.
+  HOLDING_UNKNOWN = 2;
+  // Everything that is looked at is as it should be.
+  HOLDING_HOLDS = 3;
+}
+
+message Framework {
+  string id = 1;
+  string name = 2;
+  // Who it is for.
+  string about = 3;
+  // Where its text is.
+  string source = 4;
+  // How many requirements are of each kind.
+  uint32 fails = 5;
+  uint32 unknown = 6;
+  uint32 holds = 7;
+}
+
+message Requirement {
+  // Its number in the framework, such as "8.3.4".
+  string id = 1;
+  // What it asks for, in Wardeon's words and not those of the framework.
+  string title = 2;
+  string area = 3;
+  Holding state = 4;
+  // The checks it is held against, those that fail first.
+  repeated CheckEvidence checks = 5;
+  // The rules that look for what is against it. Missing if none are asked for.
+  RuleEvidence rules = 6;
+  // What else is looked at.
+  repeated Proof proofs = 7;
+  // What people have to show themselves. May be empty.
+  string yours = 8;
+}
+
+// How many hosts pass a check. None if no host has what it is about.
+message CheckEvidence {
+  string id = 1;
+  string title = 2;
+  Severity severity = 3;
+  uint32 passed = 4;
+  uint32 failed = 5;
+  uint32 unknown = 6;
+  // It fails, and somebody decided to live with that. Counts as holding.
+  uint32 accepted = 7;
+}
+
+message RuleEvidence {
+  // The techniques of ATT&CK that the rules look for.
+  repeated string techniques = 1;
+  // Rules that raise alerts about them: those that run, and those that are off
+  // or failed.
+  uint32 running = 2;
+  uint32 idle = 3;
+  // Their alerts in the time asked for, those closed as false alarms left out,
+  // and when the latest was last active. 0 if nobody asked.
+  uint32 alerts = 4;
+  int64 last_unix_nanos = 5;
+  Holding state = 6;
+}
+
+enum ProofKind {
+  PROOF_KIND_UNSPECIFIED = 0;
+  // Every agent calls.
+  PROOF_KIND_HEARD = 1;
+  // Every agent told what is on its host.
+  PROOF_KIND_INVENTORY = 2;
+  // Every host was compared with the list of vulnerabilities.
+  PROOF_KIND_COMPARED = 3;
+  // No severe vulnerability is left that an update closes.
+  PROOF_KIND_PATCHED = 4;
+  // Somebody is told of alerts.
+  PROOF_KIND_TOLD = 5;
+  // No severe alert of the last 30 days waits longer than a day for somebody
+  // to take it up.
+  PROOF_KIND_HANDLED = 6;
+  // Events are kept as long as it takes.
+  PROOF_KIND_KEPT = 7;
+}
+
+message Proof {
+  ProofKind kind = 1;
+  Holding state = 2;
+  // What was found, as a sentence.
+  string found = 3;
+}
+
+message ListFrameworksRequest {
+  // Only hosts with all these words in their name; empty for all.
+  string filter = 1;
+}
+
+message ListFrameworksResponse {
+  repeated Framework frameworks = 1;
+  // How many hosts told how they are set up.
+  uint32 hosts = 2;
+  // Whether the hub ran out of time before it had looked at everything.
+  bool partial = 3;
+  // Hosts that did not tell it: how many, and the first ten by name. Nothing
+  // that checks are asked for holds while there are any.
+  uint32 untold = 4;
+  repeated string untold_hosts = 5;
+}
+
+message GetFrameworkRequest {
+  string id = 1;
+  // As for ListFrameworks.
+  string filter = 2;
+  // Counts alerts active after this, and after 30 days ago at the earliest.
+  int64 after_unix_nanos = 3;
+}
+
+message GetFrameworkResponse {
+  // Missing if there is none with this ID.
+  Framework framework = 1;
+  // In the order of the framework.
+  repeated Requirement requirements = 2;
+  uint32 hosts = 3;
+  bool partial = 4;
+  // As in ListFrameworksResponse.
+  uint32 untold = 5;
+  repeated string untold_hosts = 6;
+}

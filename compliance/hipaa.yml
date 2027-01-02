@@ -1,0 +1,131 @@
+id: hipaa
+name: HIPAA Security Rule
+about: >-
+  Whoever handles health data of people in the United States, and who works
+  for them.
+source: https://www.ecfr.gov/current/title-45/part-164/subpart-C
+requirements:
+  - id: "164.308(a)(1)(ii)(A)"
+    title: The risks are known
+    area: Administration
+    proofs: [compared, inventory]
+    yours: The analysis itself, written down.
+  - id: "164.308(a)(1)(ii)(B)"
+    title: The risks are made small enough
+    area: Administration
+    checks: [protection-updates, windows-updates]
+    proofs: [patched]
+  - id: "164.308(a)(1)(ii)(D)"
+    title: Somebody looks at what happens on the systems
+    area: Administration
+    proofs: [heard, handled]
+  - id: "164.308(a)(5)(ii)(B)"
+    title: Malware is kept out, found and told of
+    area: Administration
+    checks:
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+    watches: [T1204, T1105]
+  - id: "164.308(a)(5)(ii)(C)"
+    title: Sign-ins are watched
+    area: Administration
+    checks: [ssh-log]
+    watches: [T1110, T1078]
+  - id: "164.308(a)(5)(ii)(D)"
+    title: Passwords are chosen and kept with care
+    area: Administration
+    checks:
+      - password-quality
+      - password-length
+      - windows-password-length
+      - account-password-for-all
+      - account-password-kept
+      - file-passwords
+      - windows-lm-hashes
+      - windows-wdigest
+      - windows-lsa-protected
+      - windows-password-in-registry
+  - id: "164.308(a)(6)(ii)"
+    title: Incidents are answered and written down
+    area: Administration
+    proofs: [told, handled]
+  - id: "164.310(d)(1)"
+    title: It is known what goes in and out on devices
+    area: Devices
+    checks: [kernel-usb-storage, windows-autorun]
+    proofs: [inventory]
+    yours: What becomes of devices that leave.
+  - id: "164.312(a)(1)"
+    title: Only those get at data who may
+    area: Technology
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+  - id: "164.312(a)(2)(i)"
+    title: Everybody has an account of their own
+    area: Technology
+    checks: [account-same-id, account-root-too, windows-account-guest]
+    yours: That nobody shares one.
+  - id: "164.312(a)(2)(iii)"
+    title: A session left alone ends
+    area: Technology
+    checks: [windows-screen-lock]
+  - id: "164.312(b)"
+    title: What happens on the systems is recorded
+    area: Technology
+    checks:
+      - protection-logs
+      - protection-audit
+      - ssh-log
+      - windows-powershell-recorded
+      - windows-commands-recorded
+    proofs: [heard]
+  - id: "164.312(c)(1)"
+    title: Data is not changed or destroyed unseen
+    area: Technology
+    checks: [protection-files-watched]
+    watches: [T1070, T1490]
+    yours: Backups, and that they can be restored.
+  - id: "164.312(d)"
+    title: Whoever wants in proves who they are
+    area: Technology
+    checks:
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+      - ssh-trusted-hosts
+      - file-trusted-hosts
+      - windows-ntlm-level
+      - windows-anonymous-accounts
+      - password-lockout
+      - ssh-tries
+      - windows-password-lockout
+  - id: "164.312(e)(1)"
+    title: Data is protected on its way
+    area: Technology
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs

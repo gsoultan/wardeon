@@ -214,7 +214,7 @@ fn this_host_is_found_as_it_is() {
     // Only one that was asked for is one somebody listens on.
     let free = UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr());
     let udp = UdpSocket::bind(free.unwrap()).unwrap();
-    let mut look = Look::new(Host::new(None));
+    let mut look = Look::new(Host::new(None), true);
     let begun = Instant::now();
     let mut found = Vec::new();
     look.look(true, |f| found.push(f));
@@ -302,7 +302,7 @@ fn a_program_that_comes_and_goes_is_told_once_it_is_settled() {
         let person = format!(r"{}\{}", accounts::PEOPLE, me());
         run("reg", &["add", &person, "/f"]);
     }
-    let mut look = Look::new(Host::new(None));
+    let mut look = Look::new(Host::new(None), true);
     let find = |all: &Inventory| all.packages.iter().find(|p| p.name == id).cloned();
     assert!(find(&told(&mut look, true, Part::Packages).unwrap()).is_none());
     assert!(told(&mut look, false, Part::Packages).is_none());
@@ -345,7 +345,7 @@ fn what_somebody_has_who_signed_out_is_still_there() {
 
     packages::tests::save(&saved, &id, "Theirs");
     let profile = Key::new(key, &[]);
-    let mut look = Look::new(Host::new(Some(saved.clone())));
+    let mut look = Look::new(Host::new(Some(saved.clone())), true);
     let found = program(&mut look, true).unwrap().unwrap();
     assert_eq!(found.name, "Theirs");
     // Who is gone from this host has nothing on it.

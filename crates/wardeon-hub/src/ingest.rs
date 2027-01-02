@@ -33,6 +33,7 @@ use wardeon_detect::ruleset::{Memory, Ruleset};
 use crate::access::Access;
 use crate::accounts::{Failed, HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
+use crate::compliance::Compliance;
 use crate::configuration::Configuration;
 use crate::countries::{Countries, Keeper as Mapper, Table};
 use crate::door::Door;
@@ -119,6 +120,7 @@ pub struct Ingest {
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
     pub(crate) configuration: Arc<Configuration>,
+    pub(crate) compliance: Arc<Compliance>,
 }
 
 /// Whose signatures the hub believes.
@@ -181,9 +183,12 @@ pub fn start(
     )?;
     let (data, checks) = (&shared.settings.data, shared.settings.checks.as_deref());
     let configuration = Arc::new(Configuration::open(data, checks, Arc::clone(&inventory))?);
+    let own = shared.settings.compliance.as_deref();
+    let compliance = Compliance::open(own, &|name| configuration.stands(name))?;
     let ingest = Ingest {
         inventory,
         configuration,
+        compliance: Arc::new(compliance),
         vulnerabilities: Arc::clone(&vulnerabilities),
         queue: queue.clone(),
         shared,
@@ -258,6 +263,7 @@ impl Ingest {
         let checks = Configuration::open(data, None, Arc::clone(&inventory)).unwrap();
         let shared = Arc::new(Shared::open(settings.clone(), now()).unwrap());
         let ingest = Ingest {
+            compliance: Arc::new(Compliance::open(None, &|n| checks.stands(n)).unwrap()),
             configuration: Arc::new(checks),
             vulnerabilities: weak.0,
             inventory,

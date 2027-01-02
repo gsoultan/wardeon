@@ -517,7 +517,11 @@ pub struct Versions {
 }
 
 impl Versions {
-    fn push(&mut self, a: &pb::Alert) -> talus::Result<()> {
+    /// Takes up `a` as it is.
+    ///
+    /// # Errors
+    /// If it does not fit.
+    pub fn push(&mut self, a: &pb::Alert) -> talus::Result<()> {
         self.encoded.clear();
         a.encode(&mut self.encoded);
         self.rows.push(

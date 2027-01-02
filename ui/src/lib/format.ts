@@ -58,6 +58,9 @@ export function bytes(n: bigint): string {
   return `${size < 10 && unit > 0 ? size.toFixed(1) : Math.round(size)} ${units[unit]}`
 }
 
+/** The time range in words. */
+export const LAST: Record<TimeRange, string> = { '1h': 'The last hour', '24h': 'The last 24 hours', '7d': 'The last 7 days', '30d': 'The last 30 days' }
+
 const HOURS: Record<TimeRange, bigint> = { '1h': 1n, '24h': 24n, '7d': 168n, '30d': 720n }
 
 /** Where the chosen time range starts, in nanoseconds since the Unix epoch. */
