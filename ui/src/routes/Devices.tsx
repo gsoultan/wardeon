@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-// Every firewall, router and switch that sends its log as syslog, those that
+// Every firewall, router and switch that sends its log or NetFlow, those that
 // stopped first, and who sends without having been added.
 
 import { ActionIcon, Alert, Badge, Button, Code, Group, Loader, Menu, Stack, Table, Text, TextInput, Title } from '@mantine/core'
@@ -12,7 +12,7 @@ import { useState } from 'react'
 import { DEVICES, DeviceDialog, type Task } from '../components/DeviceDialog'
 import { TextLink } from '../components/TextLink'
 import { Role } from '../gen/wardeon/v1/access_pb'
-import { DeviceState, type Device, type UnknownSender } from '../gen/wardeon/v1/device_pb'
+import { DeviceState, SyslogTransport, type Device, type UnknownSender } from '../gen/wardeon/v1/device_pb'
 import { MAX_NAME } from '../lib/agents'
 import { long, MAX_UNKNOWN, sendTo, TRANSPORT } from '../lib/devices'
 import { ago, count, searchFor, time } from '../lib/format'
@@ -50,7 +50,7 @@ export default function Devices() {
   })
   const last = list.data?.pages.at(-1)
   const where = last === undefined ? '' : sendTo(last)
-  const listening = last !== undefined && (last.listen !== '' || last.listenTls !== '')
+  const listening = last !== undefined && (last.listen !== '' || last.listenTls !== '' || last.listenNetflow !== '')
   const unknown = last?.unknown.filter((s) => s.address.includes(filter.toLowerCase())) ?? []
 
   return (
@@ -64,17 +64,17 @@ export default function Devices() {
       </Group>
       {last !== undefined && !listening && (
         <Alert color="yellow" title="The hub does not listen for devices">
-          {mayChange ? <>Nothing they send arrives. Put <Code>WARDEON_HUB_SYSLOG=0.0.0.0:514</Code> in <Code>/etc/wardeon/hub.env</Code>, restart the hub, and let only the network of your devices reach that port.</> : 'Nothing they send arrives. An administrator can turn it on in the settings file of the hub.'}
+          {mayChange ? <>Nothing they send arrives. Put <Code>WARDEON_HUB_SYSLOG=0.0.0.0:514</Code> in <Code>/etc/wardeon/hub.env</Code>, restart the hub, and let only the network of your devices reach that port. <Code>WARDEON_HUB_NETFLOW=0.0.0.0:2055</Code> does the same for NetFlow.</> : 'Nothing they send arrives. An administrator can turn it on in the settings file of the hub.'}
         </Alert>
       )}
       {last !== undefined && listening && where === '' && (
-        <Alert color="yellow" title="Only programs on the hub's own computer can send to it">It listens for devices on {[last.listen, last.listenTls].filter((l) => l !== '').join(' and ')}. For others to reach it, {mayChange ? <>put <Code>WARDEON_HUB_SYSLOG=0.0.0.0:514</Code> in <Code>/etc/wardeon/hub.env</Code>, restart the hub, and let only the network of your devices reach that port.</> : 'an administrator can change that in the settings file of the hub.'}</Alert>
+        <Alert color="yellow" title="Only programs on the hub's own computer can send to it">It listens for devices on {[last.listen, last.listenTls, last.listenNetflow].filter((l) => l !== '').join(', ')}. For others to reach it, {mayChange ? <>put <Code>{last.listen === '' && last.listenTls === '' ? 'WARDEON_HUB_NETFLOW=0.0.0.0:2055' : 'WARDEON_HUB_SYSLOG=0.0.0.0:514'}</Code> in <Code>/etc/wardeon/hub.env</Code>, restart the hub, and let only the network of your devices reach that port.{last.listenNetflow !== '' && (last.listen !== '' || last.listenTls !== '') && <> <Code>WARDEON_HUB_NETFLOW=0.0.0.0:2055</Code> does the same for NetFlow.</>}</> : 'an administrator can change that in the settings file of the hub.'}</Alert>
       )}
       {last !== undefined && last.unreadable > 0 && (
         <Alert color="yellow" title={`${count(last.unreadable, 'device')} cannot be used`}>This version of Wardeon cannot read them, so what they send is thrown away. They are kept for a newer one.</Alert>
       )}
       {last !== undefined && last.overrun > 0n && (
-        <Alert color="yellow" title="Lines were lost before the hub could read them">{count(last.overrun, 'line')} over UDP since the hub started, and nobody knows whose. Have busy devices send over TCP, which waits.</Alert>
+        <Alert color="yellow" title="Lines were lost before the hub could read them">{count(last.overrun, 'line')} over UDP since the hub started, and nobody knows whose. {last.listenNetflow !== '' && 'A packet of NetFlow counts as a line here. '}{last.listen !== '' && 'Have busy devices send their log over TCP, which waits.'}</Alert>
       )}
       <TextInput label="Filter" placeholder="Part of a name or an address" maxLength={MAX_NAME} value={typed} onChange={(e) => setTyped(e.currentTarget.value)} />
       {list.isPending ? (
@@ -84,14 +84,14 @@ export default function Devices() {
       ) : last === undefined || last.total === 0 ? (
         filter === '' ? (
           <Alert color="gray" title="No devices yet">
-            {!mayChange ? 'An administrator can add what cannot run an agent, such as a firewall or a switch.' : where === '' ? 'Add one for each firewall, router or switch that is to send its log here.' : `Have a firewall, a router or a switch send its log to this hub as syslog, on ${where}. Whoever sends is shown here, to be added.${last?.listen === '' ? '' : ' Over UDP lines can be lost, and anybody can send in the name of a device.'}`}
+            {!mayChange ? 'An administrator can add what cannot run an agent, such as a firewall or a switch.' : where === '' ? 'Add one for each firewall, router or switch that is to send its log here.' : `Have a firewall, a router or a switch send to this hub: ${where}. Whoever sends is shown here, to be added.${last?.listen === '' && last.listenNetflow === '' ? '' : ` What comes over UDP${last?.listenNetflow === '' ? '' : ', as NetFlow does,'} can be lost, and anybody can send it in the name of a device.`}`}
           </Alert>
         ) : (
           <Alert color="gray" title="No devices match">Try part of a name or an address, or clear the filter.</Alert>
         )
       ) : (
         <>
-          <Text size="sm" c="dimmed">{count(last.total, 'device')}. {where !== '' && `Devices send to ${where}. `}Lines are counted from when the hub started.</Text>
+          <Text size="sm" c="dimmed">{count(last.total, 'device')}. {where !== '' && `Devices send ${where}. `}Lines are counted from when the hub started.{last.listenNetflow !== '' && ' Each connection in NetFlow counts as a line.'}</Text>
           <DeviceTable devices={list.data.pages.flatMap((p) => p.devices)} listening={listening} act={mayChange ? setTask : undefined} />
           {list.hasNextPage && (
             <Group>
@@ -139,7 +139,7 @@ function DeviceTable({ devices: rows, listening, act }: { devices: readonly Devi
                 {is.kind !== '' && <Text size="sm" c="dimmed">{is.kind}</Text>}
                 {d.relay && <Text size="sm" c="dimmed">It passes on the lines of others.</Text>}
                 {is.state === DeviceState.SILENT && listening && <Text size="sm" c="red">It is off or cut off from the hub, or somebody turned its log off.</Text>}
-                {is.state === DeviceState.QUIET && <Text size="sm" c="dimmed">It has sent nothing for more than 10 minutes.</Text>}
+                {is.state === DeviceState.QUIET && <Text size="sm" c="dimmed">It has sent nothing{is.over.length > 1 && is.over.includes(SyslogTransport.NETFLOW) && ' of its log'} for more than 10 minutes.</Text>}
                 {is.lost > 0n && <Text size="sm" c="red">{count(is.lost, 'line')} lost, since the hub could not keep up.</Text>}
               </Table.Td>
               <Table.Td>

@@ -11,7 +11,7 @@ or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata, Snort and Zeek see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (247 come with it, and you write your own in the console), alerts that show what they are based on and go to
+rules (253 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -140,6 +140,30 @@ events are then of the hosts its lines name.
 Over UDP a line is lost when the hub cannot read it in time. Wardeon counts
 those and raises an alert. If that happens in everyday use, send over TCP, or
 give the system more room with `net.core.rmem_default` in `/etc/sysctl.d`.
+
+### NetFlow
+
+Routers, switches and firewalls can also tell of every connection that passes
+them: who spoke to whom, for how long and how much. Turn that on in
+`/etc/wardeon/hub.env` and restart the hub:
+
+    WARDEON_HUB_NETFLOW=0.0.0.0:2055
+
+Add the device on the Devices page if it is not there, and have it send NetFlow
+version 5 or 9, or IPFIX, to that port over UDP. Each way of a connection is an
+event. Set the device to tell of long connections each minute ("active timeout"),
+and to say every few minutes what its records mean ("template refresh"): until it
+has, they cannot be read. Of a Cisco ASA, take the events `flow-teardown` and
+`flow-denied`.
+
+The rules find a computer that goes from one to the next or tries the ports of
+another, remote desktop, file shares and databases that are used from the
+internet, and a gigabyte that leaves your network in one connection. The
+addresses are held against your threat lists. Use `product: netflow` in rules of
+your own.
+
+It is a lot on a busy network. If the disk of the hub is small, have only the
+router to the internet send it. sFlow is not read.
 
 ### Suricata and Snort
 

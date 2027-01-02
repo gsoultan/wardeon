@@ -754,6 +754,13 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
                 "what Docker does is one log, without services or categories",
             );
         }
+        decode::NETFLOW => {
+            tests.push(source_is(&[decode::NETFLOW]));
+            if service.is_empty() && category.is_empty() {
+                return Ok(tests);
+            }
+            return err(l.line, "NetFlow is one log, without services or categories");
+        }
         decode::ZEEK => {
             tests.push(source_is(&[decode::ZEEK]));
             if !category.is_empty() {
@@ -1571,6 +1578,7 @@ mod tests {
         for (log, want) in [
             ("product: macos", "`macos`"),
             ("product: docker\n  service: nosuch", "without services"),
+            ("product: netflow\n  category: dns", "without services"),
             ("product: zeek\n  service: '../x'", "`../x`"),
             ("product: zeek\n  category: dns", "not categories"),
             ("product: linux\n  category: dns_query", "`dns_query`"),

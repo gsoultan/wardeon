@@ -50,11 +50,14 @@ test('the times to choose from hold the one the device has', () => {
 })
 
 test('where devices send to is said by port', () => {
-  expect(sendTo({ listen: '', listenTls: '' })).toBe('')
-  expect(sendTo({ listen: '0.0.0.0:514', listenTls: '' })).toBe('port 514 over UDP or TCP')
-  expect(sendTo({ listen: '', listenTls: '[::]:6514' })).toBe('port 6514 over TLS')
-  expect(sendTo({ listen: '[::]:514', listenTls: '0.0.0.0:6514' })).toBe('port 514 over UDP or TCP, or port 6514 over TLS')
+  expect(sendTo({ listen: '', listenTls: '', listenNetflow: '' })).toBe('')
+  expect(sendTo({ listen: '0.0.0.0:514', listenTls: '', listenNetflow: '' })).toBe('syslog to port 514 over UDP or TCP')
+  expect(sendTo({ listen: '', listenTls: '[::]:6514', listenNetflow: '' })).toBe('syslog to port 6514 over TLS')
+  expect(sendTo({ listen: '[::]:514', listenTls: '0.0.0.0:6514', listenNetflow: '' })).toBe('syslog to port 514 over UDP or TCP or to port 6514 over TLS')
   // Nobody is sent to a port that only the hub's own computer reaches.
-  expect(sendTo({ listen: '127.0.0.1:514', listenTls: '10.0.0.9:6514' })).toBe('port 6514 over TLS')
-  expect(sendTo({ listen: '127.0.0.1:514', listenTls: '[::1]:6514' })).toBe('')
+  expect(sendTo({ listen: '127.0.0.1:514', listenTls: '10.0.0.9:6514', listenNetflow: '' })).toBe('syslog to port 6514 over TLS')
+  expect(sendTo({ listen: '127.0.0.1:514', listenTls: '[::1]:6514', listenNetflow: '' })).toBe('')
+  expect(sendTo({ listen: '', listenTls: '', listenNetflow: '0.0.0.0:2055' })).toBe('NetFlow to port 2055')
+  expect(sendTo({ listen: '[::]:514', listenTls: '', listenNetflow: '[::]:2055' })).toBe('syslog to port 514 over UDP or TCP, or NetFlow to port 2055')
+  expect(sendTo({ listen: '[::]:514', listenTls: '[::]:6514', listenNetflow: '[::]:2055' })).toBe('syslog to port 514 over UDP or TCP or to port 6514 over TLS, or NetFlow to port 2055')
 })

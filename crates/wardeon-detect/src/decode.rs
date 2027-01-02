@@ -22,6 +22,7 @@ use wardeon_core::{Event, Severity, ecs, source};
 
 mod cef;
 mod cisco;
+pub mod flow;
 pub mod json;
 mod line;
 mod lists;
@@ -35,6 +36,7 @@ pub mod zeek;
 
 pub use cef::{CEF, UNIFI};
 pub use cisco::{ASA, IOS};
+pub use flow::NETFLOW;
 pub use json::{JSON, Spare};
 pub use lists::PALO_ALTO;
 pub use pairs::{FORTIGATE, SONICWALL, SOPHOS};
@@ -214,6 +216,7 @@ pub fn device(source: &str) -> &'static str {
         SURICATA => "Suricata",
         SNORT => "Snort",
         ZEEK => "Zeek",
+        NETFLOW => "NetFlow",
         CEF => "Common Event Format",
         _ => "",
     }

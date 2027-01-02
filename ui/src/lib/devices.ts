@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-// What sends its log as syslog: what the form of a device holds, what the hub
+// What sends its log as syslog, or NetFlow: what the form of a device holds, what the hub
 // is asked for, and how the console words where devices send to.
 
 import { create } from '@bufbuild/protobuf'
@@ -22,6 +22,7 @@ export const TRANSPORT: Record<SyslogTransport, string> = {
   [SyslogTransport.UDP]: 'UDP',
   [SyslogTransport.TCP]: 'TCP',
   [SyslogTransport.TLS]: 'TLS',
+  [SyslogTransport.NETFLOW]: 'NetFlow',
 }
 
 /** What the form holds. */
@@ -86,9 +87,10 @@ function reached(at: string): boolean {
   return at !== '' && !isLoopback(`http://${at}`)
 }
 
-/** Where devices send to, or nothing if no other computer reaches the hub for that. */
-export function sendTo(r: Pick<ListDevicesResponse, 'listen' | 'listenTls'>): string {
-  const plain = reached(r.listen) && `port ${port(r.listen)} over UDP or TCP`
-  const tls = reached(r.listenTls) && `port ${port(r.listenTls)} over TLS`
-  return [plain, tls].filter((t) => t !== false).join(', or ')
+/** What devices send and where to, or nothing if no other computer reaches the hub for that. */
+export function sendTo(r: Pick<ListDevicesResponse, 'listen' | 'listenTls' | 'listenNetflow'>): string {
+  const ways = [reached(r.listen) && `to port ${port(r.listen)} over UDP or TCP`, reached(r.listenTls) && `to port ${port(r.listenTls)} over TLS`]
+  const syslog = ways.filter((w) => w !== false).join(' or ')
+  const all = [syslog !== '' && `syslog ${syslog}`, reached(r.listenNetflow) && `NetFlow to port ${port(r.listenNetflow)}`]
+  return all.filter((t) => t !== false).join(', or ')
 }
