@@ -452,6 +452,10 @@ impl Book {
             State::Ending | State::Ended | State::Dropped if !k.a.ended_by.is_empty() => {
                 Some(k.a.ended_by.clone())
             }
+            // Undone where it was in force, by whoever may do that there.
+            State::Ended if k.a.changed_unix_nanos + MINUTE < k.a.until_unix_nanos => {
+                Some(format!("somebody on {}", k.a.host))
+            }
             _ => None,
         };
         if let Some(who) = same.into_iter().filter(recent).find_map(against) {

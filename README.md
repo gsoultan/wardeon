@@ -416,6 +416,10 @@ then `sudo systemctl restart wardeon-agent`, or `Restart-Service wardeon-agent`.
 that still reach the host when it is cut off: put in where you administer it from.
 On Linux blocking and cutting off need the package `nftables`.
 
+A Gateon gateway blocks addresses too, and there on every entrypoint and route: turn on
+Let the hub block addresses in its dashboard, under Settings, Integrations, Wardeon. Its
+token is the key of an agent you add here under the gateway's sender name.
+
 An analyst blocks an address alone. For all else an administrator has to agree. It is
 done about a second later and ends by itself after the time you choose, also if the hub
 is gone. The Responses page shows what is in force, and undoes it. So does the host
@@ -437,7 +441,8 @@ block the address, lock the account, or cut off the host that the alert is about
 An administrator sets one up on the Playbooks page, and can try it on the alerts of the
 last seven days first. It asks an administrator each time unless told not to, acts on
 so many alerts an hour and no more, and leaves alone whom you name and where anybody
-who is signed in comes from.
+who is signed in comes from. What somebody undid, here or on the host, it does not do
+again within a day.
 [ADR 0025](doc/adr/0025-a-playbook-acts-on-what-an-alert-is-about.md) says why.
 
 ## Updates
