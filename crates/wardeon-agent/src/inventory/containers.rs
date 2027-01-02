@@ -16,6 +16,7 @@ use wardeon_core::time;
 
 use super::body::Body;
 use super::{CONTAINERS, command};
+use crate::container_logs::is_past;
 use crate::container_setup::{About, cut, small, texts};
 
 /// The most containers of one host that are told of.
@@ -131,10 +132,12 @@ impl Containers {
     }
 }
 
-/// Tells one state of a file from the next.
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+/// Tells one state of a file from the next. Two that follow each other at once
+/// have the same time, so a young file is looked at once more when it is older.
+fn stamp(path: &Path) -> Option<(SystemTime, u64, bool)> {
     let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    let at = m.modified().ok()?;
+    Some((at, m.len(), is_past(at)))
 }
 
 /// `value` if it is a text, and else nothing.
@@ -304,6 +307,8 @@ fn ports(all: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+    use std::time::Duration;
+
     use kinetio_http::protobuf::Message;
 
     use super::*;
@@ -394,10 +399,14 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     const NEVER: &str = "0001-01-01T00:00:00Z";
     const PLAIN: &str = r#"{"NetworkMode":"bridge","Privileged":false,"CapAdd":null,"Devices":[]}"#;
+    #[cfg(unix)]
     const BEGAN: i64 = 1_798_876_672_000_000_000;
 
+    // The paths are those of Linux, and only there the agent looks for any.
+    #[cfg(unix)]
     #[test]
     fn each_is_told_with_what_it_does_and_what_it_has_of_its_host() {
         let docker = Docker::new("each");
@@ -520,6 +529,28 @@ mod tests {
         assert_eq!(names(look(&mut at, false)), ["b"]);
         std::fs::remove_dir_all(docker.0.join("containers")).unwrap();
         assert_eq!(look(&mut at, false), Some(Told::default()));
+    }
+
+    /// Docker may write a file twice within one tick of the clock.
+    #[test]
+    fn a_change_that_leaves_the_same_time_and_length_is_told() {
+        let docker = Docker::new("tick");
+        let tick = SystemTime::now() - Duration::from_millis(1500);
+        let write = |name| {
+            docker.has(1, &own(name, r#""Running":true"#, ""), PLAIN);
+            for f in FILES {
+                let file = docker.of(1).join(f);
+                let file = std::fs::File::options().write(true).open(file);
+                file.unwrap().set_modified(tick).unwrap();
+            }
+        };
+        let mut at = docker.at();
+        write("front");
+        assert_eq!(look(&mut at, false).unwrap().containers[0].name, "front");
+        write("shops");
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(look(&mut at, false).unwrap().containers[0].name, "shops");
+        assert_eq!(look(&mut at, false), None);
     }
 
     #[test]
