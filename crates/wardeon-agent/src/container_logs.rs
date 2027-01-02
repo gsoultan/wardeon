@@ -25,6 +25,14 @@ const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 500;
 /// For how long after it was made a container may still get its real name.
 const NAMING: Duration = Duration::from_secs(60);
+/// How long ago something has to be written until its time says whether it was
+/// written again. Two changes that follow each other at once get the same.
+const SETTLING: Duration = Duration::from_secs(2);
+
+/// Whether nothing more can be written at `time`, which is that of a file.
+fn is_past(time: SystemTime) -> bool {
+    time.elapsed().is_ok_and(|a| a > SETTLING)
+}
 
 /// The room for a line of `max_line` bytes as Docker writes it: with a
 /// backslash before every other byte, and what stands around it. One that
@@ -97,6 +105,8 @@ pub struct Container {
     image: String,
     /// When what it is like was written.
     written: Option<SystemTime>,
+    /// Whether that was long enough ago to go by it.
+    past: bool,
     /// What it writes is in pieces of 16 KiB, and the first was told: of its
     /// output, and of its errors.
     inside: [bool; 2],
@@ -118,9 +128,10 @@ impl Container {
         }) else {
             return self.written.is_some();
         };
-        if self.written == Some(written) {
+        if self.past && self.written == Some(written) {
             return true;
         }
+        let past = is_past(written);
         let Ok(text) = std::fs::read_to_string(&file) else {
             return self.written.is_some();
         };
@@ -141,6 +152,7 @@ impl Container {
         name.trim_start_matches('/').clone_into(&mut self.name);
         self.image = image;
         self.written = Some(written);
+        self.past = past;
         true
     }
 
@@ -296,7 +308,7 @@ impl Folder {
             there
         });
         self.full = false;
-        let mut settled = true;
+        let mut settled = is_past(now);
         let Ok(all) = std::fs::read_dir(&self.root) else {
             return;
         };
@@ -550,6 +562,37 @@ mod tests {
         std::fs::remove_dir_all(&d.0).unwrap();
         assert_eq!(looked(&mut f), ["-"]);
         assert!(looked(&mut f).is_empty());
+    }
+
+    /// The time of a folder or a file is that of the last tick of a clock, so
+    /// what follows at once does not change it.
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_within_one_tick_of_the_clock_is_found() {
+        let d = Dir::new("tick");
+        let mut f = Folder::new(d.0.clone(), names("on"));
+        let tick = SystemTime::now();
+        let at = |path: &Path| {
+            let file = std::fs::File::open(path);
+            file.unwrap().set_modified(tick).unwrap();
+        };
+        at(&d.0);
+        assert!(looked(&mut f).is_empty());
+        d.named(1, "front");
+        at(&d.of(1).join("config.v2.json"));
+        at(&d.0);
+        let mut found = None;
+        f.look(|n| {
+            if let News::Began(log, c) = n {
+                found = Some((log, c));
+            }
+        });
+        let (log, mut c) = found.unwrap();
+        assert_eq!(c.name(), "front");
+        d.named(1, "back");
+        at(&d.of(1).join("config.v2.json"));
+        f.refresh(&log, &mut c);
+        assert_eq!(c.name(), "back");
     }
 
     #[test]
