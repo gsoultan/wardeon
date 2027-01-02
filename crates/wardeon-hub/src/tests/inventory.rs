@@ -5,11 +5,11 @@
 
 #![allow(clippy::indexing_slicing)]
 
-use wardeon_agent::inventory::Host;
+use wardeon_agent::inventory::{Host, Known};
 
 use super::*;
 use crate::proto::wardeon::v1::{
-    Inventory, InventoryPart, LocalAccount, Package, PasswordState, Port, System,
+    Container, Inventory, InventoryPart, LocalAccount, Package, PasswordState, Port, System,
 };
 
 const REPORT: &str = "/wardeon.v1.InventoryService/ReportInventory";
@@ -260,6 +260,18 @@ fn a_secret_root_account_is_an_alert() {
 fn the_agent_tells_the_hub_what_this_host_is() {
     let dir = Dir::new();
     let hub = Running::start(&dir);
+    let containers = dir.path().join("docker/containers");
+    let one = containers.join("ab".repeat(32));
+    std::fs::create_dir_all(&one).unwrap();
+    let own = r#"{"State":{"Running":true,"ExitCode":-1,"StartedAt":"2027-01-02T07:57:52Z"},
+        "Created":"2027-01-02T07:57:51Z","Path":"nginx","Args":["-g","daemon off;"],
+        "Config":{"Image":"nginx:1.29","User":"web"},"Name":"/shop","HasBeenStartedBefore":true,
+        "NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}]}},
+        "MountPoints":{"/x":{"Type":"bind","Source":"/etc","Destination":"/x","RW":true}}}"#;
+    let asked_for = r#"{"Privileged":true,"PidMode":"host","CapAdd":["CAP_NET_ADMIN"],
+        "Devices":[{"PathOnHost":"/dev/sda"}],"SecurityOpt":["seccomp=unconfined"]}"#;
+    std::fs::write(one.join("config.v2.json"), own).unwrap();
+    std::fs::write(one.join("hostconfig.json"), asked_for).unwrap();
     let url = format!("http://{}", hub.addr);
     let (ask, asked) = kinetio::sync::mpsc::channel(1);
     std::thread::spawn(move || {
@@ -268,7 +280,11 @@ fn the_agent_tells_the_hub_what_this_host_is() {
             let key = format!("Bearer {}", key("web-01"));
             let channel = channel.with_metadata("authorization", &key).unwrap();
             let host = Host::new("/".as_ref());
-            let run = wardeon_agent::inventory::run(channel, "web-01".into(), host, true, asked);
+            let known = Known {
+                integrity: true,
+                containers,
+            };
+            let run = wardeon_agent::inventory::run(channel, "web-01".into(), host, known, asked);
             run.await;
         });
     });
@@ -276,7 +292,7 @@ fn the_agent_tells_the_hub_what_this_host_is() {
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             let lists = hub.host("web-01").map(|h| h.lists).unwrap_or_default();
-            if lists.iter().filter(|l| l.told_unix_nanos > since).count() == 7 {
+            if lists.iter().filter(|l| l.told_unix_nanos > since).count() == 8 {
                 return lists;
             }
             assert!(Instant::now() < deadline, "{lists:?}");
@@ -310,6 +326,35 @@ fn the_agent_tells_the_hub_what_this_host_is() {
     );
     let found = hub.find(InventoryPart::Settings, "linux.there");
     assert_eq!(found[0].setting.as_ref().unwrap().value, "yes");
+    let found = hub.find(
+        InventoryPart::Containers,
+        "privileged RUNNING net_admin 8080",
+    );
+    let found: Vec<_> = found.into_iter().map(|i| i.container.unwrap()).collect();
+    let began = 1_798_876_672_000_000_000;
+    let want = Container {
+        name: "shop".into(),
+        id: "ab".repeat(32),
+        image: "nginx:1.29".into(),
+        state: pb::ContainerState::Running,
+        created_unix_nanos: began - SEC,
+        started_unix_nanos: began,
+        ended_unix_nanos: 0,
+        exit_code: -1,
+        command: "nginx -g daemon off;".into(),
+        user: "web".into(),
+        ports: "0.0.0.0:8080->80/tcp".into(),
+        privileged: true,
+        mounts: "/etc:/x".into(),
+        shares: "pid".into(),
+        capabilities: "NET_ADMIN".into(),
+        devices: "/dev/sda".into(),
+        security: "seccomp=unconfined".into(),
+    };
+    assert_eq!(found, [want]);
+    for none in ["run", "privilege", "ended"] {
+        assert!(hub.find(InventoryPart::Containers, none).is_empty());
+    }
     if Path::new("/var/lib/dpkg/status").exists() {
         let found = hub.find(InventoryPart::Packages, "dpkg");
         let dpkg = found.iter().filter_map(|i| i.package.as_ref());

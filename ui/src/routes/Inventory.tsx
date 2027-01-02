@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // What is on all hosts together: which there are, and where a package, a port,
-// a process or an account is.
+// a process, an account or a container is.
 
 import { Code as Status } from '@connectrpc/connect'
 import { Alert, Badge, Button, Group, Loader, SegmentedControl, Stack, Table, Text, TextInput, Title } from '@mantine/core'
@@ -38,9 +38,9 @@ export default function Inventory() {
     <Stack gap="lg">
       <Group justify="space-between">
         <Title order={1}>Inventory</Title>
-        <Group gap="xs">
+        <Group gap="xs" maw="100%">
           {busy && <Loader size="xs" aria-label="Refreshing" />}
-          <SegmentedControl aria-label="What to list" size="xs" value={show} onChange={(v) => go(v as Show, typed)} data={SHOW} />
+          <SegmentedControl aria-label="What to list" size="xs" maw="100%" style={{ overflowX: 'auto' }} value={show} onChange={(v) => go(v as Show, typed)} data={SHOW} />
         </Group>
       </Group>
       <TextInput

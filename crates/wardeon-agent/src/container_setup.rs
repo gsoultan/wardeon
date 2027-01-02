@@ -4,12 +4,41 @@
 //! How a container is set up, as far as it says what the container can do to
 //! its host.
 
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use wardeon_core::json::{self, Spare, Value};
 
-use super::tell::{Ask, cut};
+/// Who knows more of a container.
+pub trait Ask {
+    /// The answer to `GET what`, if there is one.
+    fn ask(&self, what: &str) -> Option<String>;
+}
+
+/// `text` up to `most` bytes.
+#[must_use]
+pub fn cut(text: &str, most: usize) -> &str {
+    if text.len() <= most {
+        return text;
+    }
+    let end = (0..=most).rev().find(|i| text.is_char_boundary(*i));
+    text.get(..end.unwrap_or(0)).unwrap_or("")
+}
+
+/// What the file at `path` says, if that is no more than `most` bytes.
+///
+/// # Errors
+/// If it is more, or cannot be read.
+pub fn small(path: &Path, most: u64) -> io::Result<String> {
+    let mut text = String::new();
+    let n = File::open(path)?.take(most + 1).read_to_string(&mut text)?;
+    if n as u64 > most {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(text)
+}
 
 /// The most volumes that are asked about for one container.
 const MAX_VOLUMES: usize = 256;
@@ -17,6 +46,8 @@ const MAX_VOLUMES: usize = 256;
 pub const MAX_LIST_BYTES: usize = 1024;
 /// And of one part of it.
 const MAX_PART_BYTES: usize = 300;
+/// What Docker keeps of a volume.
+const MAX_VOLUME_BYTES: u64 = 64 * 1024;
 
 /// What there is to say of one container.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -40,6 +71,7 @@ pub struct About {
 }
 
 /// What a command is known by.
+#[must_use]
 pub fn mark(command: &str) -> u64 {
     let mut h = DefaultHasher::new();
     command.trim_end().hash(&mut h);
@@ -62,43 +94,93 @@ impl About {
         let (mut shell, mut test) = (None, None);
         let whole = json::object(text, false, &mut Spare::default(), |name, value| {
             match (name, value) {
-                ("HostConfig.Privileged", Value::Bool(yes)) => about.privileged = yes,
-                ("HostConfig.NetworkMode", Value::Text("host")) => {
-                    add(&mut about.shares, "network");
+                ("Mounts", Value::Raw(list)) => {
+                    let mut device = |name: &str| device(name, docker);
+                    let all = json::items(list).flatten();
+                    mounts(all, &mut device, &mut about.mounts);
                 }
-                ("HostConfig.PidMode", Value::Text("host")) => add(&mut about.shares, "pid"),
-                ("HostConfig.IpcMode", Value::Text("host")) => add(&mut about.shares, "ipc"),
-                ("HostConfig.CapAdd", Value::Raw(list)) => {
-                    let mut all = Vec::new();
-                    each(list, |c| {
-                        let c = c.to_ascii_uppercase();
-                        all.push(c.strip_prefix("CAP_").unwrap_or(&c).to_owned());
-                    });
-                    fill(&mut about.capabilities, all);
-                }
-                ("HostConfig.SecurityOpt", Value::Raw(list)) => {
-                    let mut all = Vec::new();
-                    each(list, |o| {
-                        // A profile of one's own is given whole.
-                        let own = o.starts_with("seccomp={");
-                        all.push(if own { "seccomp=own" } else { o }.to_owned());
-                    });
-                    fill(&mut about.security, all);
-                }
-                ("HostConfig.Devices", Value::Raw(list)) => {
-                    let devices = json::items(list).flatten();
-                    let all = devices.map(|d| texts(d, ["PathOnHost"]).concat());
-                    fill(&mut about.devices, all.collect());
-                }
-                ("Mounts", Value::Raw(list)) => mounts(list, docker, &mut about.mounts),
                 ("Config.Shell", Value::Raw(list)) => shell = Some(list),
                 ("Config.Healthcheck.Test", Value::Raw(list)) => test = Some(list),
-                _ => {}
+                _ => {
+                    if let Some(name) = name.strip_prefix("HostConfig.") {
+                        about.host(name, value);
+                    }
+                }
             }
         });
         whole.ok()?;
+        about.implied();
         about.health = health(test, shell);
         Some(about)
+    }
+
+    /// The same from Docker's own files, without its health: `host` is what the
+    /// one about its host says, and `points` the object with its mounts. What
+    /// volumes there are is in the folder `volumes`.
+    #[must_use]
+    pub fn of_files(host: &str, points: Option<&str>, volumes: &Path) -> About {
+        let mut about = About::default();
+        let _ = json::object(host, true, &mut Spare::default(), |name, value| {
+            about.host(name, value);
+        });
+        let mut all = Vec::new();
+        if let Some(points) = points {
+            let _ = json::object(points, true, &mut Spare::default(), |_, value| {
+                if let Value::Raw(m) = value {
+                    all.push(m);
+                }
+            });
+        }
+        let mut device = |name: &str| {
+            let text = small(&volumes.join(name).join("opts.json"), MAX_VOLUME_BYTES).ok()?;
+            texts(&text, ["MountDevice"]).into_iter().next()
+        };
+        mounts(all.into_iter(), &mut device, &mut about.mounts);
+        about.implied();
+        about
+    }
+
+    /// Leaves out what Docker itself adds to one that is privileged or shares
+    /// its processes, as nobody asked for it.
+    fn implied(&mut self) {
+        let shares = |what| self.shares.split(", ").any(|s| s == what);
+        if self.privileged || shares("pid") || shares("ipc") {
+            let asked = self.security.split(", ").filter(|o| *o != "label=disable");
+            self.security = asked.collect::<Vec<_>>().join(", ");
+        }
+    }
+
+    /// Takes one of the things its host was asked for.
+    fn host(&mut self, name: &str, value: Value<'_, '_>) {
+        match (name, value) {
+            ("Privileged", Value::Bool(yes)) => self.privileged = yes,
+            ("NetworkMode", Value::Text("host")) => add(&mut self.shares, "network"),
+            ("PidMode", Value::Text("host")) => add(&mut self.shares, "pid"),
+            ("IpcMode", Value::Text("host")) => add(&mut self.shares, "ipc"),
+            ("CapAdd", Value::Raw(list)) => {
+                let mut all = Vec::new();
+                each(list, |c| {
+                    let c = c.to_ascii_uppercase();
+                    all.push(c.strip_prefix("CAP_").unwrap_or(&c).to_owned());
+                });
+                fill(&mut self.capabilities, all);
+            }
+            ("SecurityOpt", Value::Raw(list)) => {
+                let mut all = Vec::new();
+                each(list, |o| {
+                    // A profile of one's own is given whole.
+                    let own = o.starts_with("seccomp={");
+                    all.push(if own { "seccomp=own" } else { o }.to_owned());
+                });
+                fill(&mut self.security, all);
+            }
+            ("Devices", Value::Raw(list)) => {
+                let devices = json::items(list).flatten();
+                let all = devices.map(|d| texts(d, ["PathOnHost"]).concat());
+                fill(&mut self.devices, all.collect());
+            }
+            _ => {}
+        }
     }
 }
 
@@ -124,18 +206,23 @@ fn health(test: Option<&str>, shell: Option<&str>) -> Option<u64> {
     Some(mark(&line.join(" ")))
 }
 
-/// Adds the files of the host in the list of mounts `list` to `into`.
-fn mounts(list: &str, docker: &impl Ask, into: &mut String) {
+/// Adds the files of the host in `mounts`, each an object, to `into`. `device`
+/// says what a volume is.
+fn mounts<'a>(
+    mounts: impl Iterator<Item = &'a str>,
+    device: &mut dyn FnMut(&str) -> Option<String>,
+    into: &mut String,
+) {
     let mut all = Vec::new();
     let mut volumes = 0;
-    for m in json::items(list).flatten() {
+    for m in mounts {
         let [kind, name, source, target] = texts(m, ["Type", "Name", "Source", "Destination"]);
         let from = match kind.as_str() {
             "bind" => source,
             // One may be made that is a folder of the host all the same.
-            "volume" if volumes < MAX_VOLUMES => {
+            "volume" if volumes < MAX_VOLUMES && may_be_more(&name) => {
                 volumes += 1;
-                match device(&name, docker) {
+                match device(&name).filter(|d| d.starts_with('/')) {
                     Some(d) => d,
                     None => continue,
                 }
@@ -166,14 +253,17 @@ fn fill(list: &mut String, mut all: Vec<String>) {
     }
 }
 
-/// What of the host the volume `name` is, if it is not one of Docker's own.
-fn device(name: &str, docker: &impl Ask) -> Option<String> {
+/// Whether the volume `name` may be something of the host, and its name can be
+/// asked for.
+fn may_be_more(name: &str) -> bool {
     let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-');
     // Docker gives one without a name 64 digits, and no device.
     let usual = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
-    if usual || name.is_empty() || name.len() > 255 || !name.bytes().all(plain) {
-        return None;
-    }
+    !usual && !name.starts_with('.') && (1..=255).contains(&name.len()) && name.bytes().all(plain)
+}
+
+/// What of the host the volume `name` is, if it is not one of Docker's own.
+fn device(name: &str, docker: &impl Ask) -> Option<String> {
     let text = docker.ask(&format!("/volumes/{name}"))?;
     let mut device = None;
     json::object(&text, false, &mut Spare::default(), |name, value| {
@@ -182,11 +272,12 @@ fn device(name: &str, docker: &impl Ask) -> Option<String> {
         }
     })
     .ok()?;
-    device.filter(|d| d.starts_with('/'))
+    device
 }
 
 /// The members of `object` with these names, as far as they are texts.
-fn texts<const N: usize>(object: &str, names: [&str; N]) -> [String; N] {
+#[must_use]
+pub fn texts<const N: usize>(object: &str, names: [&str; N]) -> [String; N] {
     let mut all = [const { String::new() }; N];
     let _ = json::object(object, true, &mut Spare::default(), |name, value| {
         let to = names.iter().zip(&mut all).find(|(n, _)| **n == name);

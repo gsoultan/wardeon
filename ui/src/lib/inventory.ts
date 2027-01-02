@@ -5,14 +5,14 @@
 // the address, and how it writes what agents tell. Names and commands are text
 // from a host an attacker may control.
 
-import { InventoryPart, PasswordState, type NetworkInterface, type System } from '../gen/wardeon/v1/inventory_pb'
+import { ContainerState, InventoryPart, PasswordState, type Container, type NetworkInterface, type System } from '../gen/wardeon/v1/inventory_pb'
 import { isLoopback } from './agents'
-import { bytes, count, searchFor } from './format'
+import { ago, bytes, count, searchFor } from './format'
 
 /** The hub's own limit. */
 export const MAX_FILTER = 128
 
-export type List = 'packages' | 'ports' | 'processes' | 'accounts'
+export type List = 'packages' | 'ports' | 'processes' | 'accounts' | 'containers'
 export type Show = 'hosts' | List
 
 interface Words {
@@ -30,9 +30,10 @@ export const LISTS: Record<List, Words> = {
   ports: { part: InventoryPart.PORTS, label: 'Open ports', one: 'open port', many: 'open ports', every: 'minute', placeholder: 'A port, an account or a program' },
   processes: { part: InventoryPart.PROCESSES, label: 'Processes', one: 'process', many: 'processes', every: 'hour', placeholder: 'Part of a name or a command, or an account' },
   accounts: { part: InventoryPart.ACCOUNTS, label: 'Accounts', one: 'account', many: 'accounts', every: 'minute', placeholder: 'Part of a name, a group or a shell' },
+  containers: { part: InventoryPart.CONTAINERS, label: 'Containers', one: 'container', many: 'containers', every: 'minute', placeholder: 'Part of a name, an image or a path, or running' },
 }
 
-export const LIST_NAMES = ['packages', 'ports', 'processes', 'accounts'] as const satisfies readonly List[]
+export const LIST_NAMES = ['packages', 'ports', 'processes', 'accounts', 'containers'] as const satisfies readonly List[]
 
 function isList(v: unknown): v is List {
   return LIST_NAMES.includes(v as List)
@@ -79,6 +80,30 @@ export const PASSWORD: Record<PasswordState, string> = {
   [PasswordState.NONE]: 'none',
   [PasswordState.LOCKED]: 'locked',
   [PasswordState.SET]: 'set',
+}
+
+export const DOES: Record<ContainerState, { label: string; color: string }> = {
+  [ContainerState.UNSPECIFIED]: { label: 'unknown', color: 'gray' },
+  [ContainerState.CREATED]: { label: 'created', color: 'gray' },
+  [ContainerState.RUNNING]: { label: 'running', color: 'teal' },
+  [ContainerState.PAUSED]: { label: 'paused', color: 'yellow' },
+  [ContainerState.RESTARTING]: { label: 'restarting', color: 'red' },
+  [ContainerState.ENDED]: { label: 'ended', color: 'gray' },
+  [ContainerState.DEAD]: { label: 'dead', color: 'red' },
+}
+
+/** Since when a container does what it does, and how it ended. Nothing if it never ran. */
+export function since(c: Pick<Container, 'state' | 'startedUnixNanos' | 'endedUnixNanos' | 'exitCode'>): string {
+  const runs = c.state === ContainerState.RUNNING || c.state === ContainerState.PAUSED
+  const at = runs ? c.startedUnixNanos : c.endedUnixNanos
+  if (at === 0n) return ''
+  return runs ? `Started ${ago(at)}` : `Ended ${ago(at)} with code ${c.exitCode}`
+}
+
+/** What a container has of its host beside what all have, in lines. */
+export function ofHost(c: Pick<Container, 'mounts' | 'shares' | 'capabilities' | 'devices' | 'security'>): string[] {
+  const all: [string, string][] = [['Files', c.mounts], ['Shares', c.shares], ['Rights', c.capabilities], ['Devices', c.devices], ['Options', c.security]]
+  return all.filter(([, what]) => what !== '').map(([name, what]) => `${name}: ${what}`)
 }
 
 /**

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-//! What is on this host: packages, ports, processes, accounts, the system and
-//! its network, for the hub's inventory (ADR 0020).
+//! What is on this host: packages, ports, processes, accounts, containers, the
+//! system and its network, for the hub's inventory (ADR 0020).
 //!
 //! Once a minute the agent asks the kernel who listens, and looks whether the
 //! files have changed in which accounts and packages are kept. That costs less
@@ -13,6 +13,7 @@
 
 mod body;
 mod command;
+mod containers;
 #[cfg(unix)]
 mod linux;
 mod setting;
@@ -24,8 +25,10 @@ mod windows;
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io;
 use std::net::IpAddr;
+use std::path::PathBuf;
 
 use body::Body;
+use containers::Containers;
 #[cfg(unix)]
 pub use linux::{Host, Running, around, running};
 pub use teller::run;
@@ -52,6 +55,7 @@ const PACKAGES: u32 = 5;
 const PORTS: u32 = 6;
 const PROCESSES: u32 = 7;
 const ACCOUNTS: u32 = 8;
+const CONTAINERS: u32 = 10;
 
 /// A part of the inventory, numbered as in `InventoryPart`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,9 +75,11 @@ pub enum Part {
     Accounts,
     /// How it is set up.
     Settings,
+    /// The containers of Docker.
+    Containers,
 }
 
-const PARTS: usize = 7;
+const PARTS: usize = 8;
 
 impl Part {
     fn at(self) -> usize {
@@ -90,6 +96,7 @@ impl Part {
             Part::Processes => "processes",
             Part::Accounts => "accounts",
             Part::Settings => "settings",
+            Part::Containers => "containers",
         }
     }
 }
@@ -106,17 +113,31 @@ pub struct Found {
 }
 
 /// What is looked at every time.
-const OFTEN: [Part; 4] = [Part::Accounts, Part::Packages, Part::Ports, Part::Settings];
+const OFTEN: [Part; 5] = [
+    Part::Accounts,
+    Part::Packages,
+    Part::Ports,
+    Part::Settings,
+    Part::Containers,
+];
 /// What only is when everything is.
 const SELDOM: [Part; 3] = [Part::System, Part::Network, Part::Processes];
+
+/// What is known of this host without looking at it.
+#[derive(Clone, Debug)]
+pub struct Known {
+    /// Whether its files are watched, which is told beside how it is set up.
+    pub integrity: bool,
+    /// The folder in which Docker keeps its containers, if it is there.
+    pub containers: PathBuf,
+}
 
 /// Looks at this host, and knows what the hub has of it.
 #[derive(Debug)]
 pub struct Look {
     host: Host,
-    /// Whether the files of this host are watched, which is told beside how it
-    /// is set up.
     integrity: bool,
+    containers: Containers,
     body: Body,
     /// What stands for what the hub has of each part.
     has: [Option<u64>; PARTS],
@@ -125,12 +146,13 @@ pub struct Look {
 }
 
 impl Look {
-    /// At `host`, whose files are watched if `integrity` says so.
+    /// At `host`, of which so much is `known`.
     #[must_use]
-    pub fn new(host: Host, integrity: bool) -> Look {
+    pub fn new(host: Host, known: Known) -> Look {
         Look {
             host,
-            integrity,
+            integrity: known.integrity,
+            containers: Containers::new(known.containers),
             body: Body::default(),
             has: [None; PARTS],
             failing: [false; PARTS],
@@ -161,7 +183,11 @@ impl Look {
             };
             setting.tell(&mut self.body);
         }
-        let read = self.host.write(part, again, &mut self.body);
+        let read = match part {
+            // Docker keeps them the same way everywhere.
+            Part::Containers => self.containers.write(again, &mut self.body),
+            _ => self.host.write(part, again, &mut self.body),
+        };
         if self.works(part, read.as_ref().err()) && read.is_ok_and(|wrote| wrote) {
             self.found(part, each);
         }

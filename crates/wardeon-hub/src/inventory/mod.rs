@@ -25,8 +25,8 @@ use wardeon_core::wire::Batch;
 use crate::accounts::replace;
 use crate::configuration::Configuration;
 use crate::proto::wardeon::v1::{
-    Inventory, InventoryItem, InventoryList, InventoryPart, LocalAccount, Network, Package, Port,
-    Process, Setting, System,
+    Container, Inventory, InventoryItem, InventoryList, InventoryPart, LocalAccount, Network,
+    Package, Port, Process, Setting, System,
 };
 use item::Item;
 pub use item::within;
@@ -42,7 +42,7 @@ const MAX_FILE_BYTES: u64 = 4 << 20;
 const AT_ONCE: usize = 2;
 
 /// The parts, and the folder of each.
-const PARTS: [(InventoryPart, &str); 7] = [
+const PARTS: [(InventoryPart, &str); 8] = [
     (InventoryPart::System, "system"),
     (InventoryPart::Network, "network"),
     (InventoryPart::Packages, "packages"),
@@ -50,6 +50,7 @@ const PARTS: [(InventoryPart, &str); 7] = [
     (InventoryPart::Processes, "processes"),
     (InventoryPart::Accounts, "accounts"),
     (InventoryPart::Settings, "settings"),
+    (InventoryPart::Containers, "containers"),
 ];
 
 #[derive(Default)]
@@ -281,6 +282,7 @@ impl Inventories {
                 InventoryPart::Processes => item::count::<Process>(&bytes),
                 InventoryPart::Accounts => item::count::<LocalAccount>(&bytes),
                 InventoryPart::Settings => item::count::<Setting>(&bytes),
+                InventoryPart::Containers => item::count::<Container>(&bytes),
                 _ => item::count::<Package>(&bytes),
             };
             let Some((n, head)) = counted.ok().filter(|(_, h)| h.told != 0) else {
@@ -306,6 +308,7 @@ impl Inventories {
             InventoryPart::Processes => self.search_in::<Process>(ask),
             InventoryPart::Accounts => self.search_in::<LocalAccount>(ask),
             InventoryPart::Settings => self.search_in::<Setting>(ask),
+            InventoryPart::Containers => self.search_in::<Container>(ask),
             _ => self.search_in::<Package>(ask),
         }
     }

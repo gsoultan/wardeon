@@ -51,11 +51,13 @@ impl Files {
             container: None,
             gone: Gone::No,
         });
-        let folder = config.containers.as_ref();
         Files {
             all: all.collect(),
             paths: config.files.clone(),
-            folder: folder.map(|(f, names)| (f.clone(), Folder::new(f.clone(), names.clone()))),
+            folder: config.container_logs.as_ref().map(|names| {
+                let at = config.containers.clone();
+                (at.clone(), Folder::new(at, names.clone()))
+            }),
             max_line: config.max_line,
             start: config.start,
             said: false,

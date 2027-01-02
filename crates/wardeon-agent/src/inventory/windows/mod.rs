@@ -99,6 +99,7 @@ impl Host {
             Part::Network => network::write(to)?,
             Part::Processes => processes::write(&mut self.names, to)?,
             Part::Settings => self.settings.write(&mut self.room, to)?,
+            Part::Containers => return Ok(false),
         }
         Ok(true)
     }

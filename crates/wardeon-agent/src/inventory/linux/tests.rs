@@ -184,7 +184,14 @@ pub(super) struct Host(pub(super) PathBuf);
 impl Host {
     /// What looks at it.
     fn agent(&self) -> Look {
-        Look::new(super::Host::new(&self.0), true)
+        Look::new(super::Host::new(&self.0), self.known(true))
+    }
+
+    fn known(&self, integrity: bool) -> Known {
+        Known {
+            integrity,
+            containers: self.0.join("var/lib/docker/containers"),
+        }
     }
 
     pub(super) fn new(name: &str) -> Host {
@@ -729,7 +736,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
     host.with("var/lib/dpkg/status", STATUS)
         .with("proc/net/tcp", TCP);
     let mut at = host.agent();
-    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert!(look(&mut at, false).is_empty());
     // Written again, and the same.
     host.with("etc/passwd", PASSWD);
@@ -752,7 +759,7 @@ fn only_what_changed_is_told_until_the_hub_asks_for_all() {
     assert_eq!(found, [Part::Accounts]);
     assert_eq!(parts(&look(&mut at, false)), [6]);
     at.forget();
-    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(parts(&look(&mut at, true)), [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 #[test]
@@ -761,7 +768,7 @@ fn a_host_that_shows_nothing_is_no_error() {
     let mut at = host.agent();
     let told = look(&mut at, true);
     // That nobody has an account there cannot be.
-    assert_eq!(parts(&told), [1, 2, 3, 4, 5]);
+    assert_eq!(parts(&told), [1, 2, 3, 4, 5, 8]);
     assert!(
         told.values()
             .all(|t| t.left_out == 0 && t.packages.is_empty())
@@ -778,7 +785,7 @@ fn it_is_told_whether_files_are_watched() {
     let host = Host::new("watched");
     host.with("etc/passwd", PASSWD).with("etc/group", GROUP);
     for (integrity, value) in [(true, "on"), (false, "off")] {
-        let mut at = Look::new(super::Host::new(&host.0), integrity);
+        let mut at = Look::new(super::Host::new(&host.0), host.known(integrity));
         let told = look(&mut at, true);
         let told = told[&(Part::Settings as u8)].settings.iter();
         let of: Vec<_> = told.filter(|s| s.name == "wardeon.integrity").collect();

@@ -14,15 +14,15 @@ use kinetio_http::protobuf::{DecodeError, Message, Reader, WireType};
 
 use crate::alerts::cut;
 use crate::proto::wardeon::v1::{
-    Inventory, InventoryItem, InventoryPart, LocalAccount, Network, Package, Port, Process,
-    Setting, System,
+    Container, ContainerState, Inventory, InventoryItem, InventoryPart, LocalAccount, Network,
+    Package, Port, Process, Setting, System,
 };
 
 /// The most bytes of what is no list: a system and a network.
 const MAX_ONE_BYTES: usize = 64 * 1024;
 /// The most bytes of a name, a version and the like.
 const MAX_TEXT: usize = 256;
-/// The most bytes of a program with its arguments.
+/// The most bytes of a program with its arguments, and of a list in a text.
 const MAX_COMMAND: usize = 1024;
 /// The most groups of an account, and disks and addresses of a host.
 const MAX_INNER: usize = 1000;
@@ -246,6 +246,74 @@ impl Item for Setting {
     }
 }
 
+impl Item for Container {
+    const TAG: u32 = 10;
+    const MOST: usize = 1_000;
+    const WHAT: &'static str = "containers";
+
+    fn clean(&mut self) {
+        for text in [
+            &mut self.name,
+            &mut self.id,
+            &mut self.image,
+            &mut self.user,
+        ] {
+            tidy(text, MAX_TEXT);
+        }
+        for text in [
+            &mut self.command,
+            &mut self.ports,
+            &mut self.mounts,
+            &mut self.shares,
+            &mut self.capabilities,
+            &mut self.devices,
+            &mut self.security,
+        ] {
+            tidy(text, MAX_COMMAND);
+        }
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        (&self.name, &self.id).cmp(&(&other.name, &other.id))
+    }
+
+    /// What it is, such as `running` or `privileged`, is found only whole.
+    fn has(&self, word: &str) -> bool {
+        let does = match self.state {
+            ContainerState::Unspecified => "",
+            ContainerState::Created => "created",
+            ContainerState::Running => "running",
+            ContainerState::Paused => "paused",
+            ContainerState::Restarting => "restarting",
+            ContainerState::Ended => "ended",
+            ContainerState::Dead => "dead",
+        };
+        let all = [
+            &self.name,
+            &self.id,
+            &self.image,
+            &self.user,
+            &self.command,
+            &self.ports,
+            &self.mounts,
+            &self.shares,
+            &self.capabilities,
+            &self.devices,
+            &self.security,
+        ];
+        does.eq_ignore_ascii_case(word)
+            || self.privileged && word.eq_ignore_ascii_case("privileged")
+            || all.iter().any(|t| within(t, word))
+    }
+
+    fn on(self, host: &str) -> InventoryItem {
+        InventoryItem {
+            container: Some(self),
+            ..of(host)
+        }
+    }
+}
+
 fn of(host: &str) -> InventoryItem {
     InventoryItem {
         host: host.to_owned(),
@@ -376,6 +444,7 @@ pub fn take(part: InventoryPart, bytes: &[u8]) -> Result<Inventory, String> {
         InventoryPart::Processes => (all.processes, all.left_out) = list(bytes)?,
         InventoryPart::Accounts => (all.accounts, all.left_out) = list(bytes)?,
         InventoryPart::Settings => (all.settings, all.left_out) = list(bytes)?,
+        InventoryPart::Containers => (all.containers, all.left_out) = list(bytes)?,
         InventoryPart::Unspecified => return Err("say which part of the inventory it is".into()),
     }
     Ok(all)

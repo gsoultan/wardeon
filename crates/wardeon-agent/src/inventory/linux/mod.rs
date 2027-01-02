@@ -105,6 +105,7 @@ impl Host {
                 settings::write(root, names, reader, to)?;
             }
             Part::Processes => processes::write(root, names, reader, to),
+            Part::Containers => return Ok(false),
         }
         Ok(true)
     }

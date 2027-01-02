@@ -107,6 +107,13 @@ if systemctl is-active --quiet docker; then
     # What one writes comes under its name.
     docker run -d --name "$word-log" --network none smoke:1 /sh -c "echo wrote $word; exec /sleep 600" >/dev/null
     says 15 "wrote $word" || fail "what a container writes does not reach the hub"
+    # The agent looks once a minute which there are.
+    for _ in $(seq 90); do
+        there=$(call InventoryService/SearchInventory "{\"part\":\"INVENTORY_PART_CONTAINERS\",\"filter\":\"$word-log running\"}")
+        [[ $there == *"$word-log"* ]] && break
+        sleep 1
+    done
+    [[ $there == *"$word-log"* ]] || fail "a container is not in the inventory"
     docker rm -f "$word-log" >/dev/null
     # It ends with Docker, does not start it again, and comes back with it.
     systemctl stop docker.socket docker.service

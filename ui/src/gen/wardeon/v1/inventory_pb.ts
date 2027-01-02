@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/inventory.proto.
  */
 export const file_wardeon_v1_inventory: GenFile = /*@__PURE__*/
-  fileDesc("Chp3YXJkZW9uL3YxL2ludmVudG9yeS5wcm90bxIKd2FyZGVvbi52MSLDAgoJSW52ZW50b3J5EhcKD3RvbGRfdW5peF9uYW5vcxgBIAEoAxIQCghsZWZ0X291dBgCIAEoDRIiCgZzeXN0ZW0YAyABKAsyEi53YXJkZW9uLnYxLlN5c3RlbRIkCgduZXR3b3JrGAQgASgLMhMud2FyZGVvbi52MS5OZXR3b3JrEiUKCHBhY2thZ2VzGAUgAygLMhMud2FyZGVvbi52MS5QYWNrYWdlEh8KBXBvcnRzGAYgAygLMhAud2FyZGVvbi52MS5Qb3J0EiYKCXByb2Nlc3NlcxgHIAMoCzITLndhcmRlb24udjEuUHJvY2VzcxIqCghhY2NvdW50cxgIIAMoCzIYLndhcmRlb24udjEuTG9jYWxBY2NvdW50EiUKCHNldHRpbmdzGAkgAygLMhMud2FyZGVvbi52MS5TZXR0aW5nIvoBCgZTeXN0ZW0SCgoCb3MYASABKAkSDQoFb3NfaWQYAiABKAkSEgoKb3NfdmVyc2lvbhgDIAEoCRIOCgZrZXJuZWwYBCABKAkSFAoMYXJjaGl0ZWN0dXJlGAUgASgJEgsKA2NwdRgGIAEoCRIMCgRjcHVzGAcgASgNEhQKDG1lbW9yeV9ieXRlcxgIIAEoBBIOCgZ2ZW5kb3IYCSABKAkSDQoFbW9kZWwYCiABKAkSDgoGc2VyaWFsGAsgASgJEhoKEnN0YXJ0ZWRfdW5peF9uYW5vcxgMIAEoAxIfCgVkaXNrcxgNIAMoCzIQLndhcmRlb24udjEuRGlzayIyCgREaXNrEgwKBG5hbWUYASABKAkSDQoFbW9kZWwYAiABKAkSDQoFYnl0ZXMYAyABKAQiYgoHTmV0d29yaxIwCgppbnRlcmZhY2VzGAEgAygLMhwud2FyZGVvbi52MS5OZXR3b3JrSW50ZXJmYWNlEhAKCGdhdGV3YXlzGAIgAygJEhMKC2Ruc19zZXJ2ZXJzGAMgAygJImEKEE5ldHdvcmtJbnRlcmZhY2USDAoEbmFtZRgBIAEoCRILCgNtYWMYAiABKAkSEQoJYWRkcmVzc2VzGAMgAygJEgoKAnVwGAQgASgIEhMKC3Byb21pc2N1b3VzGAUgASgIIsIBCgdQYWNrYWdlEgwKBG5hbWUYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIUCgxhcmNoaXRlY3R1cmUYAyABKAkSDgoGdmVuZG9yGAQgASgJEg4KBnNvdXJjZRgFIAEoCRIOCgZmb3JtYXQYBiABKAkSHAoUaW5zdGFsbGVkX3VuaXhfbmFub3MYByABKAMSDAoEdXNlchgIIAEoCRIWCg5zb3VyY2VfdmVyc2lvbhgJIAEoCRIOCgZtb2R1bGUYCiABKAkiVwoEUG9ydBIRCgl0cmFuc3BvcnQYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIMCgRwb3J0GAMgASgNEgwKBHVzZXIYBCABKAkSDwoHcHJvY2VzcxgFIAEoCSJzCgdQcm9jZXNzEgsKA3BpZBgBIAEoDRISCgpwYXJlbnRfcGlkGAIgASgNEgwKBG5hbWUYAyABKAkSDAoEdXNlchgEIAEoCRIPCgdjb21tYW5kGAUgASgJEhoKEnN0YXJ0ZWRfdW5peF9uYW5vcxgGIAEoAyLBAQoMTG9jYWxBY2NvdW50EgwKBG5hbWUYASABKAkSCgoCaWQYAiABKAkSEQoJZnVsbF9uYW1lGAMgASgJEgwKBGhvbWUYBCABKAkSDQoFc2hlbGwYBSABKAkSDgoGZ3JvdXBzGAYgAygJEisKCHBhc3N3b3JkGAcgASgOMhkud2FyZGVvbi52MS5QYXNzd29yZFN0YXRlEhUKDWFkbWluaXN0cmF0b3IYCCABKAgSEwoLY2FuX3NpZ25faW4YCSABKAgiZAoWUmVwb3J0SW52ZW50b3J5UmVxdWVzdBIOCgZzZW5kZXIYASABKAkSJwoEcGFydBgCIAEoDjIZLndhcmRlb24udjEuSW52ZW50b3J5UGFydBIRCglpbnZlbnRvcnkYAyABKAwiGQoXUmVwb3J0SW52ZW50b3J5UmVzcG9uc2UiXwoESG9zdBIMCgRuYW1lGAEgASgJEiIKBnN5c3RlbRgCIAEoCzISLndhcmRlb24udjEuU3lzdGVtEiUKBXN0YXRlGAMgASgOMhYud2FyZGVvbi52MS5BZ2VudFN0YXRlIlIKB1NldHRpbmcSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCRIMCgRmaWxlGAMgASgJEgwKBG9ubHkYBCABKAkSDgoGdW5yZWFkGAUgASgIIkEKEExpc3RIb3N0c1JlcXVlc3QSDQoFbGltaXQYASABKA0SDgoGb2Zmc2V0GAIgASgNEg4KBmZpbHRlchgDIAEoCSJDChFMaXN0SG9zdHNSZXNwb25zZRIfCgVob3N0cxgBIAMoCzIQLndhcmRlb24udjEuSG9zdBINCgV0b3RhbBgCIAEoDSIeCg5HZXRIb3N0UmVxdWVzdBIMCgRuYW1lGAEgASgJInIKDUludmVudG9yeUxpc3QSJwoEcGFydBgBIAEoDjIZLndhcmRlb24udjEuSW52ZW50b3J5UGFydBIXCg90b2xkX3VuaXhfbmFub3MYAiABKAMSDQoFY291bnQYAyABKA0SEAoIbGVmdF9vdXQYBCABKA0igQEKD0dldEhvc3RSZXNwb25zZRIeCgRob3N0GAEgASgLMhAud2FyZGVvbi52MS5Ib3N0EiQKB25ldHdvcmsYAiABKAsyEy53YXJkZW9uLnYxLk5ldHdvcmsSKAoFbGlzdHMYAyADKAsyGS53YXJkZW9uLnYxLkludmVudG9yeUxpc3QifgoWU2VhcmNoSW52ZW50b3J5UmVxdWVzdBInCgRwYXJ0GAEgASgOMhkud2FyZGVvbi52MS5JbnZlbnRvcnlQYXJ0EgwKBGhvc3QYAiABKAkSDgoGZmlsdGVyGAMgASgJEg0KBWxpbWl0GAQgASgNEg4KBm9mZnNldBgFIAEoDSJjChdTZWFyY2hJbnZlbnRvcnlSZXNwb25zZRIoCgVpdGVtcxgBIAMoCzIZLndhcmRlb24udjEuSW52ZW50b3J5SXRlbRINCgV0b3RhbBgCIAEoDRIPCgdwYXJ0aWFsGAMgASgIItoBCg1JbnZlbnRvcnlJdGVtEgwKBGhvc3QYASABKAkSJAoHcGFja2FnZRgCIAEoCzITLndhcmRlb24udjEuUGFja2FnZRIeCgRwb3J0GAMgASgLMhAud2FyZGVvbi52MS5Qb3J0EiQKB3Byb2Nlc3MYBCABKAsyEy53YXJkZW9uLnYxLlByb2Nlc3MSKQoHYWNjb3VudBgFIAEoCzIYLndhcmRlb24udjEuTG9jYWxBY2NvdW50EiQKB3NldHRpbmcYBiABKAsyEy53YXJkZW9uLnYxLlNldHRpbmciIgoSUmVmcmVzaEhvc3RSZXF1ZXN0EgwKBG5hbWUYASABKAkiFQoTUmVmcmVzaEhvc3RSZXNwb25zZSr1AQoNSW52ZW50b3J5UGFydBIeChpJTlZFTlRPUllfUEFSVF9VTlNQRUNJRklFRBAAEhkKFUlOVkVOVE9SWV9QQVJUX1NZU1RFTRABEhoKFklOVkVOVE9SWV9QQVJUX05FVFdPUksQAhIbChdJTlZFTlRPUllfUEFSVF9QQUNLQUdFUxADEhgKFElOVkVOVE9SWV9QQVJUX1BPUlRTEAQSHAoYSU5WRU5UT1JZX1BBUlRfUFJPQ0VTU0VTEAUSGwoXSU5WRU5UT1JZX1BBUlRfQUNDT1VOVFMQBhIbChdJTlZFTlRPUllfUEFSVF9TRVRUSU5HUxAHKnsKDVBhc3N3b3JkU3RhdGUSHgoaUEFTU1dPUkRfU1RBVEVfVU5TUEVDSUZJRUQQABIXChNQQVNTV09SRF9TVEFURV9OT05FEAESGQoVUEFTU1dPUkRfU1RBVEVfTE9DS0VEEAISFgoSUEFTU1dPUkRfU1RBVEVfU0VUEAMyqAMKEEludmVudG9yeVNlcnZpY2USWgoPUmVwb3J0SW52ZW50b3J5EiIud2FyZGVvbi52MS5SZXBvcnRJbnZlbnRvcnlSZXF1ZXN0GiMud2FyZGVvbi52MS5SZXBvcnRJbnZlbnRvcnlSZXNwb25zZRJICglMaXN0SG9zdHMSHC53YXJkZW9uLnYxLkxpc3RIb3N0c1JlcXVlc3QaHS53YXJkZW9uLnYxLkxpc3RIb3N0c1Jlc3BvbnNlEkIKB0dldEhvc3QSGi53YXJkZW9uLnYxLkdldEhvc3RSZXF1ZXN0Ghsud2FyZGVvbi52MS5HZXRIb3N0UmVzcG9uc2USWgoPU2VhcmNoSW52ZW50b3J5EiIud2FyZGVvbi52MS5TZWFyY2hJbnZlbnRvcnlSZXF1ZXN0GiMud2FyZGVvbi52MS5TZWFyY2hJbnZlbnRvcnlSZXNwb25zZRJOCgtSZWZyZXNoSG9zdBIeLndhcmRlb24udjEuUmVmcmVzaEhvc3RSZXF1ZXN0Gh8ud2FyZGVvbi52MS5SZWZyZXNoSG9zdFJlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_access]);
+  fileDesc("Chp3YXJkZW9uL3YxL2ludmVudG9yeS5wcm90bxIKd2FyZGVvbi52MSLuAgoJSW52ZW50b3J5EhcKD3RvbGRfdW5peF9uYW5vcxgBIAEoAxIQCghsZWZ0X291dBgCIAEoDRIiCgZzeXN0ZW0YAyABKAsyEi53YXJkZW9uLnYxLlN5c3RlbRIkCgduZXR3b3JrGAQgASgLMhMud2FyZGVvbi52MS5OZXR3b3JrEiUKCHBhY2thZ2VzGAUgAygLMhMud2FyZGVvbi52MS5QYWNrYWdlEh8KBXBvcnRzGAYgAygLMhAud2FyZGVvbi52MS5Qb3J0EiYKCXByb2Nlc3NlcxgHIAMoCzITLndhcmRlb24udjEuUHJvY2VzcxIqCghhY2NvdW50cxgIIAMoCzIYLndhcmRlb24udjEuTG9jYWxBY2NvdW50EiUKCHNldHRpbmdzGAkgAygLMhMud2FyZGVvbi52MS5TZXR0aW5nEikKCmNvbnRhaW5lcnMYCiADKAsyFS53YXJkZW9uLnYxLkNvbnRhaW5lciL6AQoGU3lzdGVtEgoKAm9zGAEgASgJEg0KBW9zX2lkGAIgASgJEhIKCm9zX3ZlcnNpb24YAyABKAkSDgoGa2VybmVsGAQgASgJEhQKDGFyY2hpdGVjdHVyZRgFIAEoCRILCgNjcHUYBiABKAkSDAoEY3B1cxgHIAEoDRIUCgxtZW1vcnlfYnl0ZXMYCCABKAQSDgoGdmVuZG9yGAkgASgJEg0KBW1vZGVsGAogASgJEg4KBnNlcmlhbBgLIAEoCRIaChJzdGFydGVkX3VuaXhfbmFub3MYDCABKAMSHwoFZGlza3MYDSADKAsyEC53YXJkZW9uLnYxLkRpc2siMgoERGlzaxIMCgRuYW1lGAEgASgJEg0KBW1vZGVsGAIgASgJEg0KBWJ5dGVzGAMgASgEImIKB05ldHdvcmsSMAoKaW50ZXJmYWNlcxgBIAMoCzIcLndhcmRlb24udjEuTmV0d29ya0ludGVyZmFjZRIQCghnYXRld2F5cxgCIAMoCRITCgtkbnNfc2VydmVycxgDIAMoCSJhChBOZXR3b3JrSW50ZXJmYWNlEgwKBG5hbWUYASABKAkSCwoDbWFjGAIgASgJEhEKCWFkZHJlc3NlcxgDIAMoCRIKCgJ1cBgEIAEoCBITCgtwcm9taXNjdW91cxgFIAEoCCLCAQoHUGFja2FnZRIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSFAoMYXJjaGl0ZWN0dXJlGAMgASgJEg4KBnZlbmRvchgEIAEoCRIOCgZzb3VyY2UYBSABKAkSDgoGZm9ybWF0GAYgASgJEhwKFGluc3RhbGxlZF91bml4X25hbm9zGAcgASgDEgwKBHVzZXIYCCABKAkSFgoOc291cmNlX3ZlcnNpb24YCSABKAkSDgoGbW9kdWxlGAogASgJIlcKBFBvcnQSEQoJdHJhbnNwb3J0GAEgASgJEg8KB2FkZHJlc3MYAiABKAkSDAoEcG9ydBgDIAEoDRIMCgR1c2VyGAQgASgJEg8KB3Byb2Nlc3MYBSABKAkicwoHUHJvY2VzcxILCgNwaWQYASABKA0SEgoKcGFyZW50X3BpZBgCIAEoDRIMCgRuYW1lGAMgASgJEgwKBHVzZXIYBCABKAkSDwoHY29tbWFuZBgFIAEoCRIaChJzdGFydGVkX3VuaXhfbmFub3MYBiABKAMiwQEKDExvY2FsQWNjb3VudBIMCgRuYW1lGAEgASgJEgoKAmlkGAIgASgJEhEKCWZ1bGxfbmFtZRgDIAEoCRIMCgRob21lGAQgASgJEg0KBXNoZWxsGAUgASgJEg4KBmdyb3VwcxgGIAMoCRIrCghwYXNzd29yZBgHIAEoDjIZLndhcmRlb24udjEuUGFzc3dvcmRTdGF0ZRIVCg1hZG1pbmlzdHJhdG9yGAggASgIEhMKC2Nhbl9zaWduX2luGAkgASgIIt8CCglDb250YWluZXISDAoEbmFtZRgBIAEoCRIKCgJpZBgCIAEoCRINCgVpbWFnZRgDIAEoCRIpCgVzdGF0ZRgEIAEoDjIaLndhcmRlb24udjEuQ29udGFpbmVyU3RhdGUSGgoSY3JlYXRlZF91bml4X25hbm9zGAUgASgDEhoKEnN0YXJ0ZWRfdW5peF9uYW5vcxgGIAEoAxIYChBlbmRlZF91bml4X25hbm9zGAcgASgDEhEKCWV4aXRfY29kZRgIIAEoBRIPCgdjb21tYW5kGAkgASgJEgwKBHVzZXIYCiABKAkSDQoFcG9ydHMYCyABKAkSEgoKcHJpdmlsZWdlZBgMIAEoCBIOCgZtb3VudHMYDSABKAkSDgoGc2hhcmVzGA4gASgJEhQKDGNhcGFiaWxpdGllcxgPIAEoCRIPCgdkZXZpY2VzGBAgASgJEhAKCHNlY3VyaXR5GBEgASgJImQKFlJlcG9ydEludmVudG9yeVJlcXVlc3QSDgoGc2VuZGVyGAEgASgJEicKBHBhcnQYAiABKA4yGS53YXJkZW9uLnYxLkludmVudG9yeVBhcnQSEQoJaW52ZW50b3J5GAMgASgMIhkKF1JlcG9ydEludmVudG9yeVJlc3BvbnNlIl8KBEhvc3QSDAoEbmFtZRgBIAEoCRIiCgZzeXN0ZW0YAiABKAsyEi53YXJkZW9uLnYxLlN5c3RlbRIlCgVzdGF0ZRgDIAEoDjIWLndhcmRlb24udjEuQWdlbnRTdGF0ZSJSCgdTZXR0aW5nEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkSDAoEZmlsZRgDIAEoCRIMCgRvbmx5GAQgASgJEg4KBnVucmVhZBgFIAEoCCJBChBMaXN0SG9zdHNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBm9mZnNldBgCIAEoDRIOCgZmaWx0ZXIYAyABKAkiQwoRTGlzdEhvc3RzUmVzcG9uc2USHwoFaG9zdHMYASADKAsyEC53YXJkZW9uLnYxLkhvc3QSDQoFdG90YWwYAiABKA0iHgoOR2V0SG9zdFJlcXVlc3QSDAoEbmFtZRgBIAEoCSJyCg1JbnZlbnRvcnlMaXN0EicKBHBhcnQYASABKA4yGS53YXJkZW9uLnYxLkludmVudG9yeVBhcnQSFwoPdG9sZF91bml4X25hbm9zGAIgASgDEg0KBWNvdW50GAMgASgNEhAKCGxlZnRfb3V0GAQgASgNIoEBCg9HZXRIb3N0UmVzcG9uc2USHgoEaG9zdBgBIAEoCzIQLndhcmRlb24udjEuSG9zdBIkCgduZXR3b3JrGAIgASgLMhMud2FyZGVvbi52MS5OZXR3b3JrEigKBWxpc3RzGAMgAygLMhkud2FyZGVvbi52MS5JbnZlbnRvcnlMaXN0In4KFlNlYXJjaEludmVudG9yeVJlcXVlc3QSJwoEcGFydBgBIAEoDjIZLndhcmRlb24udjEuSW52ZW50b3J5UGFydBIMCgRob3N0GAIgASgJEg4KBmZpbHRlchgDIAEoCRINCgVsaW1pdBgEIAEoDRIOCgZvZmZzZXQYBSABKA0iYwoXU2VhcmNoSW52ZW50b3J5UmVzcG9uc2USKAoFaXRlbXMYASADKAsyGS53YXJkZW9uLnYxLkludmVudG9yeUl0ZW0SDQoFdG90YWwYAiABKA0SDwoHcGFydGlhbBgDIAEoCCKEAgoNSW52ZW50b3J5SXRlbRIMCgRob3N0GAEgASgJEiQKB3BhY2thZ2UYAiABKAsyEy53YXJkZW9uLnYxLlBhY2thZ2USHgoEcG9ydBgDIAEoCzIQLndhcmRlb24udjEuUG9ydBIkCgdwcm9jZXNzGAQgASgLMhMud2FyZGVvbi52MS5Qcm9jZXNzEikKB2FjY291bnQYBSABKAsyGC53YXJkZW9uLnYxLkxvY2FsQWNjb3VudBIkCgdzZXR0aW5nGAYgASgLMhMud2FyZGVvbi52MS5TZXR0aW5nEigKCWNvbnRhaW5lchgHIAEoCzIVLndhcmRlb24udjEuQ29udGFpbmVyIiIKElJlZnJlc2hIb3N0UmVxdWVzdBIMCgRuYW1lGAEgASgJIhUKE1JlZnJlc2hIb3N0UmVzcG9uc2UqlAIKDUludmVudG9yeVBhcnQSHgoaSU5WRU5UT1JZX1BBUlRfVU5TUEVDSUZJRUQQABIZChVJTlZFTlRPUllfUEFSVF9TWVNURU0QARIaChZJTlZFTlRPUllfUEFSVF9ORVRXT1JLEAISGwoXSU5WRU5UT1JZX1BBUlRfUEFDS0FHRVMQAxIYChRJTlZFTlRPUllfUEFSVF9QT1JUUxAEEhwKGElOVkVOVE9SWV9QQVJUX1BST0NFU1NFUxAFEhsKF0lOVkVOVE9SWV9QQVJUX0FDQ09VTlRTEAYSGwoXSU5WRU5UT1JZX1BBUlRfU0VUVElOR1MQBxIdChlJTlZFTlRPUllfUEFSVF9DT05UQUlORVJTEAgqewoNUGFzc3dvcmRTdGF0ZRIeChpQQVNTV09SRF9TVEFURV9VTlNQRUNJRklFRBAAEhcKE1BBU1NXT1JEX1NUQVRFX05PTkUQARIZChVQQVNTV09SRF9TVEFURV9MT0NLRUQQAhIWChJQQVNTV09SRF9TVEFURV9TRVQQAyrcAQoOQ29udGFpbmVyU3RhdGUSHwobQ09OVEFJTkVSX1NUQVRFX1VOU1BFQ0lGSUVEEAASGwoXQ09OVEFJTkVSX1NUQVRFX0NSRUFURUQQARIbChdDT05UQUlORVJfU1RBVEVfUlVOTklORxACEhoKFkNPTlRBSU5FUl9TVEFURV9QQVVTRUQQAxIeChpDT05UQUlORVJfU1RBVEVfUkVTVEFSVElORxAEEhkKFUNPTlRBSU5FUl9TVEFURV9FTkRFRBAFEhgKFENPTlRBSU5FUl9TVEFURV9ERUFEEAYyqAMKEEludmVudG9yeVNlcnZpY2USWgoPUmVwb3J0SW52ZW50b3J5EiIud2FyZGVvbi52MS5SZXBvcnRJbnZlbnRvcnlSZXF1ZXN0GiMud2FyZGVvbi52MS5SZXBvcnRJbnZlbnRvcnlSZXNwb25zZRJICglMaXN0SG9zdHMSHC53YXJkZW9uLnYxLkxpc3RIb3N0c1JlcXVlc3QaHS53YXJkZW9uLnYxLkxpc3RIb3N0c1Jlc3BvbnNlEkIKB0dldEhvc3QSGi53YXJkZW9uLnYxLkdldEhvc3RSZXF1ZXN0Ghsud2FyZGVvbi52MS5HZXRIb3N0UmVzcG9uc2USWgoPU2VhcmNoSW52ZW50b3J5EiIud2FyZGVvbi52MS5TZWFyY2hJbnZlbnRvcnlSZXF1ZXN0GiMud2FyZGVvbi52MS5TZWFyY2hJbnZlbnRvcnlSZXNwb25zZRJOCgtSZWZyZXNoSG9zdBIeLndhcmRlb24udjEuUmVmcmVzaEhvc3RSZXF1ZXN0Gh8ud2FyZGVvbi52MS5SZWZyZXNoSG9zdFJlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_access]);
 
 /**
  * One part of a host, as the agent sends it and the hub keeps it. Only what is
@@ -72,6 +72,11 @@ export type Inventory = Message<"wardeon.v1.Inventory"> & {
    * @generated from field: repeated wardeon.v1.Setting settings = 9;
    */
   settings: Setting[];
+
+  /**
+   * @generated from field: repeated wardeon.v1.Container containers = 10;
+   */
+  containers: Container[];
 };
 
 /**
@@ -506,6 +511,131 @@ export const LocalAccountSchema: GenMessage<LocalAccount> = /*@__PURE__*/
   messageDesc(file_wardeon_v1_inventory, 8);
 
 /**
+ * A container of Docker, running or not, and what it has of its host.
+ *
+ * @generated from message wardeon.v1.Container
+ */
+export type Container = Message<"wardeon.v1.Container"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * All 64 digits.
+   *
+   * @generated from field: string id = 2;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string image = 3;
+   */
+  image: string;
+
+  /**
+   * @generated from field: wardeon.v1.ContainerState state = 4;
+   */
+  state: ContainerState;
+
+  /**
+   * @generated from field: int64 created_unix_nanos = 5;
+   */
+  createdUnixNanos: bigint;
+
+  /**
+   * 0 if it never was, as with the one below.
+   *
+   * @generated from field: int64 started_unix_nanos = 6;
+   */
+  startedUnixNanos: bigint;
+
+  /**
+   * @generated from field: int64 ended_unix_nanos = 7;
+   */
+  endedUnixNanos: bigint;
+
+  /**
+   * What its program ended with the last time.
+   *
+   * @generated from field: int32 exit_code = 8;
+   */
+  exitCode: number;
+
+  /**
+   * With its arguments. What looks like a password is left out.
+   *
+   * @generated from field: string command = 9;
+   */
+  command: string;
+
+  /**
+   * The account in it that runs that.
+   *
+   * @generated from field: string user = 10;
+   */
+  user: string;
+
+  /**
+   * The ports of the host that lead into it while it runs, such as
+   * "0.0.0.0:8080->80/tcp", with commas between them as in all below.
+   *
+   * @generated from field: string ports = 11;
+   */
+  ports: string;
+
+  /**
+   * It may do all that the host may.
+   *
+   * @generated from field: bool privileged = 12;
+   */
+  privileged: boolean;
+
+  /**
+   * The host's files it has, such as "/etc:/host:ro" for /etc as /host, which
+   * it may only read.
+   *
+   * @generated from field: string mounts = 13;
+   */
+  mounts: string;
+
+  /**
+   * What it shares with the host: "network", "pid" and "ipc".
+   *
+   * @generated from field: string shares = 14;
+   */
+  shares: string;
+
+  /**
+   * The rights it has beyond the usual ones, such as "NET_ADMIN".
+   *
+   * @generated from field: string capabilities = 15;
+   */
+  capabilities: string;
+
+  /**
+   * The host's devices it has.
+   *
+   * @generated from field: string devices = 16;
+   */
+  devices: string;
+
+  /**
+   * What holds it in and was changed, such as "seccomp=unconfined".
+   *
+   * @generated from field: string security = 17;
+   */
+  security: string;
+};
+
+/**
+ * Describes the message wardeon.v1.Container.
+ * Use `create(ContainerSchema)` to create a new message.
+ */
+export const ContainerSchema: GenMessage<Container> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_inventory, 9);
+
+/**
  * @generated from message wardeon.v1.ReportInventoryRequest
  */
 export type ReportInventoryRequest = Message<"wardeon.v1.ReportInventoryRequest"> & {
@@ -535,7 +665,7 @@ export type ReportInventoryRequest = Message<"wardeon.v1.ReportInventoryRequest"
  * Use `create(ReportInventoryRequestSchema)` to create a new message.
  */
 export const ReportInventoryRequestSchema: GenMessage<ReportInventoryRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 9);
+  messageDesc(file_wardeon_v1_inventory, 10);
 
 /**
  * @generated from message wardeon.v1.ReportInventoryResponse
@@ -548,7 +678,7 @@ export type ReportInventoryResponse = Message<"wardeon.v1.ReportInventoryRespons
  * Use `create(ReportInventoryResponseSchema)` to create a new message.
  */
 export const ReportInventoryResponseSchema: GenMessage<ReportInventoryResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 10);
+  messageDesc(file_wardeon_v1_inventory, 11);
 
 /**
  * @generated from message wardeon.v1.Host
@@ -577,7 +707,7 @@ export type Host = Message<"wardeon.v1.Host"> & {
  * Use `create(HostSchema)` to create a new message.
  */
 export const HostSchema: GenMessage<Host> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 11);
+  messageDesc(file_wardeon_v1_inventory, 12);
 
 /**
  * How one thing is set up on a host, by a name of Wardeon's own. Whether that
@@ -627,7 +757,7 @@ export type Setting = Message<"wardeon.v1.Setting"> & {
  * Use `create(SettingSchema)` to create a new message.
  */
 export const SettingSchema: GenMessage<Setting> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 12);
+  messageDesc(file_wardeon_v1_inventory, 13);
 
 /**
  * @generated from message wardeon.v1.ListHostsRequest
@@ -661,7 +791,7 @@ export type ListHostsRequest = Message<"wardeon.v1.ListHostsRequest"> & {
  * Use `create(ListHostsRequestSchema)` to create a new message.
  */
 export const ListHostsRequestSchema: GenMessage<ListHostsRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 13);
+  messageDesc(file_wardeon_v1_inventory, 14);
 
 /**
  * @generated from message wardeon.v1.ListHostsResponse
@@ -685,7 +815,7 @@ export type ListHostsResponse = Message<"wardeon.v1.ListHostsResponse"> & {
  * Use `create(ListHostsResponseSchema)` to create a new message.
  */
 export const ListHostsResponseSchema: GenMessage<ListHostsResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 14);
+  messageDesc(file_wardeon_v1_inventory, 15);
 
 /**
  * @generated from message wardeon.v1.GetHostRequest
@@ -702,7 +832,7 @@ export type GetHostRequest = Message<"wardeon.v1.GetHostRequest"> & {
  * Use `create(GetHostRequestSchema)` to create a new message.
  */
 export const GetHostRequestSchema: GenMessage<GetHostRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 15);
+  messageDesc(file_wardeon_v1_inventory, 16);
 
 /**
  * What the hub has of one part.
@@ -738,7 +868,7 @@ export type InventoryList = Message<"wardeon.v1.InventoryList"> & {
  * Use `create(InventoryListSchema)` to create a new message.
  */
 export const InventoryListSchema: GenMessage<InventoryList> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 16);
+  messageDesc(file_wardeon_v1_inventory, 17);
 
 /**
  * @generated from message wardeon.v1.GetHostResponse
@@ -765,14 +895,14 @@ export type GetHostResponse = Message<"wardeon.v1.GetHostResponse"> & {
  * Use `create(GetHostResponseSchema)` to create a new message.
  */
 export const GetHostResponseSchema: GenMessage<GetHostResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 17);
+  messageDesc(file_wardeon_v1_inventory, 18);
 
 /**
  * @generated from message wardeon.v1.SearchInventoryRequest
  */
 export type SearchInventoryRequest = Message<"wardeon.v1.SearchInventoryRequest"> & {
   /**
-   * Packages, ports, processes or accounts.
+   * Any but the system and the network.
    *
    * @generated from field: wardeon.v1.InventoryPart part = 1;
    */
@@ -813,7 +943,7 @@ export type SearchInventoryRequest = Message<"wardeon.v1.SearchInventoryRequest"
  * Use `create(SearchInventoryRequestSchema)` to create a new message.
  */
 export const SearchInventoryRequestSchema: GenMessage<SearchInventoryRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 18);
+  messageDesc(file_wardeon_v1_inventory, 19);
 
 /**
  * @generated from message wardeon.v1.SearchInventoryResponse
@@ -847,7 +977,7 @@ export type SearchInventoryResponse = Message<"wardeon.v1.SearchInventoryRespons
  * Use `create(SearchInventoryResponseSchema)` to create a new message.
  */
 export const SearchInventoryResponseSchema: GenMessage<SearchInventoryResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 19);
+  messageDesc(file_wardeon_v1_inventory, 20);
 
 /**
  * @generated from message wardeon.v1.InventoryItem
@@ -884,6 +1014,11 @@ export type InventoryItem = Message<"wardeon.v1.InventoryItem"> & {
    * @generated from field: wardeon.v1.Setting setting = 6;
    */
   setting?: Setting | undefined;
+
+  /**
+   * @generated from field: wardeon.v1.Container container = 7;
+   */
+  container?: Container | undefined;
 };
 
 /**
@@ -891,7 +1026,7 @@ export type InventoryItem = Message<"wardeon.v1.InventoryItem"> & {
  * Use `create(InventoryItemSchema)` to create a new message.
  */
 export const InventoryItemSchema: GenMessage<InventoryItem> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 20);
+  messageDesc(file_wardeon_v1_inventory, 21);
 
 /**
  * @generated from message wardeon.v1.RefreshHostRequest
@@ -908,7 +1043,7 @@ export type RefreshHostRequest = Message<"wardeon.v1.RefreshHostRequest"> & {
  * Use `create(RefreshHostRequestSchema)` to create a new message.
  */
 export const RefreshHostRequestSchema: GenMessage<RefreshHostRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 21);
+  messageDesc(file_wardeon_v1_inventory, 22);
 
 /**
  * @generated from message wardeon.v1.RefreshHostResponse
@@ -921,7 +1056,7 @@ export type RefreshHostResponse = Message<"wardeon.v1.RefreshHostResponse"> & {
  * Use `create(RefreshHostResponseSchema)` to create a new message.
  */
 export const RefreshHostResponseSchema: GenMessage<RefreshHostResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_inventory, 22);
+  messageDesc(file_wardeon_v1_inventory, 23);
 
 /**
  * @generated from enum wardeon.v1.InventoryPart
@@ -966,6 +1101,11 @@ export enum InventoryPart {
    * @generated from enum value: INVENTORY_PART_SETTINGS = 7;
    */
   SETTINGS = 7,
+
+  /**
+   * @generated from enum value: INVENTORY_PART_CONTAINERS = 8;
+   */
+  CONTAINERS = 8,
 }
 
 /**
@@ -1008,6 +1148,62 @@ export enum PasswordState {
  */
 export const PasswordStateSchema: GenEnum<PasswordState> = /*@__PURE__*/
   enumDesc(file_wardeon_v1_inventory, 1);
+
+/**
+ * What a container does.
+ *
+ * @generated from enum wardeon.v1.ContainerState
+ */
+export enum ContainerState {
+  /**
+   * @generated from enum value: CONTAINER_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * It was made and never started.
+   *
+   * @generated from enum value: CONTAINER_STATE_CREATED = 1;
+   */
+  CREATED = 1,
+
+  /**
+   * @generated from enum value: CONTAINER_STATE_RUNNING = 2;
+   */
+  RUNNING = 2,
+
+  /**
+   * All in it stands still, and nothing ended.
+   *
+   * @generated from enum value: CONTAINER_STATE_PAUSED = 3;
+   */
+  PAUSED = 3,
+
+  /**
+   * It ended, and Docker starts it again.
+   *
+   * @generated from enum value: CONTAINER_STATE_RESTARTING = 4;
+   */
+  RESTARTING = 4,
+
+  /**
+   * @generated from enum value: CONTAINER_STATE_ENDED = 5;
+   */
+  ENDED = 5,
+
+  /**
+   * Docker could not delete all of it.
+   *
+   * @generated from enum value: CONTAINER_STATE_DEAD = 6;
+   */
+  DEAD = 6,
+}
+
+/**
+ * Describes the enum wardeon.v1.ContainerState.
+ */
+export const ContainerStateSchema: GenEnum<ContainerState> = /*@__PURE__*/
+  enumDesc(file_wardeon_v1_inventory, 2);
 
 /**
  * What is on each host: what it is, what is installed and runs there, who can

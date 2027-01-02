@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod container_logs;
+pub mod container_setup;
 #[cfg(unix)]
 pub mod containers;
 pub mod integrity;

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-// What is installed, listens, runs or can sign in, on one host or on all.
+// What is installed, listens, runs, can sign in or is in a container, on one
+// host or on all.
 // Hosts tell it, and an attacker may control one, so it is rendered as text
 // only.
 
@@ -13,7 +14,7 @@ import type { ReactNode } from 'react'
 import { PasswordState, type InventoryItem } from '../gen/wardeon/v1/inventory_pb'
 import { ago, count, time } from '../lib/format'
 import { call, inventory } from '../lib/hub'
-import { LISTS, PASSWORD, reach, type List } from '../lib/inventory'
+import { DOES, LISTS, ofHost, PASSWORD, reach, since, type List } from '../lib/inventory'
 import { TextLink } from './TextLink'
 
 const LIMIT = 100
@@ -144,6 +145,24 @@ function columns(list: List, everywhere: boolean): Column[] {
         { head: 'Groups', w: '25%', cell: ({ account: a }) => a && <Text size="sm" style={{ wordBreak: 'break-word' }}>{a.groups.length === 0 ? '—' : a.groups.join(', ')}</Text> },
         { head: 'Shell', cell: ({ account: a }) => a && <><Machine>{a.shell}</Machine><Text size="sm" c="dimmed">{a.canSignIn ? 'can sign in' : 'cannot sign in'}</Text></> },
         { head: 'Password', cell: ({ account: a }) => a && <Text size="sm" {...(a.password === PasswordState.NONE && { c: 'red' })}>{PASSWORD[a.password]}</Text> },
+      ]
+    case 'containers':
+      return [
+        {
+          head: 'Container',
+          w: '25%',
+          cell: ({ container: c }) => c && (
+            <>
+              <Name list={list} name={c.name} everywhere={everywhere} />
+              <Text size="sm" c="dimmed" style={{ wordBreak: 'break-all' }}>{c.image}</Text>
+              {c.privileged && <div><Badge variant="light" miw="max-content" color="orange">privileged</Badge></div>}
+            </>
+          ),
+        },
+        { head: 'State', cell: ({ container: c }) => c && <><Badge variant="light" miw="max-content" color={DOES[c.state].color}>{DOES[c.state].label}</Badge>{since(c) !== '' && <Text size="sm" c="dimmed">{since(c)}</Text>}</> },
+        { head: 'Runs', w: '20%', cell: ({ container: c }) => c && <>{c.command !== '' && <Text size="sm" ff="monospace" lineClamp={2} title={c.command} style={{ wordBreak: 'break-all' }}>{c.command}</Text>}<Text size="sm" c="dimmed" style={{ wordBreak: 'break-all' }}>as {c.user}</Text></> },
+        { head: 'Open ports', cell: ({ container: c }) => c && <Machine>{c.ports}</Machine> },
+        { head: 'Has of its host', w: '20%', cell: ({ container: c }) => c && (ofHost(c).length === 0 ? <Machine>{''}</Machine> : ofHost(c).map((t) => <Text key={t} size="sm" ff="monospace" lineClamp={2} title={t} style={{ wordBreak: 'break-all' }}>{t}</Text>)) },
       ]
   }
 }

@@ -30,7 +30,7 @@ const NAMING: Duration = Duration::from_secs(60);
 const SETTLING: Duration = Duration::from_secs(2);
 
 /// Whether nothing more can be written at `time`, which is that of a file.
-fn is_past(time: SystemTime) -> bool {
+pub(crate) fn is_past(time: SystemTime) -> bool {
     time.elapsed().is_ok_and(|a| a > SETTLING)
 }
 

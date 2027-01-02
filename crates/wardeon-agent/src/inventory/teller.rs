@@ -12,7 +12,7 @@ use kinetio::sync::mpsc::Receiver;
 use kinetio_http::grpc::{Channel, Code, Status};
 use kinetio_http::protobuf::Message;
 
-use super::{Found, Host, Look};
+use super::{Found, Host, Known, Look};
 use crate::say;
 
 /// From one look at what may have changed to the next.
@@ -50,20 +50,19 @@ enum Sent {
 }
 
 /// Tells the hub at the other end of `channel` what is on `host`, which is
-/// called `sender` there and whose files are watched if `integrity` says so, for
-/// as long as it runs. The hub asks for all of it through `asked`.
+/// called `sender` there and of which so much is `known`, for as long as it runs. The hub asks for all of it through `asked`.
 pub async fn run(
     channel: Channel,
     sender: String,
     host: Host,
-    integrity: bool,
+    known: Known,
     mut asked: Receiver<()>,
 ) {
     let to = Hub {
         channel: channel.with_timeout(ARRIVES).send_gzip(true),
         sender,
     };
-    let mut look = Look::new(host, integrity);
+    let mut look = Look::new(host, known);
     let mut all = true;
     let mut all_at = Instant::now();
     // What could not be sent. Until it can be there is no reason to look.

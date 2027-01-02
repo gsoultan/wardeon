@@ -289,9 +289,9 @@ name on the Agents page, and one that was given away can be taken back alone.
 ## Inventory
 
 The Inventory page lists the hosts with an agent, and finds on which of
-them a package, an open port, a process or an account is. The page of a host shows
-what machine it is and how it is connected too. An agent looks once a minute at
-packages, ports and accounts, and once an hour at the rest, and tells only what
+them a package, an open port, a process, an account or a container is. The page
+of a host shows what machine it is and how it is connected too. An agent looks once a minute at
+packages, ports, accounts and containers, and once an hour at the rest, and tells only what
 changed. "Look again" on the page of a host makes it look at all of it at once.
 
 What is new, gone or changed of packages, ports and accounts is an event with the
@@ -302,6 +302,14 @@ installed, and a defence that was removed are alerts.
 
 Passwords in the commands of processes are left out as far as the agent can tell
 them. Whoever may look at the console sees all the rest.
+
+Containers are those of Docker, running or not: what each runs and as whom, its
+image, since when it runs or how it ended, the ports that lead into it, and what
+it has of its host. The filter `privileged running` finds those that may do all
+their host may, and `docker.sock` those that can give orders to Docker. The
+agent reads that from Docker's own files and needs no right to use Docker. It
+never tells what is in the environment of a container. If Docker keeps its files
+elsewhere, say so with `WARDEON_AGENT_CONTAINER_FOLDER`.
 
 On Windows, packages are what the list of installed programs shows, also of one
 person, apps of the Store and the updates of Windows. Accounts are those of the
