@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { Role } from '../gen/wardeon/v1/access_pb'
 import { ActionKind, ActionState } from '../gen/wardeon/v1/response_pb'
-import { allows, awayOf, canAsk, choices, firstKind, hostsFor, isAlone, knownOf, length, order, problems, requestOf, stopOf, valuesOf } from './responses'
+import { allows, asker, awayOf, canAsk, choices, firstKind, hostsFor, isAlone, knownOf, length, order, problems, requestOf, stopOf, valuesOf } from './responses'
 
 const WEB = { host: 'web-01', able: [ActionKind.BLOCK_ADDRESS, ActionKind.LOCK_ACCOUNT], online: true }
 const DB = { host: 'db-01', able: [ActionKind.BLOCK_ADDRESS], online: false }
@@ -85,4 +85,8 @@ test('an action is worded with what it is about', () => {
   expect(order({ kind: ActionKind.STOP_PROCESS, target: 'nc', pid: 812, host: 'web-01' })).toBe('Stop nc (812)')
   expect(order({ kind: ActionKind.ISOLATE_HOST, target: '', pid: 0, host: 'web-01' })).toBe('Cut web-01 off')
   expect([0, 1, 45, 60, 90, 1440, 10080].map(length)).toEqual(['', '1 minute', '45 minutes', '1 hour', '90 minutes', '1 day', '7 days'])
+})
+
+test('says who asked, a person or a playbook', () => {
+  expect([asker({ askedBy: 'ann', playbook: '' }), asker({ askedBy: '', playbook: 'Guessers' })]).toEqual(['ann', 'the playbook Guessers'])
 })

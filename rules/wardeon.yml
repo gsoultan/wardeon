@@ -970,6 +970,71 @@ wardeon:
         message: 'Alerts cannot be sent through the channel "On call"'
         fields: {event.action: channel-failing, wardeon.channel: On call}
 ---
+title: What Wardeon does by itself was changed
+id: 0b5d6c0e-5a5e-4a06-9f0c-3a7e2f5b8d14
+status: stable
+level: medium
+description: >-
+  Somebody added, changed or removed a playbook, which has hosts block
+  addresses, lock accounts or cut themselves off when a rule raises an alert.
+  In the wrong hands that stops work, or stops what would have kept an
+  attacker out.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [playbook-added, playbook-changed, playbook-removed]
+  condition: selection
+falsepositives:
+  - Somebody set up or changed what is done at an alert.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit removed the playbook "Keep guessers out"'
+        fields: {event.action: playbook-removed, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit added the playbook "Cut off": it cuts off the host for 60 minutes at an alert of 1 rule(s), without asking anybody.'
+        fields: {event.action: playbook-added, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'the playbook "Keep guessers out" asked to block 203.0.113.9 on web-01 for 1 day: SSH passwords being guessed'
+        fields: {event.action: response-asked, host.name: web-01, wardeon.playbook: Keep guessers out}
+      - source: not-wardeon
+        message: 'gembit removed the playbook "Keep guessers out"'
+        fields: {event.action: playbook-removed, user.name: gembit}
+---
+title: A playbook reached its limit
+id: 6a0a3c64-0b0e-4f0b-8a65-2f4f4a9f6c31
+status: stable
+level: high
+description: >-
+  A playbook asked for something at as many alerts within an hour as it may,
+  so it does nothing about further ones for now. Either an attack comes from
+  many places at once, or its rule matches what is no attack.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: playbook-limit
+  condition: selection
+falsepositives:
+  - A rule that matches what is normal here. Make an exception of it, or choose another rule.
+wardeon:
+  group-by: [wardeon.playbook]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'The playbook "Keep guessers out" does nothing for now: it asked for something about 20 alert(s) within an hour, its limit'
+        fields: {event.action: playbook-limit, wardeon.playbook: Keep guessers out}
+    benign:
+      - source: wardeon.hub
+        message: 'the playbook "Keep guessers out" did nothing about the alert "SSH passwords being guessed": it leaves 203.0.113.9 alone'
+        fields: {event.action: playbook-not-done, wardeon.playbook: Keep guessers out}
+---
 title: Wardeon could not act on a host
 id: de140f9c-fefb-4937-9396-4bff2e072d57
 status: stable
@@ -1011,8 +1076,8 @@ status: stable
 level: medium
 description: >-
   An analyst asks for a process to be stopped, an account to be locked or a
-  host to be cut off. That may stop work on the host, so an administrator has
-  to agree, within a day, on the page Responses.
+  host to be cut off, or a playbook asks for what it may not do alone. An
+  administrator has to agree, within a day, on the page Responses.
 logsource:
   product: wardeon
   service: hub

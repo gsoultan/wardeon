@@ -103,6 +103,15 @@ pub struct Alerts {
     /// The most severe that opened since [`Alerts::opened`] was called, as a
     /// number; 0 if none did.
     opened: i32,
+    /// Since [`Alerts::met`] was called: each alert that opened, and each
+    /// host that was the first time among those that told of one.
+    met: Vec<Met>,
+}
+
+struct Met {
+    rule: u32,
+    alert: u64,
+    sender: String,
 }
 
 struct Open {
@@ -230,7 +239,13 @@ impl Alerts {
         let Some(o) = self.open.get_mut(&self.key) else {
             return Ok(());
         };
-        add(&mut o.alert, at, m, updated);
+        if add(&mut o.alert, at, m, updated) && self.met.len() < MAX_OPEN {
+            self.met.push(Met {
+                rule: m.rule,
+                alert: o.alert.id,
+                sender: at.sender.to_owned(),
+            });
+        }
         if o.alert.count >= o.saved.saturating_mul(2) {
             o.saved = o.alert.count;
             versions.push(&o.alert)?;
@@ -288,6 +303,18 @@ impl Alerts {
     /// number; 0 if none did. For once they are stored.
     pub fn opened(&mut self) -> i32 {
         std::mem::take(&mut self.opened)
+    }
+
+    /// Calls `f` with the rule, the alert and the sender for each alert that
+    /// opened, or that another host told of, since this was last called. For
+    /// once they are stored.
+    pub fn met(&mut self, mut f: impl FnMut(u32, &pb::Alert, &str)) {
+        for m in std::mem::take(&mut self.met) {
+            let mut open = self.open.values().map(|o| &o.alert);
+            if let Some(a) = open.find(|a| a.id == m.alert) {
+                f(m.rule, a, &m.sender);
+            }
+        }
     }
 
     /// The highest id of an alert that is open or opened since the hub
@@ -395,8 +422,8 @@ fn new_alert(at: &Raise<'_>, m: &Match<'_>, id: u64, many: bool, s: &mut Scratch
     a
 }
 
-/// Counts `m` into `a`.
-fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) {
+/// Counts `m` into `a`. Says whether its sender is a new one.
+fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) -> bool {
     let time = at.event.time_unix_nanos();
     let first = m.behind.iter().map(|r| r.time).min().unwrap_or(time);
     if a.count == 0 {
@@ -412,7 +439,8 @@ fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) {
         .push_str(cut(at.event.message(), MAX_MESSAGE_BYTES));
     a.source.clear();
     a.source.push_str(cut(at.event.source(), MAX_VALUE_BYTES));
-    if a.senders.len() < MAX_SENDERS && !a.senders.iter().any(|s| s == at.sender) {
+    let new = a.senders.len() < MAX_SENDERS && !a.senders.iter().any(|s| s == at.sender);
+    if new {
         a.senders.push(at.sender.to_owned());
     }
     for r in m.behind {
@@ -430,6 +458,7 @@ fn add(a: &mut pb::Alert, at: &Raise<'_>, m: &Match<'_>, updated: i64) {
     // A rule that goes on after its alert closed names events it had counted
     // for that one; an alert never says fewer than it shows.
     a.count = a.count.max(a.events.len() as u64);
+    new
 }
 
 /// Versions of alerts on their way to the store.

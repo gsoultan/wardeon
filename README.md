@@ -426,6 +426,14 @@ itself:
 [ADR 0024](doc/adr/0024-a-host-acts-on-what-the-hub-asks-if-its-owner-lets-it.md) says
 how it works, and what is refused whoever asks.
 
+A playbook has hosts do that by themselves as soon as one of its rules raises an alert:
+block the address, lock the account, or cut off the host that the alert is about.
+An administrator sets one up on the Playbooks page, and can try it on the alerts of the
+last seven days first. It asks an administrator each time unless told not to, acts on
+so many alerts an hour and no more, and leaves alone whom you name and where anybody
+who is signed in comes from.
+[ADR 0025](doc/adr/0025-a-playbook-acts-on-what-an-alert-is-about.md) says why.
+
 ## Updates
 
 The hub looks for a new version once a day and raises an alert when one is

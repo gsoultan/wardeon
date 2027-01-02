@@ -46,6 +46,35 @@ pub(crate) struct Deed<'a> {
     pub message: String,
 }
 
+impl Deed<'_> {
+    /// The event that says so, about `host`.
+    pub(crate) fn on(&self, host: &str) -> Event {
+        let mut e = Event::new(now(), source::HUB, Limits::DEFAULT);
+        e.set_severity(if self.done {
+            Severity::Info
+        } else {
+            Severity::Low
+        });
+        let from = self.from.map_or_else(String::new, |a| a.to_string());
+        let on = if from.is_empty() { "" } else { " from " };
+        e.set_message(&format!("{}{on}{from}", self.message));
+        e.push_field("event.category", self.category);
+        e.push_field(ecs::EVENT_ACTION, self.action);
+        let outcome = if self.done { "success" } else { "failure" };
+        e.push_field(ecs::EVENT_OUTCOME, outcome);
+        for (name, value) in [
+            (ecs::USER_NAME, self.account.unwrap_or_default()),
+            (ecs::SOURCE_IP, &from),
+            (ecs::HOST_NAME, host),
+        ] {
+            if !value.is_empty() {
+                e.push_field(name, value);
+            }
+        }
+        e
+    }
+}
+
 impl Api {
     /// Records `deed`. A hub that cannot store events says so elsewhere,
     /// and still lets people in to see it.
@@ -55,29 +84,7 @@ impl Api {
 
     /// Records `deed`, which is about `host`.
     pub(crate) async fn record_on(&self, host: &str, deed: Deed<'_>) {
-        let mut e = Event::new(now(), source::HUB, Limits::DEFAULT);
-        e.set_severity(if deed.done {
-            Severity::Info
-        } else {
-            Severity::Low
-        });
-        let from = deed.from.map_or_else(String::new, |a| a.to_string());
-        let on = if from.is_empty() { "" } else { " from " };
-        e.set_message(&format!("{}{on}{from}", deed.message));
-        e.push_field("event.category", deed.category);
-        e.push_field(ecs::EVENT_ACTION, deed.action);
-        let outcome = if deed.done { "success" } else { "failure" };
-        e.push_field(ecs::EVENT_OUTCOME, outcome);
-        for (name, value) in [
-            (ecs::USER_NAME, deed.account.unwrap_or_default()),
-            (ecs::SOURCE_IP, &from),
-            (ecs::HOST_NAME, host),
-        ] {
-            if !value.is_empty() {
-                e.push_field(name, value);
-            }
-        }
-        self.ingest.note(&e).await;
+        self.ingest.note(&deed.on(host)).await;
     }
 
     /// Changes who may use the hub, on a thread that may wait for the disk.

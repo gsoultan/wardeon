@@ -1,0 +1,134 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+// What is done on hosts by itself when a rule raises an alert (ADR 0025).
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+import "wardeon/v1/response.proto";
+
+service PlaybookService {
+  // All of them, by name. There are at most 50.
+  rpc ListPlaybooks(ListPlaybooksRequest) returns (ListPlaybooksResponse);
+  // The rules that a playbook which does this can follow.
+  rpc ListTriggers(ListTriggersRequest) returns (ListTriggersResponse);
+  // What it would have asked for within the last seven days. Nothing is
+  // kept or done.
+  rpc TryPlaybook(TryPlaybookRequest) returns (TryPlaybookResponse);
+  // Adds one, or changes the one with the same number.
+  rpc SetPlaybook(SetPlaybookRequest) returns (SetPlaybookResponse);
+  // What it asked for stays as it is.
+  rpc RemovePlaybook(RemovePlaybookRequest) returns (RemovePlaybookResponse);
+}
+
+enum PlaybookScope {
+  PLAYBOOK_SCOPE_UNSPECIFIED = 0;
+  // The host that the alert is about, or whose agent told of it.
+  PLAYBOOK_SCOPE_HOST = 1;
+  // Every host that lets the hub do it.
+  PLAYBOOK_SCOPE_EVERY_HOST = 2;
+}
+
+message Playbook {
+  // 0 for a new one.
+  uint64 id = 1;
+  string name = 2;
+  bool enabled = 3;
+  // Any of these raises an alert.
+  repeated string rule_ids = 4;
+  // Anything but stopping a process, which no alert names well enough. What
+  // is blocked is the source.ip that the alert is about, and what is locked
+  // is its user.name.
+  ActionKind kind = 5;
+  PlaybookScope scope = 6;
+  uint32 minutes = 7;
+  // Whether an administrator has to agree each time.
+  bool asks = 8;
+  // For how many alerts an hour at most.
+  uint32 most_per_hour = 9;
+  // Addresses and networks, accounts, or hosts that it leaves alone.
+  repeated string keep = 10;
+}
+
+message PlaybookStatus {
+  Playbook playbook = 1;
+  // The rules' titles, in the order of their ids; empty for one that is
+  // gone.
+  repeated string rule_titles = 2;
+  // Who changed it last, and when.
+  string by = 3;
+  int64 changed_unix_nanos = 4;
+  // How often it asked for something since the hub started, and when last.
+  uint64 runs = 5;
+  int64 last_run_unix_nanos = 6;
+  // Why it did nothing the last time it should have, and when that was.
+  // Empty if it did since. What its keep has it leave alone is in the
+  // events only.
+  string problem = 7;
+  int64 problem_unix_nanos = 8;
+}
+
+message ListPlaybooksRequest {}
+
+message ListPlaybooksResponse {
+  repeated PlaybookStatus playbooks = 1;
+  // How many more there are that this version cannot read.
+  uint32 unreadable = 2;
+}
+
+message ListTriggersRequest {
+  ActionKind kind = 1;
+}
+
+message ListTriggersResponse {
+  // By title, at most 2000.
+  repeated Trigger triggers = 1;
+}
+
+message Trigger {
+  string rule_id = 1;
+  string title = 2;
+  Severity severity = 3;
+}
+
+message TryPlaybookRequest {
+  Playbook playbook = 1;
+}
+
+message TryPlaybookResponse {
+  // The alerts of its rules within that time.
+  uint32 alerts = 1;
+  // At how many of them it would have asked for something, and how many
+  // others it would have left alone for being over its limit for an hour.
+  uint32 runs = 2;
+  uint32 over = 3;
+  // The latest of what it would have asked for, at most 10.
+  repeated Trial trials = 4;
+}
+
+message Trial {
+  uint64 alert_id = 1;
+  int64 time_unix_nanos = 2;
+  // What is blocked or locked. Empty for a host that is cut off.
+  string target = 3;
+  // Empty for every host.
+  string host = 4;
+  // Why it would not have been done. Empty if it would.
+  string problem = 5;
+}
+
+message SetPlaybookRequest {
+  Playbook playbook = 1;
+}
+
+message SetPlaybookResponse {
+  uint64 id = 1;
+}
+
+message RemovePlaybookRequest {
+  uint64 id = 1;
+}
+
+message RemovePlaybookResponse {}

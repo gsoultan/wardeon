@@ -107,6 +107,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.ConfigurationService", "ListChecks" | "GetCheck" | "ListCheckedHosts")
         | ("wardeon.v1.DeviceService", "ListDevices")
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
+        | ("wardeon.v1.PlaybookService", "ListPlaybooks")
         | ("wardeon.v1.ResponseService", "ListActions" | "ListResponders")
         | ("wardeon.v1.UpdateService", "GetUpdates")
         | (
@@ -194,6 +195,8 @@ struct Session {
     factor: Secret,
     began: Instant,
     used: Instant,
+    /// Where the last request with it came from.
+    at: Option<IpAddr>,
 }
 
 impl Session {
@@ -376,7 +379,24 @@ impl Access {
 
     /// Who is signed in with this request.
     pub fn session(&self, req: &Request<'_>) -> Option<Who> {
-        self.whose(cookie(req)?)
+        let secret = cookie(req)?;
+        let who = self.whose(secret)?;
+        if let Some(s) = self.live().sessions.get_mut(&digest(secret)) {
+            s.at = address(req);
+        }
+        Some(who)
+    }
+
+    /// Whether somebody who is signed in was last seen at `address`.
+    pub fn comes_from(&self, address: IpAddr) -> bool {
+        let live = self.live();
+        let of = |s: &Session| {
+            s.at == Some(address)
+                && s.used.elapsed() < SESSION_IDLE
+                && s.began.elapsed() < SESSION_AGE
+                && s.stands(live.book.account(&s.account))
+        };
+        live.sessions.values().any(of)
     }
 
     /// Who has the session with this secret, unless it is over.
@@ -467,6 +487,7 @@ impl Access {
                 factor,
                 began: now,
                 used: now,
+                at: None,
             },
         );
         Ok(secret)

@@ -23,7 +23,7 @@ pub use desk::{Desk, Over};
 use crate::accounts::{Failed, Role, replace};
 use crate::book::{self, Block, lines, one_line};
 use crate::proto::wardeon::v1::{
-    Action, ActionKind as Kind, ActionState as State, HostAction, StartActionRequest,
+    Action, ActionKind as Kind, ActionState as State, HostAction, Playbook, StartActionRequest,
     TakeActionsRequest, TakeActionsResponse,
 };
 
@@ -32,6 +32,9 @@ const FILE: &str = "actions";
 const HEAD: &str = "wardeon-actions 1";
 /// The most that are kept. The oldest that are over make room for new ones.
 pub const MAX_ACTIONS: usize = 1_000;
+/// The most of them that playbooks asked for and that are not over, so that
+/// people can always ask for more.
+const MAX_BY_PLAYBOOKS: usize = 700;
 /// The most hosts in one request.
 pub const MAX_HOSTS: usize = 200;
 const MAX_REASON_CHARS: usize = 300;
@@ -44,6 +47,7 @@ const MAX_GIVEN: usize = 50;
 
 const SECOND: i64 = 1_000_000_000;
 const MINUTE: i64 = 60 * SECOND;
+const DAY: i64 = 24 * 60 * MINUTE;
 /// How long something may wait for an administrator.
 const DECIDED: i64 = 24 * 60 * MINUTE;
 /// How long something may wait for the host to do it. What is done an hour
@@ -98,7 +102,6 @@ pub fn is_current(a: &Action) -> bool {
 /// Whether somebody who looks at `now` has to see it: what is not over, and
 /// for a day what a host did not do, for whoever asked may think it did.
 pub fn concerns(a: &Action, now: i64) -> bool {
-    const DAY: i64 = 86_400_000_000_000;
     let undone = matches!(a.state, State::Failed | State::Dropped);
     is_current(a) || (undone && now.saturating_sub(a.changed_unix_nanos) < DAY)
 }
@@ -123,6 +126,20 @@ pub fn how_long(a: &Action) -> String {
         m => (m, "minute"),
     };
     format!(" for {n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What came of what a playbook asked for.
+#[derive(Debug, PartialEq)]
+pub enum Followed {
+    Asked(Vec<Action>),
+    /// It is asked for or in force on all of these hosts.
+    Stands,
+    /// None of the hosts lets the hub do that.
+    Nowhere,
+    /// This account undid the same within the last day, or did not agree.
+    Against(String),
+    /// It asked for as much within the last hour as it may.
+    Enough,
 }
 
 /// Something that came of an action, which is worth an event.
@@ -194,6 +211,8 @@ fn read(block: &Block<'_>) -> Option<Kept> {
             changed_unix_nanos: number("changed")?,
             until_unix_nanos: number("until")?,
             problem: lines(&text("problem")),
+            playbook_id: u64::try_from(number("playbook")?).ok()?,
+            playbook: lines(&text("named")),
         },
         given: number("given")?,
     })
@@ -231,6 +250,7 @@ impl Book {
                 ("changed", a.changed_unix_nanos),
                 ("until", a.until_unix_nanos),
                 ("given", *given),
+                ("playbook", i64::try_from(a.playbook_id).unwrap_or(0)),
             ] {
                 if n != 0 {
                     let _ = writeln!(s, "{key} {n}");
@@ -243,6 +263,7 @@ impl Book {
                 ("undone", &a.ended_by),
                 ("reason", &a.reason),
                 ("problem", &a.problem),
+                ("named", &a.playbook),
             ] {
                 if !text.is_empty() {
                     let _ = writeln!(s, "{key} {}", one_line(text));
@@ -379,7 +400,6 @@ impl Book {
                 continue;
             }
             let last = self.all.iter().map(|k| k.a.id).max().unwrap_or(0);
-            let direct = asked.role >= alone(asked.req.kind);
             let a = Action {
                 id: u64::try_from(now / 1_000_000).unwrap_or(0).max(last + 1),
                 kind: asked.req.kind,
@@ -391,15 +411,61 @@ impl Book {
                 reason: asked.req.reason.trim().to_owned(),
                 alert_id: asked.req.alert_id,
                 asked_by: asked.by.to_owned(),
+                playbook_id: asked.playbook.map_or(0, |p| p.id),
+                playbook: asked.playbook.map_or_else(String::new, |p| p.name.clone()),
                 asked_unix_nanos: now,
                 changed_unix_nanos: now,
-                state: if direct { State::Asked } else { State::Waiting },
+                state: if asked.direct {
+                    State::Asked
+                } else {
+                    State::Waiting
+                },
                 ..Action::default()
             };
             new.push(a.clone());
             self.all.push(Kept { a, given: 0 });
         }
         new
+    }
+
+    /// Why `p` asks for nothing now, if it does not.
+    fn bars(
+        &self,
+        asked: &Asked<'_>,
+        p: &Playbook,
+        hosts: &[String],
+        now: i64,
+    ) -> Option<Followed> {
+        let same = |k: &&Kept| {
+            k.a.kind == asked.req.kind && k.a.target == asked.target && hosts.contains(&k.a.host)
+        };
+        let same: Vec<&Kept> = self.all.iter().filter(same).collect();
+        let stands = |host: &String| same.iter().any(|k| k.a.host == *host && is_current(&k.a));
+        if hosts.iter().all(stands) {
+            return Some(Followed::Stands);
+        }
+        // Whoever undid it, or did not agree, knew something that the rule
+        // does not.
+        let recent = |k: &&Kept| now.saturating_sub(k.a.changed_unix_nanos) < DAY;
+        let against = |k: &Kept| match k.a.state {
+            State::Declined => Some(k.a.decided_by.clone()),
+            State::Ending | State::Ended | State::Dropped if !k.a.ended_by.is_empty() => {
+                Some(k.a.ended_by.clone())
+            }
+            _ => None,
+        };
+        if let Some(who) = same.into_iter().filter(recent).find_map(against) {
+            return Some(Followed::Against(who));
+        }
+        let of = |k: &&Kept| {
+            k.a.playbook_id == p.id && now.saturating_sub(k.a.asked_unix_nanos) < 60 * MINUTE
+        };
+        let mut alerts: Vec<u64> = self.all.iter().filter(of).map(|k| k.a.alert_id).collect();
+        alerts.sort_unstable();
+        alerts.dedup();
+        let most = usize::try_from(p.most_per_hour).unwrap_or(usize::MAX);
+        let new = !alerts.contains(&asked.req.alert_id);
+        (new && alerts.len() >= most).then_some(Followed::Enough)
     }
 
     /// Forgets the oldest that are over. Says whether there is room then.
@@ -420,8 +486,10 @@ pub struct Asked<'a> {
     pub req: &'a StartActionRequest,
     /// The target as it is kept.
     target: String,
-    pub by: &'a str,
-    pub role: Role,
+    by: &'a str,
+    /// Whether nobody has to agree.
+    direct: bool,
+    playbook: Option<&'a Playbook>,
 }
 
 impl<'a> Asked<'a> {
@@ -469,7 +537,24 @@ impl<'a> Asked<'a> {
             req,
             target,
             by,
-            role,
+            direct: role >= alone(req.kind),
+            playbook: None,
+        })
+    }
+
+    /// What `playbook` asks for.
+    ///
+    /// # Errors
+    /// If it makes no sense, in words.
+    pub fn by_playbook(
+        req: &'a StartActionRequest,
+        playbook: &'a Playbook,
+    ) -> Result<Asked<'a>, String> {
+        let asked = Asked::new(req, "", Role::Admin)?;
+        Ok(Asked {
+            direct: !playbook.asks,
+            playbook: Some(playbook),
+            ..asked
         })
     }
 }
@@ -570,6 +655,39 @@ impl Actions {
             self.desk.wake(&a.host);
         }
         Ok((new, news))
+    }
+
+    /// Asks the hosts for what a playbook wants. Nobody is there to be told
+    /// that it makes no sense, so what cannot be done says why not.
+    pub fn follow(&self, asked: &Asked<'_>, now: i64) -> Result<(Followed, News), Failed> {
+        let Some(p) = asked.playbook else {
+            return Err(Failed::Asked("no playbook asks for this".into()));
+        };
+        let can = |h: &&String| self.desk.can(h, asked.req.kind);
+        let hosts: Vec<String> = asked.req.hosts.iter().filter(can).cloned().collect();
+        if hosts.is_empty() {
+            return Ok((Followed::Nowhere, News::new()));
+        }
+        if let Some(not) = self.live().bars(asked, p, &hosts, now) {
+            return Ok((not, News::new()));
+        }
+        let done = self.change(now, |book, _| {
+            // Somebody may have changed something meanwhile.
+            if let Some(not) = book.bars(asked, p, &hosts, now) {
+                return Ok(not);
+            }
+            let new = book.start(asked, &hosts, now);
+            let by_playbooks = |k: &&Kept| is_current(&k.a) && k.a.playbook_id != 0;
+            let room = book.all.iter().filter(by_playbooks).count() <= MAX_BY_PLAYBOOKS;
+            if !room || !book.make_room() {
+                return Err("too much is waiting or in force already".into());
+            }
+            Ok(Followed::Asked(new))
+        })?;
+        if let Followed::Asked(new) = &done.0 {
+            new.iter().for_each(|a| self.desk.wake(&a.host));
+        }
+        Ok(done)
     }
 
     /// Lets what waits go ahead, or not, as `by` decided.

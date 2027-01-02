@@ -38,6 +38,8 @@ mod inventory_api;
 mod notify;
 mod notify_api;
 mod outside;
+mod playbooks;
+mod playbooks_api;
 mod secret;
 mod silence;
 mod state;
@@ -72,8 +74,8 @@ use intake::Intake;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
     DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
-    NotificationServiceServer, PackageServiceServer, ResponseServiceServer, UpdateServiceServer,
-    VulnerabilityServiceServer,
+    NotificationServiceServer, PackageServiceServer, PlaybookServiceServer, ResponseServiceServer,
+    UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -214,6 +216,7 @@ fn run(
             .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
+            .add_service(Guard::new(PlaybookServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

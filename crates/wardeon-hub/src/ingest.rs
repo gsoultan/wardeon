@@ -37,6 +37,7 @@ use crate::door::Door;
 use crate::events;
 use crate::inventory::Inventories;
 use crate::notify::{Notices, Teller};
+use crate::playbooks::{Follower, Playbooks, Seen};
 use crate::proto::wardeon::v1::PushResponse;
 use crate::silence::Watch;
 use crate::state::{Shared, now};
@@ -102,6 +103,7 @@ pub struct Ingest {
     access: Arc<Access>,
     pub(crate) updates: Arc<Updates>,
     pub(crate) notices: Arc<Notices>,
+    pub(crate) playbooks: Arc<Playbooks>,
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
     pub(crate) configuration: Arc<Configuration>,
@@ -147,7 +149,9 @@ pub fn start(
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let (notices, woken) = Notices::open(&shared.settings)?;
-    let taker = Work::new(Arc::clone(&shared), Arc::clone(&notices), shutdown);
+    let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules)?;
+    let (told, followed) = (Arc::clone(&notices), Arc::clone(&playbooks));
+    let taker = Work::new(Arc::clone(&shared), told, followed, shutdown);
     let (updates, asked) = Updates::new(&shared.settings, trusted.releases);
     let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
     let inventory = Arc::new(inventory);
@@ -168,7 +172,9 @@ pub fn start(
         access,
         updates: Arc::clone(&updates),
         notices,
+        playbooks,
     };
+    let follower = Follower::new(seen, ingest.clone());
     let teller = Teller::new(woken, ingest.clone());
     let finder = Finder::new(vulnerabilities, changed, ingest.clone());
     let keeper = Keeper::new(updates, asked, ingest.clone());
@@ -187,6 +193,7 @@ pub fn start(
                 drop(kinetio::spawn(keeper.run()));
                 drop(kinetio::spawn(teller.run()));
                 drop(kinetio::spawn(finder.run()));
+                drop(kinetio::spawn(follower.run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -223,6 +230,7 @@ impl Ingest {
         let (data, known) = (&settings.data, Arc::clone(&inventory));
         let weak = Vulnerabilities::open(data, Source::Off, Keys::default(), known).unwrap();
         let checks = Configuration::open(data, None, Arc::clone(&inventory)).unwrap();
+        let shared = Arc::new(Shared::open(settings.clone(), now()).unwrap());
         let ingest = Ingest {
             configuration: Arc::new(checks),
             vulnerabilities: weak.0,
@@ -230,7 +238,8 @@ impl Ingest {
             queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
-            shared: Arc::new(Shared::open(settings, now()).unwrap()),
+            playbooks: Playbooks::open(data, &shared.rules).unwrap().0,
+            shared,
             access: Arc::clone(access),
         };
         (ingest, Held(held))
@@ -273,6 +282,11 @@ impl Ingest {
         };
         eprintln!("wardeon-hub: not stored ({why}): {}", event.message());
         false
+    }
+
+    /// Whether somebody who is signed in to the console comes from `address`.
+    pub fn comes_from(&self, address: std::net::IpAddr) -> bool {
+        self.access.comes_from(address)
     }
 
     /// Records which agents were updated and which could not be.
@@ -368,6 +382,7 @@ struct Hit {
 struct Work {
     shared: Arc<Shared>,
     notices: Arc<Notices>,
+    playbooks: Arc<Playbooks>,
     shutdown: Shutdown,
     event: Event,
     spare: Spare,
@@ -388,11 +403,17 @@ struct Work {
 }
 
 impl Work {
-    fn new(shared: Arc<Shared>, notices: Arc<Notices>, shutdown: Shutdown) -> Work {
+    fn new(
+        shared: Arc<Shared>,
+        notices: Arc<Notices>,
+        playbooks: Arc<Playbooks>,
+        shutdown: Shutdown,
+    ) -> Work {
         Work {
             memory: shared.rules.memory(),
             shared,
             notices,
+            playbooks,
             shutdown,
             event: Event::new(0, "", Limits::DEFAULT),
             spare: Spare::default(),
@@ -689,7 +710,14 @@ impl Work {
         self.unsaved = result.is_err();
         let mut open = alerts::lock(&shared.open);
         match result {
-            Ok(()) => self.notices.opened(open.opened(), open.last_id()),
+            Ok(()) => {
+                self.notices.opened(open.opened(), open.last_id());
+                open.met(|rule, a, sender| {
+                    if self.playbooks.wants(rule) {
+                        self.playbooks.see(Seen::new(a, rule, sender));
+                    }
+                });
+            }
             Err(e) => {
                 open.unsaved();
                 self.broken(&e, "alerts");
@@ -778,7 +806,8 @@ mod tests {
             Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| dir.path().display().to_string()));
         let shared = Shared::open(settings.unwrap(), now()).unwrap();
         let (notices, _) = Notices::open(&shared.settings).unwrap();
-        Work::new(Arc::new(shared), notices, Shutdown::new())
+        let (playbooks, _) = Playbooks::open(&shared.settings.data, &shared.rules).unwrap();
+        Work::new(Arc::new(shared), notices, playbooks, Shutdown::new())
     }
 
     fn job(events: u32) -> (Job, oneshot::Receiver<Back>) {

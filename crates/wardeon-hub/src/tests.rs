@@ -35,6 +35,7 @@ mod exceptions;
 mod intake;
 mod inventory;
 mod notify;
+mod playbooks;
 #[path = "../tests/ports/mod.rs"]
 mod ports;
 mod syslog;
@@ -1123,6 +1124,10 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "AcceptRisk",
             "RemoveAcceptedRisk",
             "DecideAction",
+            "ListTriggers",
+            "TryPlaybook",
+            "SetPlaybook",
+            "RemovePlaybook",
         ];
         let changes = changes.contains(&method.as_str());
         assert_eq!(denied(&eve), changes || works, "{path}");

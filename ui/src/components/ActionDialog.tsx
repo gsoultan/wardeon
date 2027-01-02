@@ -13,7 +13,7 @@ import { ActionKind, ActionState, type Action, type StartActionRequest } from '.
 import type { Process } from '../gen/wardeon/v1/inventory_pb'
 import { count } from '../lib/format'
 import { call, responses } from '../lib/hub'
-import { awayOf, hostsFor, isAlone, KIND_NAMES, KINDS, length, LENGTHS, MAX_REASON, MAX_TARGET, order, problems, requestOf, respondersQuery, RESPONSES, stopOf, valuesOf, type Kind, type Values } from '../lib/responses'
+import { asker, awayOf, hostsFor, isAlone, KIND_NAMES, KINDS, length, LENGTHS, MAX_REASON, MAX_TARGET, order, problems, requestOf, respondersQuery, RESPONSES, stopOf, valuesOf, type Kind, type Values } from '../lib/responses'
 import { sessionQuery } from '../queryClient'
 
 /** What is asked for: something new, with what is known of it, or a change to something. */
@@ -207,7 +207,7 @@ function About({ action: a }: { action: Action }) {
     <div>
       <Text fw={600} style={{ wordBreak: 'break-word' }}>{order(a)}</Text>
       <Text size="sm" style={{ wordBreak: 'break-word' }}>{how}</Text>
-      <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>Asked for by {a.askedBy}: {a.reason}</Text>
+      <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>Asked for by {asker(a)}: {a.reason}</Text>
     </div>
   )
 }
@@ -216,7 +216,7 @@ function Decide({ action: a, close }: { action: Action; close: () => void }) {
   const decide = useChange(
     (agree: boolean) => responses.decideAction({ id: a.id, agree }, { timeoutMs: 10_000 }),
     (_, agree) => {
-      notifications.show(agree ? { title: 'It is on its way', message: `What comes of it on ${a.host} is on this page.` } : { title: 'It is not done', message: `${a.askedBy} can see that you did not agree.` })
+      notifications.show(agree ? { title: 'It is on its way', message: `What comes of it on ${a.host} is on this page.` } : { title: 'It is not done', message: a.playbook === '' ? `${a.askedBy} can see that you did not agree.` : 'The playbook does not ask for it again within a day.' })
       close()
     },
   )
