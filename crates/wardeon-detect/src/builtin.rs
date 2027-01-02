@@ -18,6 +18,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "accounts.yml",
     "audit.yml",
+    "behavior.yml",
     "commands.yml",
     "configuration.yml",
     "devices.yml",

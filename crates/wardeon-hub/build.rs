@@ -32,6 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "../../proto/wardeon/v1/playbook.proto",
             "../../proto/wardeon/v1/report.proto",
             "../../proto/wardeon/v1/response.proto",
+            "../../proto/wardeon/v1/risk.proto",
             "../../proto/wardeon/v1/rule.proto",
             "../../proto/wardeon/v1/threat.proto",
             "../../proto/wardeon/v1/update.proto",

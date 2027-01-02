@@ -121,6 +121,7 @@ pub fn need(service: &str, method: &str) -> Need {
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")
         | ("wardeon.v1.PlaybookService", "ListPlaybooks")
         | ("wardeon.v1.ResponseService", "ListActions" | "ListResponders")
+        | ("wardeon.v1.RiskService", "ListRisks" | "GetRisk")
         | ("wardeon.v1.RuleService", "GetRule")
         | ("wardeon.v1.ThreatService", "ListThreatLists")
         | ("wardeon.v1.UpdateService", "GetUpdates")

@@ -20,6 +20,7 @@ import { NotificationService } from '../gen/wardeon/v1/notify_pb'
 import { PlaybookService } from '../gen/wardeon/v1/playbook_pb'
 import { ReportService } from '../gen/wardeon/v1/report_pb'
 import { ResponseService } from '../gen/wardeon/v1/response_pb'
+import { RiskService } from '../gen/wardeon/v1/risk_pb'
 import { RuleService } from '../gen/wardeon/v1/rule_pb'
 import { ThreatService } from '../gen/wardeon/v1/threat_pb'
 import { UpdateService } from '../gen/wardeon/v1/update_pb'
@@ -54,6 +55,7 @@ export const channels = createClient(NotificationService, transport)
 export const playbooks = createClient(PlaybookService, transport)
 export const reports = createClient(ReportService, transport)
 export const responses = createClient(ResponseService, transport)
+export const risk = createClient(RiskService, transport)
 export const rules = createClient(RuleService, transport)
 export const threats = createClient(ThreatService, transport)
 export const updates = createClient(UpdateService, transport)

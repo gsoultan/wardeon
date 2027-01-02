@@ -11,7 +11,7 @@ or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (217 come with it, and you write your own in the console), alerts that show what they are based on and go to
+rules (223 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -309,6 +309,23 @@ To write checks of your own, or to change one of these, put them into the folder
 `WARDEON_HUB_CHECKS` names. [doc/checks.md](doc/checks.md) says how, and names every
 setting that agents tell.
 [ADR 0023](doc/adr/0023-the-hub-judges-settings-that-agents-tell.md) says how it works.
+
+## Unusual behaviour and risk
+
+The hub remembers from which countries, on which hosts and at which hours each account
+signs in, and which programs run on each host. After two weeks a sign-in from a new
+country, to a new host or in the middle of the night raises an alert, and so does a
+program that never ran on a host. Only sign-ins that succeed count, so whoever guesses
+passwords teaches it nothing. It keeps hashes, in at most 2 MiB. The rules are in
+`rules/behavior.yml`, and can be changed or turned off like any other. To find the
+events, search for `exists(wardeon.first)`.
+
+The Risk page says where to look first. Each host and each account gets a score from 1
+to 100 from its open alerts of the last seven days: the more severe and the more recent,
+the more each adds, and closing an alert takes it off. Select one to see which rules it
+comes from, each with its latest alert.
+[ADR 0035](doc/adr/0035-the-hub-remembers-what-is-usual-and-adds-up-what-is-not.md) says
+how both work.
 
 ## Compliance
 

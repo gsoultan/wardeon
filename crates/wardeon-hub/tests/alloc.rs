@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! An event costs the hub no allocation, from the socket to the log: read,
-//! named, said where it is from, held against the lists of what is bad, matched against every rule,
-//! held against the exceptions, followed and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
+//! named, said where it is from, held against the lists of what is bad and
+//! against what is usual, matched against every rule, held against the exceptions, followed and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
 //!
 //! A push itself allocates a little (the request, the answer), so two
 //! pushes of one size in bytes are compared, one of few long events and one
@@ -127,9 +127,15 @@ fn request(key: &str, events: i64, pad: usize) -> Vec<u8> {
     let mut e = Event::new(0, "", Limits::DEFAULT);
     for i in 0..events {
         e.reset(now + i, "sshd");
-        // A correlation follows these, and an alert is open for them.
+        // A correlation follows the failed ones, and an alert is open for
+        // them. Of the others the hub learns what is usual.
+        let how = if i % 8 == 3 { "Accepted" } else { "Failed" };
+        if i % 8 == 5 {
+            e.push_field("process.executable", "/usr/bin/ls");
+            e.push_field("process.command_line", "ls -l");
+        }
         e.set_message(&format!(
-            "Failed password for root from {} port {} ssh2{}",
+            "{how} password for root from {} port {} ssh2{}",
             ["203.0.113.7", "198.51.100.9"]
                 .get(usize::from(i % 2 == 1))
                 .unwrap(),

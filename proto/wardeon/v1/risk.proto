@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// Where to look first: which hosts and accounts the alerts of the last seven
+// days are about, and how much they weigh together. An alert weighs as much as
+// its severity says, and less each day after the first. Of several alerts of
+// one rule each weighs half of the one before, so that a rule that is noisy
+// does not drown the others. One that somebody closed weighs nothing.
+service RiskService {
+  // The hosts or the accounts with the highest score first.
+  rpc ListRisks(ListRisksRequest) returns (ListRisksResponse);
+  // One of them, with everything that adds to its score.
+  rpc GetRisk(GetRiskRequest) returns (GetRiskResponse);
+}
+
+enum RiskKind {
+  RISK_KIND_UNSPECIFIED = 0;
+  RISK_KIND_HOST = 1;
+  // An account of which the hub knows that it is there: somebody signed in
+  // with it, or a host told of it. Whoever guesses names makes up others.
+  RISK_KIND_ACCOUNT = 2;
+}
+
+// What the alerts of one rule add.
+message RiskReason {
+  string rule_id = 1;
+  string title = 2;
+  // The highest of its alerts.
+  Severity severity = 3;
+  uint32 points = 4;
+  uint32 alerts = 5;
+  // The latest of them.
+  uint64 last_alert_id = 6;
+  int64 last_unix_nanos = 7;
+}
+
+message Risk {
+  RiskKind kind = 1;
+  string name = 2;
+  // From 1 to 100.
+  uint32 score = 3;
+  // The same in a word: low below 20, medium below 50, high below 80.
+  Severity level = 4;
+  uint32 alerts = 5;
+  // What adds to it, the most first.
+  repeated RiskReason reasons = 6;
+  // How many more there are than are listed.
+  uint32 more_reasons = 7;
+  int64 last_unix_nanos = 8;
+}
+
+message ListRisksRequest {
+  RiskKind kind = 1;
+  // Words that are all in the name.
+  string filter = 2;
+  // 50 unless given, and at most 200.
+  uint32 limit = 3;
+  uint32 offset = 4;
+}
+
+message ListRisksResponse {
+  repeated Risk risks = 1;
+  uint32 total = 2;
+  // There was no time or no room for every alert.
+  bool partial = 3;
+}
+
+message GetRiskRequest {
+  RiskKind kind = 1;
+  string name = 2;
+}
+
+message GetRiskResponse {
+  // Unset if nothing adds to its score.
+  Risk risk = 1;
+  bool partial = 2;
+}

@@ -38,6 +38,7 @@ use crate::configuration::Configuration;
 use crate::countries::{Countries, Keeper as Mapper, Table};
 use crate::door::Door;
 use crate::events;
+use crate::habits::{self, Habits};
 use crate::incidents;
 use crate::inventory::Inventories;
 use crate::notify::{Notices, Teller};
@@ -121,6 +122,7 @@ pub struct Ingest {
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
     pub(crate) configuration: Arc<Configuration>,
     pub(crate) compliance: Arc<Compliance>,
+    pub(crate) habits: Arc<Habits>,
 }
 
 /// Whose signatures the hub believes.
@@ -170,7 +172,12 @@ pub fn start(
     let from = shared.settings.countries.clone();
     let countries = Countries::open(&shared.settings.data, from)?;
     let (told, followed) = (Arc::clone(&notices), Arc::clone(&playbooks));
-    let held = (Arc::clone(&threats), Arc::clone(&countries));
+    let (habits, learned) = Habits::open(&shared.settings.data)?;
+    let held = (
+        Arc::clone(&threats),
+        Arc::clone(&countries),
+        Arc::clone(&habits),
+    );
     let taker = Work::new(Arc::clone(&shared), told, followed, held, shutdown);
     let (updates, asked) = Updates::new(&shared.settings, trusted.releases);
     let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
@@ -199,6 +206,12 @@ pub fn start(
         playbooks,
         threats: Arc::clone(&threats),
         countries: Arc::clone(&countries),
+        habits: Arc::clone(&habits),
+    };
+    let learner = habits::Keeper {
+        habits,
+        woken: learned,
+        data: ingest.shared.settings.data.clone(),
     };
     let getter = Getter::new(threats, lists);
     let follower = Follower::new(seen, ingest.clone());
@@ -224,6 +237,7 @@ pub fn start(
                 drop(kinetio::spawn(finder.run()));
                 drop(kinetio::spawn(follower.run()));
                 drop(kinetio::spawn(getter.run()));
+                drop(kinetio::spawn(learner.run()));
                 drop(kinetio::spawn(Mapper(countries).run()));
                 taker.run(rx).await;
             }),
@@ -274,6 +288,7 @@ impl Ingest {
             playbooks: Playbooks::open(data, &shared.rules.now()).unwrap().0,
             threats: Threats::open(data).unwrap().0,
             countries: Countries::open(data, settings.countries.clone()).unwrap(),
+            habits: Habits::open(data).unwrap().0,
             shared,
             access: Arc::clone(access),
         };
@@ -438,6 +453,7 @@ struct Work {
     playbooks: Arc<Playbooks>,
     threats: Arc<Threats>,
     countries: Arc<Countries>,
+    habits: Arc<Habits>,
     /// What is on the lists, and where addresses are, for the batches taken
     /// together.
     known: Arc<Known>,
@@ -467,7 +483,7 @@ impl Work {
         shared: Arc<Shared>,
         notices: Arc<Notices>,
         playbooks: Arc<Playbooks>,
-        (threats, countries): (Arc<Threats>, Arc<Countries>),
+        (threats, countries, habits): (Arc<Threats>, Arc<Countries>, Arc<Habits>),
         shutdown: Shutdown,
     ) -> Work {
         Work {
@@ -475,6 +491,7 @@ impl Work {
             places: countries.table(),
             threats,
             countries,
+            habits,
             memory: shared.rules.now().memory(),
             rules: shared.rules.now(),
             shared,
@@ -565,6 +582,7 @@ impl Work {
         // The same for all of this, as what matched is read a second time.
         self.known = self.threats.known();
         self.places = self.countries.table();
+        self.habits.begin();
         let jobs = std::mem::take(&mut self.jobs);
         for (job, j) in (0u32..).zip(&jobs) {
             let (rows, hits) = (self.used, self.hits.len());
@@ -574,6 +592,7 @@ impl Work {
             if result.is_err() {
                 // A batch is taken whole or not at all.
                 self.used = rows;
+                self.habits.undo(first_id);
                 self.hits.truncate(hits);
             }
             self.reads.push(Read {
@@ -585,6 +604,7 @@ impl Work {
         if self.write() {
             self.follow(&jobs);
         } else {
+            self.habits.undo(0);
             for r in self.reads.iter_mut().filter(|r| r.result.is_ok()) {
                 r.result = Err(Refused::Later);
             }
@@ -643,13 +663,14 @@ impl Work {
             if let Some(list) = ready.list {
                 self.known.count(list, now);
             }
+            let id = first_id + u64::from(n);
+            self.habits.mark(&mut self.event, id, now);
             if fresh || self.rows_full() {
                 fresh = false;
                 self.start_rows();
             }
             let at = self.used - 1;
             if let Some(rows) = self.rows.get_mut(at) {
-                let id = first_id + u64::from(n);
                 events::put(rows, &self.event, id, sender, ready.given, &mut self.text)
                     .map_err(|_| Refused::Bad("an event is too large to store"))?;
             }
@@ -762,6 +783,8 @@ impl Work {
                     let known = (&*self.known, &*self.places, &mut self.text);
                     prepare(r, &mut self.event, &mut self.spare, known, sender, read.now).ok()
                 });
+                self.habits
+                    .mark_again(&mut self.event, read.first_id + u64::from(n));
                 let shown = ready.is_some() && !shared.exceptions.cover_all(&self.event, read.now);
                 let at = EventRef {
                     time: self.event.time_unix_nanos(),
@@ -854,6 +877,9 @@ impl Work {
             eprintln!("wardeon-hub: an alert could not be stored: {e}");
         }
         self.write_alerts();
+        if let Err(e) = self.habits.save(&self.shared.settings.data) {
+            eprintln!("wardeon-hub: what is usual cannot be written down: {e}");
+        }
         for db in [&self.shared.events, &self.shared.alerts] {
             if let Err(e) = db.sync() {
                 eprintln!("wardeon-hub: the last writes may not survive a power cut: {e}");
@@ -895,9 +921,14 @@ fn prepare(
     let cut = decode_event(raw, event).map_err(|_| Refused::Bad("malformed event"))?;
     let ours = source::is_ours(event.source());
     decode(event, spare);
-    // Nobody else says what is on the hub's lists. Most events have no such
+    // Nobody else says what is on the hub's lists, or new. Most have no such
     // field, and are only looked through.
-    for name in [ecs::THREAT_LIST, ecs::THREAT_FIELD, ecs::THREAT_VALUE] {
+    for name in [
+        ecs::THREAT_LIST,
+        ecs::THREAT_FIELD,
+        ecs::THREAT_VALUE,
+        habits::FIRST,
+    ] {
         event.remove_field(name);
     }
     // A log line may say in its header that it is from the hub or from an
@@ -938,11 +969,12 @@ mod tests {
         let (threats, _) = Threats::open(&shared.settings.data).unwrap();
         let countries =
             Countries::open(&shared.settings.data, crate::countries::Source::Off).unwrap();
+        let (habits, _) = Habits::open(&shared.settings.data).unwrap();
         Work::new(
             Arc::new(shared),
             notices,
             playbooks,
-            (threats, countries),
+            (threats, countries, habits),
             Shutdown::new(),
         )
     }
@@ -1017,11 +1049,30 @@ mod tests {
     fn a_batch_the_store_did_not_take_is_given_back() {
         let dir = Dir::new();
         let mut w = work(&dir);
+        // Ann is known for three weeks, and so is every host, but not that
+        // she signs in on them.
+        let day = 24 * 3_600 * 1_000_000_000;
+        let login = |user: &str, n: usize| {
+            let mut e = Event::new(now(), "sshd", Limits::DEFAULT);
+            e.push_field(ecs::EVENT_ACTION, "ssh-login");
+            e.push_field(ecs::EVENT_OUTCOME, "success");
+            e.push_field(ecs::USER_NAME, user);
+            e.push_field(ecs::HOST_NAME, &format!("h{n}"));
+            e
+        };
+        for ago in (1..=21).rev() {
+            let at = now() - ago * day;
+            w.habits.mark(&mut login("ann", 1_000), 1, at);
+            for n in 0..500 {
+                w.habits.mark(&mut login("bob", n), 1, at);
+            }
+        }
         // The disk goes away. The hub notices when it needs a new file.
         std::fs::remove_dir_all(dir.path()).unwrap();
         let mut taken = 0;
-        let later = (0..500).find_map(|_| {
+        let later = (0..500).find_map(|n| {
             let (mut good, answer) = job(1);
+            good.batch.push(&login("ann", n));
             let mut e = Event::new(now(), "app", Limits::DEFAULT);
             e.set_message(&"m".repeat(16 << 10));
             for _ in 0..50 {
@@ -1043,10 +1094,16 @@ mod tests {
                     taken += u64::from(r.accepted);
                     None
                 }
-                (back, Err(e)) => Some((back.len(), e)),
+                (back, Err(e)) => {
+                    // What was new in it is new when it comes again.
+                    let mut again = login("ann", n);
+                    w.habits.mark(&mut again, u64::MAX, now());
+                    assert_eq!(again.field(habits::FIRST), Some("host"));
+                    Some((back.len(), e))
+                }
             }
         });
-        assert_eq!(later, Some((51, Refused::Later)), "as it was given");
+        assert_eq!(later, Some((52, Refused::Later)), "as it was given");
         assert_eq!(w.shared.counts.delayed.load(Relaxed), 1);
         assert_eq!(w.shared.counts.events.load(Relaxed), taken);
         assert!(w.shutdown.is_shutdown());
