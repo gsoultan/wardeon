@@ -62,7 +62,7 @@ key=$(wardeon-hub agent add smoke-01)
 sleep 2 # A running hub looks once a second.
 systemctl restart wardeon-agent 2>/dev/null && fail "a missing key goes unnoticed"
 [ "$(systemctl show -p ExecMainStatus --value wardeon-agent)" = 78 ] || fail "not for the key"
-printf 'WARDEON_AGENT_NAME=smoke-01\nWARDEON_AGENT_KEY=%s\n' "$key" >>/etc/wardeon/agent.env
+printf 'WARDEON_AGENT_NAME=smoke-01\nWARDEON_AGENT_KEY=%s\nWARDEON_AGENT_CONTAINER_LOGS=on\n' "$key" >>/etc/wardeon/agent.env
 systemctl restart wardeon-agent || fail "the agent does not start with its key"
 
 call AccessService/SignIn "{\"account\":\"smoke\",\"password\":\"$password\"}" | grep -q NEXT_STEP_SET_UP ||
@@ -104,6 +104,10 @@ if systemctl is-active --quiet docker; then
     docker exec "$word" /sh -c "echo in $word"
     says 15 "In container $word was run: /sh -c echo in $word" || fail "what is run in a container goes unnoticed"
     docker rm -f "$word" >/dev/null
+    # What one writes comes under its name.
+    docker run -d --name "$word-log" --network none smoke:1 /sh -c "echo wrote $word; exec /sleep 600" >/dev/null
+    says 15 "wrote $word" || fail "what a container writes does not reach the hub"
+    docker rm -f "$word-log" >/dev/null
     # It ends with Docker, does not start it again, and comes back with it.
     systemctl stop docker.socket docker.service
     sleep 2

@@ -76,6 +76,9 @@ fn spawn(dir: &Path, url: &str, checks: bool, registry: &str) -> Child {
         // Not there in most tests, and then waited for.
         .env("WARDEON_AGENT_AUDIT", audit_log(dir))
         .env("WARDEON_AGENT_EVENT_LOGS", "")
+        // Nor is this.
+        .env("WARDEON_AGENT_CONTAINER_LOGS", "c-*")
+        .env("WARDEON_AGENT_CONTAINER_FOLDER", dir.join("containers"))
         .env("WARDEON_AGENT_INTEGRITY", if checks { "on" } else { "off" })
         .env("WARDEON_AGENT_INTEGRITY_PATHS", paths)
         .env("WARDEON_AGENT_REGISTRY_PATHS", registry)
@@ -393,6 +396,64 @@ fn no_line_is_lost_or_sent_twice_while_the_file_rotates_and_the_hub_is_away() {
     assert_eq!(lines(&got, sent), want);
     let more = line(&got, Duration::from_millis(300));
     assert!(more.is_none(), "sent twice: {more:?}");
+}
+
+/// Makes the container `n` as Docker does. Gives its log.
+fn container(dir: &Path, n: u32) -> PathBuf {
+    let id = format!("{n:064x}");
+    let at = dir.join("containers").join(&id);
+    std::fs::create_dir_all(&at).unwrap();
+    let config = format!(r#"{{"Name":"/c-{n}","Config":{{"Image":"i"}}}}"#);
+    std::fs::write(at.join("config.v2.json"), config).unwrap();
+    at.join(format!("{id}-json.log"))
+}
+
+/// Has a container write `line`.
+fn write_in(log: &Path, line: &str) {
+    let time = "2027-01-02T07:30:00.5Z";
+    append(
+        log,
+        &format!(r#"{{"log":"{line}\n","stream":"stdout","time":"{time}"}}"#),
+    );
+}
+
+#[test]
+fn what_containers_write_is_sent_once_while_they_come_and_go() {
+    let addr = free_address();
+    let (to, from) = channel();
+    let _hub = Hub::start(&addr, &to);
+    let mut agent = Agent::start("containers", &addr);
+    let first = container(&agent.dir, 1);
+    write_in(&first, "one");
+    assert_eq!(lines(&from, 1), ["one"]);
+    write_in(&first, "two");
+    assert_eq!(lines(&from, 1), ["two"]);
+    // The last thing a container writes is the one worth reading.
+    write_in(&first, "its last words");
+    std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
+    // The next has the place of the one before it, and nothing else of it.
+    for n in 2..5 {
+        let log = container(&agent.dir, n);
+        write_in(&log, &format!("first of {n}"));
+        let want = match n {
+            2 => vec!["its last words".to_owned(), "first of 2".to_owned()],
+            _ => vec![format!("first of {n}")],
+        };
+        assert_eq!(lines(&from, want.len()), want);
+        if n < 4 {
+            std::fs::remove_dir_all(log.parent().unwrap()).unwrap();
+            // It looks every 2 s, and lets go one look later.
+            sleep(Duration::from_millis(4500));
+        }
+    }
+    agent.stop();
+    let saved = std::fs::read_to_string(agent.dir.join("positions")).unwrap();
+    assert_eq!(saved.matches("-json.log").count(), 1, "{saved}");
+    let last = agent.dir.join("containers").join(format!("{:064x}", 4));
+    let last = last.join(format!("{:064x}-json.log", 4));
+    write_in(&last, "while nobody read");
+    agent.start_again();
+    assert_eq!(lines(&from, 1), ["while nobody read"]);
 }
 
 #[test]

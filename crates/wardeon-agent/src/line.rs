@@ -16,7 +16,7 @@ pub fn build(event: &mut Event, host: &str, path: &str, line: &[u8], cut: bool) 
     event.push_field(wardeon_core::ecs::HOST_NAME, host);
 }
 
-fn now_nanos() -> i64 {
+pub(crate) fn now_nanos() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))

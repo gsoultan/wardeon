@@ -171,6 +171,26 @@ fn reading_the_journal_allocates_nothing_per_entry() {
     assert_eq!(entries, 105 * 90);
 }
 
+#[test]
+fn reading_what_a_container_writes_allocates_nothing() {
+    use wardeon_agent::container_logs::Container;
+    let lines = [
+        r#"{"log":"GET \"/\" 200\n","stream":"stdout","time":"2027-01-02T07:30:00.5Z"}"#,
+        r#"{"log":"a part of a long","stream":"stderr","time":"2027-01-02T07:30:00.5Z"}"#,
+        r#"{"log":" one\n","stream":"stderr","time":"2027-01-02T07:30:00.5Z"}"#,
+        r#"{"log":"one that is \"cut"#,
+    ];
+    let mut c = Container::default();
+    let mut event = Event::new(0, "", Limits::DEFAULT);
+    let n = allocs(|_| {
+        for (i, l) in lines.iter().enumerate() {
+            let told = c.line(&mut event, "web-01", l.as_bytes(), i == 3);
+            assert_eq!(told, i != 2, "{l}");
+        }
+    });
+    assert_eq!(n, 0, "reading what a container writes allocated {n} times");
+}
+
 /// What is run in a container may come every second.
 #[cfg(unix)]
 #[test]

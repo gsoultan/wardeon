@@ -42,12 +42,17 @@ talks to the network.
   kinetio-http reads whole answers, and this one never ends.
 - **After a pause it goes on where it was.** Docker keeps its last 256 events.
 
+- **What containers write the agent reads itself**, from Docker's own files. It
+  may read them already, and nothing that is in them needs the socket. Each
+  container's file is followed like any other, from its first byte if it began
+  while the agent ran, and let go once it was read to its end and the container
+  is gone. Off by default: it can be more than all else a host sends.
+
 ## Alternatives
 
 - **The agent in the group `docker`.** One line in its unit, and whoever finds a
   hole in the agent, or in what it reads, is root on every host.
-- **Reading Docker's files.** The agent may do that already, and the next step
-  does for the logs of containers. What is run in a container is not in them.
+- **Reading Docker's files.** The agent does that for what containers write. What is run in a container is not in them.
 - **A proxy for the socket** that lets only reading through. Another program to
   install and to keep, for what this does by having no other words.
 - **eBPF.** See ADR 0029.
