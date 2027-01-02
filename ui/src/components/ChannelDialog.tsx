@@ -22,7 +22,10 @@ const TITLE = { add: 'Add a channel', change: 'Change a channel', remove: 'Remov
 /** The query that lists the channels. */
 export const CHANNELS = ['channels']
 
-const GETS = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL].map((s) => ({ value: String(s), label: which(s) }))
+/** The choice of a channel that is told of no alert. */
+const NONE = 'none'
+
+const GETS = [...[Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL].map((s) => ({ value: String(s), label: which(s) })), { value: NONE, label: 'none, only reports' }]
 
 /** Mail has a minute to be taken, and the hub says why it was not. */
 const TEST_MS = 75_000
@@ -96,6 +99,7 @@ function Edit({ before, close }: { before: Channel | undefined; close: () => voi
   )
   const form = useChannelForm(before, save.mutate)
   const kind = useStore(form.store, (s) => s.values.kind)
+  const onlyReports = useStore(form.store, (s) => s.values.onlyReports)
   if (saved && !editing) return <Saved kind={kind} secret={saved.key} test={test} again={() => test.mutate(saved)} change={() => setEditing(true)} close={close} />
 
   return (
@@ -139,14 +143,23 @@ function Edit({ before, close }: { before: Channel | undefined; close: () => voi
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <form.Field name="minSeverity">
             {(field) => (
-              <Select label="Alerts it gets" data={GETS} allowDeselect={false} value={String(field.state.value)} onChange={(v) => field.handleChange(Number(v))} />
+              <Select
+                label="Alerts it gets"
+                data={GETS}
+                allowDeselect={false}
+                value={onlyReports ? NONE : String(field.state.value)}
+                onChange={(v) => {
+                  form.setFieldValue('onlyReports', v === NONE)
+                  if (v !== NONE) field.handleChange(Number(v))
+                }}
+              />
             )}
           </form.Field>
           <form.Field name="consoleUrl">
             {(field) => (
               <TextInput
                 label="Address of this console"
-                description="Messages link to the alert here. Empty for no links."
+                description="Messages link to it. Empty for no links."
                 inputWrapperOrder={['label', 'input', 'description', 'error']}
                 autoComplete="off"
                 spellCheck={false}
@@ -215,7 +228,7 @@ function Remove({ channel, close }: { channel: Channel; close: () => void }) {
 
   return (
     <Stack gap="md">
-      <Text><Text span fw={600}>{channel.name}</Text> gets no more alerts{channel.enabled && ', and a last message there says so'}. Those there are stay in the console.</Text>
+      <Text><Text span fw={600}>{channel.name}</Text> gets no more alerts and no more reports{channel.enabled && ', and a last message there says so'}. Alerts stay in the console, and a report that is sent through it needs another channel.</Text>
       {remove.isError && <Alert color="red" title="The channel is not removed" role="alert">{remove.error.message}</Alert>}
       <Group justify="flex-end">
         <Button variant="default" onClick={close}>Cancel</Button>

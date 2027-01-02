@@ -16,6 +16,8 @@ use wardeon_core::time::{Civil, Time};
 use super::channel::{Channel, Severity};
 use crate::alerts::{News, rank};
 use crate::proto::wardeon::v1 as pb;
+use crate::reports::edition::Edition;
+use crate::reports::page;
 
 /// How many alerts are told one by one in a message.
 pub const IN_A_CHAT: usize = 10;
@@ -42,6 +44,8 @@ pub enum Say<'a> {
     Test,
     /// Something changed about what comes here, in a sentence.
     Note(&'a str),
+    /// A dashboard, as it was in some time.
+    Report(&'a Edition),
 }
 
 /// A severity in words.
@@ -68,6 +72,9 @@ fn sign(s: Severity) -> &'static str {
 
 /// Which alerts come to `c`, as part of a sentence.
 pub fn which(c: &Channel) -> String {
+    if c.only_reports {
+        return "only reports".to_owned();
+    }
     match c.min {
         Severity::Info | Severity::Unspecified => "every new alert".to_owned(),
         Severity::Critical => "new critical alerts".to_owned(),
@@ -80,7 +87,7 @@ pub fn which(c: &Channel) -> String {
 
 /// `text` on one line without what cannot be seen or turns what follows
 /// around, of at most `most` UTF-16 units.
-fn clean(text: &str, most: usize) -> String {
+pub fn clean(text: &str, most: usize) -> String {
     let odd = |c: char| {
         matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
@@ -110,7 +117,7 @@ fn clean(text: &str, most: usize) -> String {
 }
 
 /// `text` as Telegram's HTML.
-fn html(text: &str) -> String {
+pub fn html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -126,12 +133,12 @@ fn html(text: &str) -> String {
 
 /// What a stranger wrote, for a chat: as code, in which nothing becomes a
 /// link or calls somebody.
-fn code(text: &str, most: usize) -> String {
+pub fn code(text: &str, most: usize) -> String {
     format!("<code>{}</code>", html(&clean(text, most)))
 }
 
 /// What a stranger wrote, for a mail: an address in it is not one to press.
-fn quoted(text: &str, most: usize) -> String {
+pub fn quoted(text: &str, most: usize) -> String {
     clean(text, most)
         .replace("://", "[:]//")
         .replace("www.", "www[.]")
@@ -139,6 +146,11 @@ fn quoted(text: &str, most: usize) -> String {
 
 /// Such as `29 Dec 2026, 14:03 UTC`.
 pub fn when(nanos: i64) -> String {
+    format!("{} UTC", date(nanos))
+}
+
+/// The same without the zone.
+pub fn date(nanos: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -148,7 +160,7 @@ pub fn when(nanos: i64) -> String {
         .and_then(|m| MONTHS.get(m));
     let month = month.copied().unwrap_or_default();
     let (day, year, hour, minute) = (t.day, t.year, t.hour, t.minute);
-    format!("{day} {month} {year}, {hour:02}:{minute:02} UTC")
+    format!("{day} {month} {year}, {hour:02}:{minute:02}")
 }
 
 /// When `a` was opened, which its number says.
@@ -182,7 +194,7 @@ fn label(name: &str) -> String {
     }
 }
 
-fn plural(n: usize) -> &'static str {
+pub fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
@@ -194,6 +206,7 @@ pub fn chat(c: &Channel, say: &Say<'_>, now: i64) -> String {
             which(c)
         ),
         Say::Note(what) => format!("<b>Wardeon:</b> {}", html(&clean(what, TEXT))),
+        Say::Report(e) => page::chat(&c.console, e),
         Say::Alerts(news) => match news.alerts.as_slice() {
             [a] if news.total == 1 => chat_one(c, a, now),
             all => chat_all(c, all, news.total),
@@ -268,6 +281,7 @@ pub fn letter(c: &Channel, say: &Say<'_>) -> (String, String) {
             "Something changed about these messages".to_owned(),
             format!("{}\n", quoted(what, TEXT)),
         ),
+        Say::Report(e) => (page::subject(e), page::text(&c.console, e)),
         Say::Alerts(news) => match news.alerts.as_slice() {
             [a] if news.total == 1 => letter_one(c, a),
             all => letter_all(c, all, news.total),
@@ -280,6 +294,14 @@ pub fn letter(c: &Channel, say: &Say<'_>) -> (String, String) {
         quoted(&c.name, TITLE)
     );
     (format!("[Wardeon] {subject}"), text)
+}
+
+/// The same mail with markup, if it is one that gains by it.
+pub fn letter_page(c: &Channel, say: &Say<'_>) -> Option<String> {
+    match say {
+        Say::Report(e) => Some(page::page(&c.console, &c.name, e)),
+        Say::Alerts(_) | Say::Test | Say::Note(_) => None,
+    }
 }
 
 fn letter_one(c: &Channel, a: &pb::Alert) -> (String, String) {
@@ -420,6 +442,7 @@ pub fn payload_of(c: &Channel, a: &pb::Alert) -> Vec<u8> {
 /// What a program is sent about something else.
 pub fn payload_about(c: &Channel, say: &Say<'_>, now: i64) -> Vec<u8> {
     let (kind, text) = match say {
+        Say::Report(e) => return payload("report.sent", e.until, &page::Body(&c.console, e)),
         Say::Note(what) => ("channel.changed", (*what).to_owned()),
         Say::Alerts(_) | Say::Test => (
             "channel.test",
@@ -431,7 +454,7 @@ pub fn payload_about(c: &Channel, say: &Say<'_>, now: i64) -> Vec<u8> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use kinetio_http::json::{Value, from_slice};
 
     use super::super::channel::To;
@@ -447,6 +470,7 @@ mod tests {
             name: "On call".into(),
             enabled: true,
             min: Severity::High,
+            only_reports: false,
             console: console.into(),
             to: To::Telegram {
                 token: "1:a".into(),
@@ -501,7 +525,7 @@ mod tests {
 
     /// What Telegram makes of `text`: what is seen, and where it leads. What
     /// it does not take fails the test.
-    fn seen(text: &str) -> (String, Vec<String>) {
+    pub(crate) fn seen(text: &str) -> (String, Vec<String>) {
         let (mut out, mut links, mut open) = (String::new(), Vec::new(), Vec::new());
         let mut rest = text;
         while let Some(at) = rest.find(['<', '>', '&']) {

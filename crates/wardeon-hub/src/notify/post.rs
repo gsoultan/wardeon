@@ -84,12 +84,18 @@ pub fn say(telegram: &str, c: &Channel, what: &Say<'_>) -> Result<String, Failed
                     .await
                     .map(|()| String::new())
             }
-            To::Email(m) => kinetio::time::timeout(MAIL, send_mail(m, &message::letter(c, what)))
-                .await
-                .unwrap_or_else(|_| Err(Failed::new("the mail server took too long"))),
+            To::Email(m) => {
+                let (letter, page) = (message::letter(c, what), message::letter_page(c, what));
+                kinetio::time::timeout(MAIL, send_mail(m, &letter, page.as_deref()))
+                    .await
+                    .unwrap_or_else(|_| Err(Failed::new("the mail server took too long")))
+            }
             To::Webhook { url, secret } => {
                 let client = client()?;
-                let id = format!("note_{now}");
+                let id = match what {
+                    Say::Report(e) => format!("report_{}_{}", e.id, e.until),
+                    _ => format!("note_{now}"),
+                };
                 let body = message::payload_about(c, what, now);
                 call_hook(&client, url, secret, &id, body)
                     .await
@@ -335,9 +341,14 @@ fn chat_of(chat: &Value) -> Option<TelegramChat> {
     })
 }
 
-/// Sends a mail with this subject and text, and gives what the server said of
+/// Sends a mail with this subject and text, and with markup if `page` is
+/// given, and gives what the server said of
 /// those it did not take it for, if it took it for others.
-async fn send_mail(m: &Mail, (subject, text): &(String, String)) -> Result<String, Failed> {
+async fn send_mail(
+    m: &Mail,
+    (subject, text): &(String, String),
+    page: Option<&str>,
+) -> Result<String, Failed> {
     let mut config = Config::new(m.host.as_str(), m.port);
     config.security = match m.security {
         Security::Tls => Tls::Implicit,
@@ -365,6 +376,7 @@ async fn send_mail(m: &Mail, (subject, text): &(String, String)) -> Result<Strin
             to: &to,
             subject,
             text: text.as_bytes(),
+            html: page.unwrap_or_default().as_bytes(),
             // So that nothing answers it, such as a note of an absence.
             headers: &[("Auto-Submitted", "auto-generated")],
             ..Email::default()

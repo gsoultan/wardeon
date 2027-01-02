@@ -42,6 +42,7 @@ use crate::inventory::Inventories;
 use crate::notify::{Notices, Teller};
 use crate::playbooks::{Follower, Playbooks, Seen};
 use crate::proto::wardeon::v1::PushResponse;
+use crate::reports::{Reports, Sender};
 use crate::silence::Watch;
 use crate::state::{Shared, now};
 use crate::threats::{Getter, Known, Threats};
@@ -111,6 +112,7 @@ pub struct Ingest {
     access: Arc<Access>,
     pub(crate) updates: Arc<Updates>,
     pub(crate) notices: Arc<Notices>,
+    pub(crate) reports: Arc<Reports>,
     pub(crate) playbooks: Arc<Playbooks>,
     pub(crate) threats: Arc<Threats>,
     pub(crate) countries: Arc<Countries>,
@@ -144,8 +146,9 @@ pub struct Taker {
 }
 
 /// Starts the thread, which also looks after the agents that should call,
-/// tells whom `door` refused, sends new alerts to where they are told, keeps
-/// the hub up to date and compares hosts with what is known to be wrong. If the store breaks it triggers `shutdown`:
+/// tells whom `door` refused, sends new alerts to where they are told and
+/// reports when they are due, keeps the hub up to date and compares hosts with
+/// what is known to be wrong. If the store breaks it triggers `shutdown`:
 /// opening the store again is what repairs it.
 ///
 /// # Errors
@@ -159,6 +162,7 @@ pub fn start(
 ) -> std::io::Result<(Ingest, Taker)> {
     let (queue, rx) = mpsc::channel(QUEUE);
     let (notices, woken) = Notices::open(&shared.settings)?;
+    let (reports, changes) = Reports::open(&shared.settings.data)?;
     let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules.now())?;
     let (threats, lists) = Threats::open(&shared.settings.data)?;
     let from = shared.settings.countries.clone();
@@ -186,6 +190,7 @@ pub fn start(
         access,
         updates: Arc::clone(&updates),
         notices,
+        reports,
         playbooks,
         threats: Arc::clone(&threats),
         countries: Arc::clone(&countries),
@@ -193,6 +198,7 @@ pub fn start(
     let getter = Getter::new(threats, lists);
     let follower = Follower::new(seen, ingest.clone());
     let teller = Teller::new(woken, ingest.clone());
+    let sender = Sender::new(changes, ingest.clone());
     let finder = Finder::new(vulnerabilities, changed, ingest.clone());
     let keeper = Keeper::new(updates, asked, ingest.clone());
     let data = &ingest.shared.settings.data;
@@ -209,6 +215,7 @@ pub fn start(
                 drop(kinetio::spawn(door.run(tell)));
                 drop(kinetio::spawn(keeper.run()));
                 drop(kinetio::spawn(teller.run()));
+                drop(kinetio::spawn(sender.run()));
                 drop(kinetio::spawn(finder.run()));
                 drop(kinetio::spawn(follower.run()));
                 drop(kinetio::spawn(getter.run()));
@@ -257,6 +264,7 @@ impl Ingest {
             queue,
             updates: Updates::new(&settings, Keys::default()).0,
             notices: Notices::open(&settings).unwrap().0,
+            reports: Reports::open(data).unwrap().0,
             playbooks: Playbooks::open(data, &shared.rules.now()).unwrap().0,
             threats: Threats::open(data).unwrap().0,
             countries: Countries::open(data, settings.countries.clone()).unwrap(),

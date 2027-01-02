@@ -32,6 +32,13 @@ test('what the hub stores is the form, without spaces around it and without what
   expect(channelOf(MAIL, 7n, false)).toMatchObject({ id: 7n, enabled: false, to: { case: 'email', value: { port: 587, security: MailSecurity.STARTTLS, password: 'secret', to: ['a@example.com', 'b@example.com'] } } })
 })
 
+test('a channel can be for reports alone, and its choice of alerts is kept for later', () => {
+  const c = channelOf(form({ token: '1:a', chatId: '-5', minSeverity: Severity.CRITICAL, onlyReports: true }), 7n, true)
+  expect([c.onlyReports, c.minSeverity]).toEqual([true, Severity.CRITICAL])
+  expect(valuesOf(c, ORIGIN)).toMatchObject({ onlyReports: true, minSeverity: Severity.CRITICAL })
+  expect(valuesOf(undefined, ORIGIN).onlyReports).toBe(false)
+})
+
 test('a password that was typed is not sent once there is no TLS', () => {
   const c = channelOf({ ...MAIL, security: MailSecurity.NONE }, 0n, true)
   expect(c.to).toMatchObject({ case: 'email', value: { user: '', password: '' } })

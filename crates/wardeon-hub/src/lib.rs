@@ -44,6 +44,8 @@ mod notify_api;
 mod outside;
 mod playbooks;
 mod playbooks_api;
+mod reports;
+mod reports_api;
 mod rules;
 mod rules_api;
 mod secret;
@@ -84,8 +86,8 @@ use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DashboardServiceServer,
     DetectionServiceServer, DeviceServiceServer, ExceptionServiceServer, HubServiceServer,
     InventoryServiceServer, NotificationServiceServer, PackageServiceServer, PlaybookServiceServer,
-    ResponseServiceServer, RuleServiceServer, ThreatServiceServer, UpdateServiceServer,
-    VulnerabilityServiceServer,
+    ReportServiceServer, ResponseServiceServer, RuleServiceServer, ThreatServiceServer,
+    UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -221,6 +223,7 @@ fn run(
             .add_service(Guard::new(UpdateServiceServer(api.clone()), &access))
             .add_service(Guard::new(PackageServiceServer(api.clone()), &access))
             .add_service(Guard::new(NotificationServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ReportServiceServer(api.clone()), &access))
             .add_service(Guard::new(ExceptionServiceServer(api.clone()), &access))
             .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
             .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))

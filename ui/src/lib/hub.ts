@@ -17,6 +17,7 @@ import { HubService } from '../gen/wardeon/v1/hub_pb'
 import { InventoryService } from '../gen/wardeon/v1/inventory_pb'
 import { NotificationService } from '../gen/wardeon/v1/notify_pb'
 import { PlaybookService } from '../gen/wardeon/v1/playbook_pb'
+import { ReportService } from '../gen/wardeon/v1/report_pb'
 import { ResponseService } from '../gen/wardeon/v1/response_pb'
 import { RuleService } from '../gen/wardeon/v1/rule_pb'
 import { ThreatService } from '../gen/wardeon/v1/threat_pb'
@@ -49,6 +50,7 @@ export const exceptions = createClient(ExceptionService, transport)
 export const inventory = createClient(InventoryService, transport)
 export const channels = createClient(NotificationService, transport)
 export const playbooks = createClient(PlaybookService, transport)
+export const reports = createClient(ReportService, transport)
 export const responses = createClient(ResponseService, transport)
 export const rules = createClient(RuleService, transport)
 export const threats = createClient(ThreatService, transport)

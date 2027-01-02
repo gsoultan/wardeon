@@ -24,6 +24,8 @@ export interface Values {
   kind: Kind
   name: string
   minSeverity: Severity
+  /** No alert at all: it is for reports. */
+  onlyReports: boolean
   consoleUrl: string
   token: string
   chatId: string
@@ -58,6 +60,7 @@ export function valuesOf(channel: Channel | undefined, origin: string): Values {
     name: channel?.name ?? '',
     // No alert is less severe than low, whatever the channel says.
     minSeverity: channel ? Math.max(channel.minSeverity, Severity.LOW) : Severity.HIGH,
+    onlyReports: channel?.onlyReports ?? false,
     consoleUrl: channel?.consoleUrl ?? origin,
     token: '',
     chatId: '',
@@ -90,6 +93,7 @@ export function channelOf(v: Values, id: bigint, enabled: boolean): Channel {
     enabled,
     name: v.name.trim(),
     minSeverity: v.minSeverity,
+    onlyReports: v.onlyReports,
     consoleUrl: v.consoleUrl.trim(),
     to:
       v.kind === 'telegram' ? { case: 'telegram', value: { token: v.token.trim(), chatId: v.chatId.trim() } }

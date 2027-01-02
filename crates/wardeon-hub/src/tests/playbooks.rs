@@ -113,6 +113,8 @@ fn an_address_that_guesses_is_blocked_where_it_did_without_anybody() {
         let _: pb::ListPlaybooksResponse = hub
             .call_as(&admin, LIST, &pb::ListPlaybooksRequest::default())
             .unwrap();
+        // Their browser may have another address too.
+        hub.playbook();
         hub.guesses("198.51.100.7");
         hub.sees("left alone", |h| !h.playbook().problem.is_empty());
         let one = hub.playbook();

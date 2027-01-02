@@ -22,8 +22,8 @@ const DELETE: &str = "/wardeon.v1.NotificationService/DeleteChannel";
 const TEST: &str = "/wardeon.v1.NotificationService/TestChannel";
 const CHATS: &str = "/wardeon.v1.NotificationService/ListTelegramChats";
 
-const TOKEN: &str = "123456:a-secret-token";
-const LONG: Duration = Duration::from_secs(20);
+pub(super) const TOKEN: &str = "123456:a-secret-token";
+pub(super) const LONG: Duration = Duration::from_secs(20);
 
 const OWN_RULES: &str = "\
 title: Something loud
@@ -65,14 +65,14 @@ wardeon:
 
 /// What somebody was sent over HTTP.
 #[derive(Clone)]
-struct Got {
-    path: String,
+pub(super) struct Got {
+    pub(super) path: String,
     head: String,
     body: Vec<u8>,
 }
 
 impl Got {
-    fn header(&self, name: &str) -> &str {
+    pub(super) fn header(&self, name: &str) -> &str {
         let of = |l: &str| {
             l.split_once(':')
                 .is_some_and(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -83,11 +83,11 @@ impl Got {
             .unwrap_or_default()
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         from_slice(&self.body).unwrap()
     }
 
-    fn text(&self, name: &str) -> String {
+    pub(super) fn text(&self, name: &str) -> String {
         let v = self.json();
         let v = name.split('.').try_fold(&v, |v, n| v.get(n));
         v.and_then(Value::as_str).unwrap_or_default().to_owned()
@@ -100,14 +100,14 @@ type Answer = Option<(&'static str, String)>;
 type Answers = Arc<Mutex<Box<dyn FnMut(&Got) -> Answer + Send>>>;
 
 /// A server that keeps what it is sent.
-struct Desk {
+pub(super) struct Desk {
     addr: String,
     got: Arc<Mutex<Vec<Got>>>,
     answers: Answers,
 }
 
 impl Desk {
-    fn open(answers: impl FnMut(&Got) -> Answer + Send + 'static) -> Desk {
+    pub(super) fn open(answers: impl FnMut(&Got) -> Answer + Send + 'static) -> Desk {
         let door = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = door.local_addr().unwrap().to_string();
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -126,20 +126,20 @@ impl Desk {
     }
 
     /// One that takes everything.
-    fn good() -> Desk {
+    pub(super) fn good() -> Desk {
         Desk::open(|_| Some(("200 OK", OK.to_owned())))
     }
 
-    fn answer(&self, with: impl FnMut(&Got) -> Answer + Send + 'static) {
+    pub(super) fn answer(&self, with: impl FnMut(&Got) -> Answer + Send + 'static) {
         *self.answers.lock().unwrap() = Box::new(with);
     }
 
-    fn all(&self) -> Vec<Got> {
+    pub(super) fn all(&self) -> Vec<Got> {
         self.got.lock().unwrap().clone()
     }
 
     /// What came, once it is `n` things or after a while.
-    fn until(&self, n: usize) -> Vec<Got> {
+    pub(super) fn until(&self, n: usize) -> Vec<Got> {
         let deadline = Instant::now() + LONG;
         while self.all().len() < n && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -147,7 +147,7 @@ impl Desk {
         self.all()
     }
 
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         format!("http://{}", self.addr)
     }
 }
@@ -186,7 +186,7 @@ fn serve(mut c: TcpStream, keep: &Mutex<Vec<Got>>, say: &Answers) -> std::io::Re
 
 /// A mail server without TLS that keeps what it is told, and takes no mail
 /// for `nobody`.
-fn post_office() -> (u16, Arc<Mutex<String>>) {
+pub(super) fn post_office() -> (u16, Arc<Mutex<String>>) {
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = door.local_addr().unwrap().port();
     let said = Arc::new(Mutex::new(String::new()));
@@ -229,7 +229,7 @@ fn take_mail(mut c: TcpStream, keep: &Mutex<String>) -> std::io::Result<()> {
 }
 
 /// A hub with two rules of the test's own that finds Telegram at `desk`.
-fn hub(dir: &Dir, desk: &Desk) -> Running {
+pub(super) fn hub(dir: &Dir, desk: &Desk) -> Running {
     let rules = dir.path().join("own");
     std::fs::create_dir_all(&rules).unwrap();
     std::fs::write(rules.join("own.yml"), OWN_RULES).unwrap();
@@ -241,7 +241,7 @@ fn hub(dir: &Dir, desk: &Desk) -> Running {
     })
 }
 
-fn channel(name: &str, to: To) -> pb::Channel {
+pub(super) fn channel(name: &str, to: To) -> pb::Channel {
     pb::Channel {
         name: name.to_owned(),
         enabled: true,
@@ -252,21 +252,21 @@ fn channel(name: &str, to: To) -> pb::Channel {
     }
 }
 
-fn chat(id: &str) -> To {
+pub(super) fn chat(id: &str) -> To {
     To::Telegram(pb::TelegramChannel {
         token: TOKEN.to_owned(),
         chat_id: id.to_owned(),
     })
 }
 
-fn webhook(url: &str) -> To {
+pub(super) fn webhook(url: &str) -> To {
     To::Webhook(pb::WebhookChannel {
         url: url.to_owned(),
         ..pb::WebhookChannel::default()
     })
 }
 
-fn mail(port: u16, security: pb::MailSecurity, to: &[&str]) -> To {
+pub(super) fn mail(port: u16, security: pb::MailSecurity, to: &[&str]) -> To {
     To::Email(pb::EmailChannel {
         host: "127.0.0.1".to_owned(),
         port: port.into(),
@@ -278,7 +278,7 @@ fn mail(port: u16, security: pb::MailSecurity, to: &[&str]) -> To {
 }
 
 impl Running {
-    fn set(&self, channel: pb::Channel) -> Result<pb::SetChannelResponse, String> {
+    pub(super) fn set(&self, channel: pb::Channel) -> Result<pb::SetChannelResponse, String> {
         let channel = Some(channel);
         self.call(SET, &pb::SetChannelRequest { channel }.encode_to_vec())
     }
@@ -698,6 +698,38 @@ fn more_than_goes_in_one_turn_is_told_in_the_next() {
     let got = desk.until(before + who.len());
     assert_eq!(about(got.get(before..).unwrap()), who);
     drop(running);
+}
+
+#[test]
+fn a_channel_for_reports_alone_is_told_of_no_alert_until_it_is_for_both() {
+    let (dir, desk) = (Dir::new(), Desk::good());
+    let hub = hub(&dir, &desk);
+    let mut c = channel("Reports", chat("1"));
+    c.only_reports = true;
+    c.id = hub.set(c.clone()).unwrap().id;
+    hub.opens("loud", &["ann"]);
+    assert!(!hub.alerts().is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(desk.all().is_empty());
+    // From now on it is, and of none from before.
+    c.only_reports = false;
+    hub.set(c.clone()).unwrap();
+    hub.opens("loud", &["bob"]);
+    let got = desk.until(1).pop().unwrap().text("text");
+    assert!(got.contains("bob") && !got.contains("ann"), "{got}");
+    // That alerts stop coming is told where they came.
+    c.only_reports = true;
+    hub.set(c).unwrap();
+    let got = desk.until(2).pop().unwrap().text("text");
+    assert!(got.ends_with("it sends only reports now."), "{got}");
+    // Somebody else still is, so the hub looks at each alert.
+    hub.set(channel("On call", chat("2"))).unwrap();
+    hub.opens("loud", &["eve"]);
+    let got = desk.until(3).pop().unwrap();
+    assert_eq!(got.text("chat_id"), "2");
+    // Longer than the first would wait to put more into the message.
+    std::thread::sleep(Duration::from_secs(11));
+    assert_eq!(desk.all().len(), 3);
 }
 
 #[test]

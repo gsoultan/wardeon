@@ -59,6 +59,8 @@ pub struct Channel {
     pub enabled: bool,
     /// Only alerts at least this severe.
     pub min: Severity,
+    /// No alert at all: it is for reports.
+    pub only_reports: bool,
     /// The console's address, without a slash at its end; may be empty.
     pub console: String,
     pub to: To,
@@ -160,6 +162,7 @@ impl Channel {
                 Severity::Unspecified => Severity::Info,
                 s => s,
             },
+            only_reports: given.only_reports,
             console: given.console_url.trim().trim_end_matches('/').to_owned(),
             to,
         };
@@ -196,6 +199,7 @@ impl Channel {
             name: self.name.clone(),
             enabled: self.enabled,
             min_severity: self.min,
+            only_reports: self.only_reports,
             console_url: self.console.clone(),
             to: Some(match &self.to {
                 To::Telegram { chat, .. } => Given::Telegram(pb::TelegramChannel {
@@ -217,6 +221,11 @@ impl Channel {
                 }),
             }),
         }
+    }
+
+    /// Whether it is told of alerts.
+    pub fn tells(&self) -> bool {
+        self.enabled && !self.only_reports
     }
 
     /// Whether alerts for it end up where they do for `other`.
@@ -249,7 +258,14 @@ impl Channel {
         let yes = if self.enabled { "yes" } else { "no" };
         let (id, name) = (self.id, &self.name);
         let _ = writeln!(out, "channel {id}\nname {name}\nenabled {yes}");
-        let _ = writeln!(out, "severity {}", word(&SEVERITIES, self.min));
+        // An earlier version, which cannot send reports, leaves such a channel
+        // alone rather than send alerts through it.
+        let only = if self.only_reports {
+            "only-reports "
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "severity {only}{}", word(&SEVERITIES, self.min));
         let _ = writeln!(out, "console {}", self.console);
         let _ = match &self.to {
             To::Telegram { token, chat } => writeln!(out, "telegram {token}\nchat {chat}"),
@@ -297,11 +313,14 @@ impl Channel {
                 secret: own("secret").filter(|s| key(s).is_some())?,
             }
         };
+        let severity = get("severity")?;
+        let only = severity.strip_prefix("only-reports ");
         let c = Channel {
             id: block.id?,
             name: own("name")?,
             enabled: get("enabled")? == "yes",
-            min: value(&SEVERITIES, get("severity")?)?,
+            min: value(&SEVERITIES, only.unwrap_or(severity))?,
+            only_reports: only.is_some(),
             console: own("console")?,
             to,
         };
@@ -594,6 +613,34 @@ mod tests {
         let first = book.channels.first().unwrap();
         assert_eq!(first.name, "On call");
         assert_eq!(first.console, "https://wardeon.example.com");
+    }
+
+    #[test]
+    fn one_for_reports_alone_is_left_alone_by_a_hub_that_has_none() {
+        let dir = Dir::new();
+        let mut channels = all();
+        let c = channels.first_mut().unwrap();
+        (c.only_reports, c.min) = (true, Severity::Critical);
+        assert!(!c.tells());
+        let id = c.id;
+        let book = Book {
+            channels,
+            unread: Vec::new(),
+        };
+        book.save(dir.path()).unwrap();
+        assert!(Book::open(dir.path()).unwrap() == book);
+        // What an earlier version reads here is no severity it knows, so it
+        // keeps the block and sends no alert through it.
+        let text = book.text();
+        let (_, line) = text.split_once("\nseverity ").unwrap();
+        let line = line.lines().next().unwrap();
+        assert_eq!(line, "only-reports critical");
+        assert!(SEVERITIES.iter().all(|(name, _)| *name != line));
+        let given = pb::Channel {
+            only_reports: true,
+            ..given(Given::Telegram(telegram()))
+        };
+        assert!(Channel::new(id, given, None).unwrap().0.only_reports);
     }
 
     #[test]
