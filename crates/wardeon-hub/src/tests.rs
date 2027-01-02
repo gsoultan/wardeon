@@ -42,6 +42,7 @@ mod playbooks;
 #[path = "../tests/ports/mod.rs"]
 mod ports;
 mod reports;
+mod risk;
 mod syslog;
 mod threats;
 mod updates;

@@ -46,12 +46,12 @@ impl Running {
         }
     }
 
-    fn raised(&self, rule: &str) -> Vec<pb::Alert> {
+    pub(super) fn raised(&self, rule: &str) -> Vec<pb::Alert> {
         let all = self.alerts().into_iter();
         all.filter(|a| a.rule_id == rule).collect()
     }
 
-    fn tells(&self, source: &str, text: &str, fields: &[(&str, &str)]) {
+    pub(super) fn tells(&self, source: &str, text: &str, fields: &[(&str, &str)]) {
         let mut b = Batch::new();
         b.clear("web-01");
         let mut e = Event::new(state::now(), source, Limits::DEFAULT);

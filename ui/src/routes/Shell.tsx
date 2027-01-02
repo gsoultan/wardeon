@@ -3,7 +3,7 @@
 
 import { Alert, Anchor, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconCertificate, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconReport, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconCertificate, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconFlame, IconListCheck, IconPackages, IconReport, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
@@ -16,6 +16,7 @@ const NAV = [
   { to: '/', label: 'Overview', icon: IconDashboard },
   { to: '/alerts', label: 'Alerts', icon: IconAlertTriangle },
   { to: '/incidents', label: 'Incidents', icon: IconStack2 },
+  { to: '/risk', label: 'Risk', icon: IconFlame },
   { to: '/responses', label: 'Responses', icon: IconShieldBolt },
   { to: '/events', label: 'Live events', icon: IconActivity },
   { to: '/search', label: 'Search', icon: IconSearch },

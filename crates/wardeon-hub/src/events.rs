@@ -15,6 +15,7 @@ use talus::{
 use wardeon_core::{Event, Severity, ecs};
 use wardeon_detect::correlate::EventRef;
 
+use crate::habits::FIRST;
 use crate::proto::wardeon::v1 as pb;
 
 /// The hub's number for an event, a field only the hub sets.
@@ -116,7 +117,9 @@ pub fn put(
     )?;
     for (name, value) in e.fields() {
         // Set below, and by nobody else: a sender cannot speak for another.
-        if name != ecs::AGENT_NAME && !name.starts_with(OWN) {
+        // What is new is what the hub found, whoever gave it was not heard.
+        let own = name.starts_with(OWN) && name != FIRST;
+        if name != ecs::AGENT_NAME && !own {
             rows.field(name, typed(value, text))?;
         }
     }
@@ -210,7 +213,7 @@ pub fn refill(e: &mut Event, row: &Row<'_>) {
     e.set_message(&text(row.body));
     for (name, value) in row.fields.iter() {
         let name = text(name);
-        if name.starts_with(OWN) {
+        if name.starts_with(OWN) && name != FIRST {
             continue;
         }
         match value {

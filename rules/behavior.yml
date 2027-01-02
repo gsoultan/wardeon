@@ -1,0 +1,143 @@
+# What an account or a host never did before (ADR 0035). The hub remembers what
+# each does and says in an event what in it is new, once it has known the
+# account or the host for two weeks. Nobody has to say what is usual.
+title: Sign-in from a country the account never came from
+id: 2c1f7a94-0d3b-4e86-9a57-b1e04c6d8f21
+status: stable
+level: high
+description: >-
+  Somebody signed in with the right password or key, from a country this account
+  did not sign in from in the last 90 days. Whoever bought or guessed a password
+  seldom lives where its owner does. Ask the owner, by phone and not by mail,
+  whether it was them.
+tags: [attack.initial-access, attack.t1078]
+falsepositives:
+  - Somebody travels
+  - A VPN or a phone network whose addresses are registered in another country
+logsource:
+  category: first_time
+detection:
+  selection:
+    wardeon.first|contains: country
+  condition: selection
+wardeon:
+  group-by: [user.name, source.geo.country_iso_code]
+  tests:
+    attack:
+      - source: sshd
+        message: Accepted password for ann from 203.0.113.7 port 52144 ssh2
+        fields: {wardeon.first: 'country, host', source.geo.country_iso_code: NL}
+      - source: wardeon.hub
+        message: ann signed in to the console
+        fields: {event.category: authentication, event.action: console-login, event.outcome: success, user.name: ann, source.ip: 203.0.113.7, source.geo.country_iso_code: NL, wardeon.first: country}
+    benign:
+      - source: sshd
+        message: Accepted password for ann from 203.0.113.7 port 52144 ssh2
+        fields: {source.geo.country_iso_code: NL}
+      - source: sshd
+        message: Accepted password for ann from 203.0.113.7 port 52144 ssh2
+        fields: {wardeon.first: hour, source.geo.country_iso_code: NL}
+---
+title: Sign-in to a host the account never used
+id: 8e5d2b60-7f14-4c39-b2a8-36d90e1f7c45
+status: stable
+level: medium
+description: >-
+  An account signed in to a host that it did not sign in to in the last 90 days,
+  and others do. Whoever got into one account tries where else it may go. Look
+  at what it did there, and whether its owner had a reason to.
+tags: [attack.lateral-movement, attack.t1021, attack.t1078]
+falsepositives:
+  - Somebody has a new task
+  - A program that looks after hosts was given one more
+logsource:
+  category: first_time
+detection:
+  selection:
+    wardeon.first|contains: host
+  condition: selection
+wardeon:
+  group-by: [user.name, host.name]
+  tests:
+    attack:
+      - source: sshd
+        message: Accepted publickey for deploy from 10.0.0.9 port 52144 ssh2
+        fields: {wardeon.first: host}
+      - source: Security
+        message: bob signed in
+        fields: {event.category: authentication, event.outcome: success, user.name: bob, source.ip: 10.0.0.9, wardeon.first: host}
+    benign:
+      - source: sshd
+        message: Accepted publickey for deploy from 10.0.0.9 port 52144 ssh2
+      - source: auditd
+        message: root ran /usr/local/bin/new
+        fields: {wardeon.first: program}
+---
+title: Sign-in at an hour the account is never there
+id: b47c9e13-5a20-4d78-8f6e-c2097ad1b364
+status: stable
+level: low
+description: >-
+  An account signed in at an hour at which it was never seen before, nor in the
+  hour before or after, though it was there on fifteen days or more. By itself
+  this says little. It adds to the risk of the account and of the host.
+tags: [attack.initial-access, attack.t1078]
+falsepositives:
+  - Somebody works late
+  - A task that runs at another time than it did
+logsource:
+  category: first_time
+detection:
+  selection:
+    wardeon.first|contains: hour
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: sshd
+        message: Accepted password for ann from 10.0.0.9 port 52144 ssh2
+        fields: {wardeon.first: 'country, hour'}
+    benign:
+      - source: sshd
+        message: Accepted password for ann from 10.0.0.9 port 52144 ssh2
+      - source: sshd
+        message: Accepted password for ann from 10.0.0.9 port 52144 ssh2
+        fields: {wardeon.first: country}
+---
+title: Program that never ran on this host
+id: 61a0f3d8-94be-4b17-a3c5-7d2e8b50f9c6
+status: stable
+level: low
+description: >-
+  A program was started that did not run on this host in the last 90 days. Most
+  servers run the same few programs all year, so that a new one is worth a look,
+  above all in a folder that everybody may write to. A newer version in a folder
+  with another number is no other program.
+tags: [attack.execution, attack.t1059, attack.t1204]
+falsepositives:
+  - Something was installed
+  - Somebody looks after the host with tools that are seldom used
+logsource:
+  category: first_time
+detection:
+  selection:
+    wardeon.first: program
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: auditd
+        message: root ran /tmp/x
+        fields: {process.executable: /tmp/x, process.command_line: /tmp/x -d, wardeon.first: program}
+      - source: Security
+        message: bob started x.exe
+        fields: {process.executable: 'C:\Users\Public\x.exe', process.command_line: x.exe, wardeon.first: program}
+    benign:
+      - source: auditd
+        message: root ran /usr/bin/ls
+        fields: {process.executable: /usr/bin/ls, process.command_line: ls}
+      - source: sshd
+        message: Accepted password for ann from 10.0.0.9 port 52144 ssh2
+        fields: {wardeon.first: host}

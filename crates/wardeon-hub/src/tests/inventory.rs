@@ -20,7 +20,12 @@ const REFRESH: &str = "/wardeon.v1.InventoryService/RefreshHost";
 const REMOVE: &str = "/wardeon.v1.AgentService/RemoveAgent";
 
 impl Running {
-    fn report(&self, agent: &str, part: InventoryPart, all: &Inventory) -> Result<(), String> {
+    pub(super) fn report(
+        &self,
+        agent: &str,
+        part: InventoryPart,
+        all: &Inventory,
+    ) -> Result<(), String> {
         let req = pb::ReportInventoryRequest {
             sender: agent.to_owned(),
             part,

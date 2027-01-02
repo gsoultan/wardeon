@@ -10,6 +10,9 @@
 //! it shares with Gateon.
 
 #![forbid(unsafe_code)]
+// The routes of the services are one type inside the other, which is deeper
+// than the compiler goes by itself.
+#![recursion_limit = "256"]
 
 mod access;
 mod access_api;
@@ -36,6 +39,7 @@ mod events;
 mod exceptions;
 mod exceptions_api;
 mod factor;
+mod habits;
 mod incidents;
 mod ingest;
 mod intake;
@@ -48,6 +52,8 @@ mod playbooks;
 mod playbooks_api;
 mod reports;
 mod reports_api;
+mod risk;
+mod risk_api;
 mod rules;
 mod rules_api;
 mod secret;
@@ -88,8 +94,8 @@ use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ComplianceServiceServer, ConfigurationServiceServer,
     DashboardServiceServer, DetectionServiceServer, DeviceServiceServer, ExceptionServiceServer,
     HubServiceServer, InventoryServiceServer, NotificationServiceServer, PackageServiceServer,
-    PlaybookServiceServer, ReportServiceServer, ResponseServiceServer, RuleServiceServer,
-    ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
+    PlaybookServiceServer, ReportServiceServer, ResponseServiceServer, RiskServiceServer,
+    RuleServiceServer, ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -232,6 +238,7 @@ fn run(
             .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ComplianceServiceServer(api.clone()), &access))
+            .add_service(Guard::new(RiskServiceServer(api.clone()), &access))
             .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
             .add_service(Guard::new(PlaybookServiceServer(api.clone()), &access))
             .add_service(Guard::new(RuleServiceServer(api.clone()), &access))
