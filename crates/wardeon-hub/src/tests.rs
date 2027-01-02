@@ -1779,7 +1779,7 @@ fn a_clock_that_is_wrong_does_not_hide_an_event_or_keep_it_forever() {
 /// A hub with one rule more, which is written while it runs.
 #[test]
 fn a_rule_from_the_console_runs_at_once_and_nothing_that_was_counted_is_lost() {
-    const TEXT: &str = "title: Coffee\nid: coffee\nlevel: high\ntags: [attack.t1496.001]\n\
+    const TEXT: &str = "title: Coffee\nid: coffee\nlevel: high\ntags: [attack.t1499.001]\n\
         logsource:\n  product: linux\ndetection:\n  sel:\n    message|contains: beans\n  \
         condition: sel\n";
     let dir = Dir::new();
@@ -1841,15 +1841,15 @@ fn a_rule_from_the_console_runs_at_once_and_nothing_that_was_counted_is_lost() {
     let req = pb::GetCoverageRequest::default();
     let cover: pb::GetCoverageResponse = hub.call(COVERAGE, &req.encode_to_vec()).unwrap();
     let of = |id: &str| cover.techniques.iter().find(|t| t.id == id).cloned();
-    let mine = of("T1496.001").unwrap();
+    let mine = of("T1499.001").unwrap();
     assert_eq!((mine.running, mine.idle, mine.alerts), (1, 0, 1));
     assert_eq!(mine.severity, pb::Severity::High);
-    let whole = of("T1496").unwrap();
+    let whole = of("T1499").unwrap();
     assert_eq!(whole.alerts, 1, "a technique counts its parts");
     assert!(whole.running > 1);
     assert!(of("T1685.001").unwrap().running > 0 && of("T1562.002").is_none());
     let req = pb::ListAlertsRequest {
-        technique: "T1496".into(),
+        technique: "T1499".into(),
         ..Default::default()
     };
     let some: pb::ListAlertsResponse = hub.call(ALERTS, &req.encode_to_vec()).unwrap();
@@ -1863,7 +1863,7 @@ fn a_rule_from_the_console_runs_at_once_and_nothing_that_was_counted_is_lost() {
     let _: pb::WorkOnAlertsResponse = hub.call(WORK, &close.encode_to_vec()).unwrap();
     let req = pb::GetCoverageRequest::default();
     let cover: pb::GetCoverageResponse = hub.call(COVERAGE, &req.encode_to_vec()).unwrap();
-    let mut coffee = cover.techniques.iter().filter(|t| t.id == "T1496.001");
+    let mut coffee = cover.techniques.iter().filter(|t| t.id == "T1499.001");
     assert_eq!(
         coffee.next().unwrap().alerts,
         0,
