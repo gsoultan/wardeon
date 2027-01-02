@@ -1261,3 +1261,67 @@ wardeon:
       - source: wardeon.hub
         message: 'gembit added the threat list "Botnets": it is from https://feodotracker.abuse.ch.'
         fields: {event.action: threat-list-added, user.name: gembit}
+---
+title: Logs of a cloud account are not read
+id: 5f3c9b21-7d08-4a6e-b1f4-e92d60c8a735
+status: stable
+level: high
+description: >-
+  The hub could not read the logs of a cloud account for an hour. What is done
+  there raises no alert until it can. The message says what the cloud answered;
+  Clouds in the console has it too. Nothing is lost if that is mended within 90
+  days: the hub reads on from where it was.
+tags: [attack.defense-evasion, attack.t1685.002]
+falsepositives:
+  - The access key was replaced, and the hub does not have the new one yet
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: cloud-failing
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'The logs of the cloud account acme could not be read for an hour: AWS does not know this access key'
+        fields: {event.action: cloud-failing, host.name: acme}
+    benign:
+      - source: wardeon.hub
+        message: The logs of the cloud account acme are read again
+        fields: {event.action: cloud-working, host.name: acme}
+---
+title: A cloud account was changed or removed
+id: a2e70d46-31c9-4b85-9d6a-08f5b7c3e194
+status: stable
+level: medium
+description: >-
+  An administrator changed how the logs of a cloud account are read, turned that
+  off, or removed the account. What is done there may raise no alert any more,
+  so whoever takes over the hub may begin with this.
+tags: [attack.defense-evasion, attack.t1685.002]
+falsepositives:
+  - Somebody gives the hub a new access key
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [cloud-account-changed, cloud-account-removed]
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit removed the cloud account "acme"'
+        fields: {event.action: cloud-account-removed, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit changed the cloud account "acme", which has CloudTrail in the bucket acme-trail and is off'
+        fields: {event.action: cloud-account-changed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit added the cloud account "acme", which has CloudTrail in the bucket acme-trail and is on'
+        fields: {event.action: cloud-account-added, user.name: gembit}

@@ -551,6 +551,10 @@ impl AgentService for Api {
             let why = format!("there is a device called {} already", req.name);
             return Err(Status::invalid_argument(why));
         }
+        if self.ingest.clouds.is_account(&req.name) {
+            let why = format!("there is a cloud account called {} already", req.name);
+            return Err(Status::invalid_argument(why));
+        }
         let key = secret::token(KEY_PREFIX).map_err(no_random)?;
         let agent = accounts::Agent {
             name: req.name.clone(),

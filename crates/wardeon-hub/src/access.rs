@@ -116,6 +116,7 @@ pub fn need(service: &str, method: &str) -> Need {
         )
         | ("wardeon.v1.ExceptionService", "ListExceptions")
         | ("wardeon.v1.ConfigurationService", "ListChecks" | "GetCheck" | "ListCheckedHosts")
+        | ("wardeon.v1.CloudService", "ListCloudAccounts")
         | ("wardeon.v1.ComplianceService", "ListFrameworks" | "GetFramework")
         | ("wardeon.v1.DeviceService", "ListDevices")
         | ("wardeon.v1.InventoryService", "ListHosts" | "GetHost" | "SearchInventory")

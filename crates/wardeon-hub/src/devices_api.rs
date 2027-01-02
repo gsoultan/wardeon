@@ -72,11 +72,15 @@ impl DeviceService for Api {
     ) -> Result<AddDeviceResponse, Status> {
         let given = req.device.unwrap_or_default();
         let (shared, access) = (Arc::clone(&self.shared), Arc::clone(&self.access));
-        let who = self.who(&ctx);
+        let (who, clouds) = (self.who(&ctx), Arc::clone(&self.ingest.clouds));
         let done = kinetio::spawn_blocking(move || {
             // Their events are told apart by this name.
             if access.is_agent(&given.name) {
                 let why = format!("there is an agent called {} already", given.name);
+                return Err(Failed::Asked(why));
+            }
+            if clouds.is_account(&given.name) {
+                let why = format!("there is a cloud account called {} already", given.name);
                 return Err(Failed::Asked(why));
             }
             shared.devices.add(&given, &who, now())

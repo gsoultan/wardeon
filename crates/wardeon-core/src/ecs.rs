@@ -35,6 +35,24 @@ pub const EVENT_CATEGORY: &str = "event.category";
 pub const EVENT_TYPE: &str = "event.type";
 /// What the program that wrote the record calls this kind of it.
 pub const EVENT_CODE: &str = "event.code";
+/// What the event is from, such as the service of a cloud that was called.
+pub const EVENT_PROVIDER: &str = "event.provider";
+/// What its log calls this event alone.
+pub const EVENT_ID: &str = "event.id";
+/// How bad it is for who wrote it, in a number of theirs.
+pub const EVENT_SEVERITY: &str = "event.severity";
+/// Why something did not work, in the words of who wrote it.
+pub const ERROR_CODE: &str = "error.code";
+/// The same in a sentence.
+pub const ERROR_MESSAGE: &str = "error.message";
+/// The account in a cloud it happened in.
+pub const CLOUD_ACCOUNT: &str = "cloud.account.id";
+/// Where the cloud runs that, such as `eu-west-1`.
+pub const CLOUD_REGION: &str = "cloud.region";
+/// The virtual machine it is about.
+pub const CLOUD_INSTANCE: &str = "cloud.instance.id";
+/// What the rule that found it is for.
+pub const RULE_DESCRIPTION: &str = "rule.description";
 /// The program that wrote the record: `sshd`, `sudo`, `gateon`.
 pub const PROCESS_NAME: &str = "process.name";
 /// A file the event is about.

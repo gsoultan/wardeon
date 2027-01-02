@@ -120,6 +120,9 @@ pub struct Settings {
     /// connections they see, as NetFlow or IPFIX over UDP. Nowhere unless it
     /// is set.
     pub netflow: Option<String>,
+    /// `WARDEON_HUB_S3`: where buckets with the logs of AWS are, if that is
+    /// not Amazon's own address for their region.
+    pub s3: Option<String>,
     /// `WARDEON_HUB_TELEGRAM`: where Telegram's bot API answers, for those
     /// who run a server of their own for it.
     pub telegram: String,
@@ -264,6 +267,10 @@ impl Settings {
             syslog: listener(file(SYSLOG), SYSLOG)?,
             syslog_tls,
             netflow: listener(file(NETFLOW), NETFLOW)?,
+            s3: match file("WARDEON_HUB_S3") {
+                Some(_) => Some(address("WARDEON_HUB_S3", "")?),
+                None => None,
+            },
             telegram: address("WARDEON_HUB_TELEGRAM", DEFAULT_TELEGRAM)?,
             vulnerabilities,
         })

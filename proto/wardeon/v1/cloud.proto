@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+// The logs of clouds, which the hub gets itself (ADR 0038).
+syntax = "proto3";
+
+package wardeon.v1;
+
+service CloudService {
+  // All accounts, by name. There are at most 20.
+  rpc ListCloudAccounts(ListCloudAccountsRequest) returns (ListCloudAccountsResponse);
+  // Adds one, or changes the one with the same number.
+  rpc SetCloudAccount(SetCloudAccountRequest) returns (SetCloudAccountResponse);
+  // Has the hub read one now.
+  rpc ReadCloudAccount(ReadCloudAccountRequest) returns (ReadCloudAccountResponse);
+  rpc RemoveCloudAccount(RemoveCloudAccountRequest) returns (RemoveCloudAccountResponse);
+}
+
+message CloudAccount {
+  // 0 for a new one.
+  uint64 id = 1;
+  // What its events have as their host.
+  string name = 2;
+  bool enabled = 3;
+  AwsLogs aws = 4;
+}
+
+// The logs that AWS puts into a bucket.
+message AwsLogs {
+  string access_key_id = 1;
+  // Never told. Empty for the one there was.
+  string secret_access_key = 2;
+  string bucket = 3;
+  // The one the bucket is in.
+  string region = 4;
+  // The folder in the bucket that has AWSLogs in it. Empty if that is at the
+  // top, as it is unless somebody chose otherwise.
+  string prefix = 5;
+  bool cloudtrail = 6;
+  bool guardduty = 7;
+}
+
+message CloudAccountStatus {
+  CloudAccount account = 1;
+  // Who changed it last, and when.
+  string by = 2;
+  int64 changed_unix_nanos = 3;
+  // When all there was had been read; 0 if it never was since the hub
+  // started.
+  int64 read_unix_nanos = 4;
+  // Entries since the hub started, and when the last of them happened.
+  uint64 entries = 5;
+  int64 last_unix_nanos = 6;
+  // Files since then that are broken or too large, and the last of them.
+  uint32 left_out = 7;
+  string left_out_last = 8;
+  // Why it cannot be read. Empty if it can.
+  string problem = 9;
+  // Whether it is being read now, or is about to be.
+  bool is_reading = 10;
+}
+
+message ListCloudAccountsRequest {}
+
+message ListCloudAccountsResponse {
+  repeated CloudAccountStatus accounts = 1;
+  // How many this version of the hub does not know, and does not read.
+  uint32 unreadable = 2;
+}
+
+message SetCloudAccountRequest {
+  CloudAccount account = 1;
+}
+
+message SetCloudAccountResponse {
+  uint64 id = 1;
+}
+
+message ReadCloudAccountRequest {
+  uint64 id = 1;
+}
+
+message ReadCloudAccountResponse {}
+
+message RemoveCloudAccountRequest {
+  uint64 id = 1;
+}
+
+message RemoveCloudAccountResponse {}

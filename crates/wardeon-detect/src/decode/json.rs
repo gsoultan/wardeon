@@ -42,6 +42,24 @@ pub struct Spare {
     log: String,
 }
 
+impl Spare {
+    /// What an object is read with, and a text.
+    pub(super) fn parts(&mut self) -> (&mut json::Spare, &mut String) {
+        (&mut self.read, &mut self.list)
+    }
+
+    /// An empty text that a line goes into, to be given back.
+    pub(super) fn take_line(&mut self) -> String {
+        let mut line = std::mem::take(&mut self.line);
+        line.clear();
+        line
+    }
+
+    pub(super) fn give_line(&mut self, line: String) {
+        self.line = line;
+    }
+}
+
 /// Where the JSON comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
