@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use kinetio_http::protobuf::Message;
 use talus::{Codec, Options, Query, Talus, WalOptions, WriteBatch, field, severity_at_least};
-use wardeon_core::Event;
+use wardeon_core::{Event, audit, ecs};
 use wardeon_detect::correlate::value;
 use wardeon_detect::engine::Scratch;
 use wardeon_detect::ruleset::{Match, Ruleset};
@@ -53,6 +53,16 @@ const MAX_EVENTS: usize = 10;
 const MAX_MATCHED: usize = 10;
 pub const MAX_VALUE_BYTES: usize = 256;
 const MAX_MESSAGE_BYTES: usize = 1024;
+
+/// What an alert says of the event that raised it, for telling which alerts
+/// belong together.
+const INVOLVED: [&str; 5] = [
+    ecs::HOST_NAME,
+    ecs::USER_NAME,
+    audit::LOGIN_NAME,
+    ecs::SOURCE_IP,
+    ecs::DESTINATION_IP,
+];
 
 const ID: &str = "alert.id";
 
@@ -408,6 +418,14 @@ fn new_alert(at: &Raise<'_>, m: &Match<'_>, id: u64, many: bool, s: &mut Scratch
             })
             .collect();
     }
+    for name in INVOLVED {
+        if let Some(v) = at.event.field(name) {
+            a.involves.push(pb::Field {
+                name: name.to_owned(),
+                value: cut(v, MAX_VALUE_BYTES).to_owned(),
+            });
+        }
+    }
     a.matched = at
         .rules
         .explain(m.rule, at.event, s)
@@ -581,6 +599,47 @@ pub fn get(
         work: Some(work::read(worked).of(id)),
         ..a
     }))
+}
+
+/// Those of `ids` that there are, by when they began.
+///
+/// # Errors
+/// If the store cannot be read.
+pub fn many(
+    worked: &RwLock<Worked>,
+    open: &Mutex<Alerts>,
+    db: &Talus,
+    ids: &[u64],
+) -> talus::Result<Vec<pb::Alert>> {
+    let mut left: HashSet<u64> = ids.iter().copied().collect();
+    let mut all: Vec<pb::Alert> = {
+        let open = lock(open);
+        let open = open.open.values().map(|o| &o.alert);
+        open.filter(|a| left.contains(&a.id)).cloned().collect()
+    };
+    for a in &all {
+        left.remove(&a.id);
+    }
+    if let Some(first) = left.iter().min() {
+        let of = |id: &u64| i64::try_from(*id).unwrap_or(i64::MAX);
+        let is = field(ID).is_in(left.iter().map(of));
+        let query = Query::range(opened_at(*first), u64::MAX);
+        let query = query.filter(&is).newest_first();
+        db.scan(&query, &mut db.scanner(), |row| {
+            if let Ok(a) = pb::Alert::decode(row.body)
+                && left.remove(&a.id)
+            {
+                all.push(a);
+            }
+            !left.is_empty()
+        })?;
+    }
+    let worked = work::read(worked);
+    for a in &mut all {
+        a.work = Some(worked.of(a.id));
+    }
+    all.sort_by_key(|a| (a.first_unix_nanos, a.id));
+    Ok(all)
 }
 
 /// A time before anything was stored about the alert `id`. Its number says

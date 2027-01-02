@@ -72,7 +72,7 @@ export function useTake(me: string, onSuccess?: () => void) {
 }
 
 /** What the alerts are called, which comes from the rules. */
-function Which({ alerts }: { alerts: Task['alerts'] }) {
+export function Which({ alerts }: { alerts: Task['alerts'] }) {
   const more = alerts.length - SHOWN
   return (
     <div>

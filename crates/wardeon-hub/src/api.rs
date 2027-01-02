@@ -22,12 +22,15 @@ use crate::alerts::work::{self, Ask, MAX_AT_ONCE, MAX_NOTE_BYTES, Show, Undone};
 use crate::alerts::{self, List};
 use crate::events::{self, MAX_QUERY_BYTES, Search, SearchError, severity};
 use crate::exceptions;
+use crate::incidents::{self, To, Unmoved};
 use crate::ingest::Ingest;
 use crate::proto::wardeon::v1::{
-    AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetStatusRequest,
-    GetStatusResponse, HubService, ListAlertsRequest, ListAlertsResponse, ListOwnersRequest,
-    ListOwnersResponse, ListRulesRequest, ListRulesResponse, Rule, RuleState, SearchEventsRequest,
-    SearchEventsResponse, Verdict, WorkOnAlertsRequest, WorkOnAlertsResponse,
+    AlertStatus, DetectionService, GetAlertRequest, GetAlertResponse, GetIncidentRequest,
+    GetIncidentResponse, GetStatusRequest, GetStatusResponse, HubService, ListAlertsRequest,
+    ListAlertsResponse, ListIncidentsRequest, ListIncidentsResponse, ListOwnersRequest,
+    ListOwnersResponse, ListRulesRequest, ListRulesResponse, MoveAlertsRequest, MoveAlertsResponse,
+    Rule, RuleState, SearchEventsRequest, SearchEventsResponse, Verdict, WorkOnAlertsRequest,
+    WorkOnAlertsResponse,
 };
 use crate::state::{Shared, now};
 
@@ -223,7 +226,9 @@ impl DetectionService for Api {
             let exception_fields = alert
                 .as_ref()
                 .map(|a| exceptions::fields(&s.rules, a, &events));
+            let incident = incidents::lock(&s.incidents).of(req.id, &work::read(&s.worked));
             Ok(GetAlertResponse {
+                incident,
                 alert,
                 events,
                 history,
@@ -267,6 +272,8 @@ impl DetectionService for Api {
             };
             let done = work::change(&s.worked, &s.open, &s.alerts, &ask);
             s.counts.open.store(alerts::lock(&s.open).len(), Relaxed);
+            let worked = work::read(&s.worked);
+            incidents::lock(&s.incidents).settle(&worked);
             Ok(done)
         });
         let work = done.await?.map_err(|e| match e {
@@ -284,6 +291,126 @@ impl DetectionService for Api {
         self.did(&ctx, "intrusion_detection", "alerts-handled", message)
             .await;
         Ok(WorkOnAlertsResponse { work })
+    }
+
+    async fn list_incidents(
+        &self,
+        _ctx: Context<'_>,
+        req: ListIncidentsRequest,
+    ) -> Result<ListIncidentsResponse, Status> {
+        if req.owner.len() > MAX_NAME_BYTES {
+            return Err(Status::invalid_argument(format!(
+                "a name is at most {MAX_NAME_BYTES} bytes"
+            )));
+        }
+        let q = List {
+            limit: limit(req.limit, 50, 200),
+            min_severity: req.min_severity,
+            before: req.before_unix_nanos.max(0),
+            after: req.after_unix_nanos.max(0),
+            show: Show {
+                statuses: req.statuses,
+                owner: req.owner,
+            },
+        };
+        self.read(move |s| {
+            let worked = work::read(&s.worked);
+            Ok(incidents::lock(&s.incidents).list(&q, &worked))
+        })
+        .await
+    }
+
+    async fn get_incident(
+        &self,
+        _ctx: Context<'_>,
+        req: GetIncidentRequest,
+    ) -> Result<GetIncidentResponse, Status> {
+        let found = self.read(move |s| {
+            let incident = {
+                let worked = work::read(&s.worked);
+                incidents::lock(&s.incidents).get(req.id, &worked)
+            };
+            let Some(incident) = incident else {
+                return Ok(None);
+            };
+            let ids = &incident.alerts;
+            let alerts = alerts::many(&s.worked, &s.open, &s.alerts, ids);
+            let history = work::history_of(&s.alerts, ids).map_err(SearchError::Store)?;
+            Ok(Some(GetIncidentResponse {
+                alerts: alerts.map_err(SearchError::Store)?,
+                history,
+                incident: Some(incident),
+            }))
+        });
+        found.await?.ok_or_else(|| {
+            Status::not_found("no such incident; its alerts may have been moved elsewhere")
+        })
+    }
+
+    async fn move_alerts(
+        &self,
+        ctx: Context<'_>,
+        req: MoveAlertsRequest,
+    ) -> Result<MoveAlertsResponse, Status> {
+        self.access.who(&ctx, Role::Analyst)?;
+        if req.ids.is_empty() || req.ids.len() > MAX_AT_ONCE {
+            return Err(Status::invalid_argument(format!(
+                "name 1 to {MAX_AT_ONCE} alerts"
+            )));
+        }
+        let to = match (req.incident, req.none) {
+            (0, false) => To::New,
+            (0, true) => To::None,
+            (id, false) => To::Incident(id),
+            (_, true) => {
+                return Err(Status::invalid_argument(
+                    "alerts can go to an incident or to none, and not to both",
+                ));
+            }
+        };
+        let alerts = match req.ids.len() {
+            1 => "an alert".to_owned(),
+            n => format!("{n} alerts"),
+        };
+        let done = self.read(move |s| {
+            let (all, worked) = (&s.incidents, &s.worked);
+            let ids = &req.ids;
+            Ok(incidents::change(
+                all,
+                worked,
+                &s.open,
+                &s.alerts,
+                ids,
+                to,
+                now(),
+            ))
+        });
+        let incident = done.await?.map_err(|e| match e {
+            Unmoved::Alert(id) => Status::not_found(format!(
+                "there is no alert {id} any more; nothing was moved"
+            )),
+            Unmoved::Incident => {
+                Status::not_found("there is no such incident any more; nothing was moved")
+            }
+            Unmoved::Full => Status::failed_precondition(format!(
+                "an incident has at most {MAX_AT_ONCE} alerts; nothing was moved"
+            )),
+            Unmoved::Store(e) => {
+                eprintln!("wardeon-hub: where alerts were moved to could not be stored: {e}");
+                Status::internal("the hub could not store this; its log says why")
+            }
+        })?;
+        let message = match (to, &incident) {
+            (To::None, _) => format!("took {alerts} out of every incident"),
+            (To::New, _) => format!("made an incident of {alerts}"),
+            (To::Incident(_), Some(i)) => {
+                format!("put {alerts} into the incident {:?}", i.title)
+            }
+            (To::Incident(_), None) => format!("moved {alerts}"),
+        };
+        self.did(&ctx, "intrusion_detection", "alerts-moved", message)
+            .await;
+        Ok(MoveAlertsResponse { incident })
     }
 
     async fn list_owners(

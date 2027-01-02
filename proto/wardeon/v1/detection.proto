@@ -17,6 +17,15 @@ service DetectionService {
   // of them or none. An alert that is closed is added to no longer: what its
   // rule finds next about the same thing raises another.
   rpc WorkOnAlerts(WorkOnAlertsRequest) returns (WorkOnAlertsResponse);
+  // What belongs together among the alerts: those of one attack, as far as
+  // the hub can tell, or those that somebody put together. The most recently
+  // active first.
+  rpc ListIncidents(ListIncidentsRequest) returns (ListIncidentsResponse);
+  // One incident with its alerts and what people did about them.
+  rpc GetIncident(GetIncidentRequest) returns (GetIncidentResponse);
+  // Takes alerts out of the incidents they are in, and puts them into another
+  // one, or into none.
+  rpc MoveAlerts(MoveAlertsRequest) returns (MoveAlertsResponse);
   // The accounts an alert can be handed to, by name.
   rpc ListOwners(ListOwnersRequest) returns (ListOwnersResponse);
   // Every rule the hub knows, those that cannot run included.
@@ -58,6 +67,9 @@ message Alert {
   int64 updated_unix_nanos = 18;
   // What people did about it.
   Work work = 19;
+  // The host, the account and the addresses of the event that raised it,
+  // whichever it has.
+  repeated Field involves = 20;
 }
 
 // Where people are with an alert.
@@ -154,6 +166,93 @@ message GetAlertResponse {
   // What an exception for its rule can be about, with the values of the
   // alert and of its latest event. Empty if there can be none.
   repeated Field exception_fields = 4;
+  // The incident it is part of, if it is of one.
+  Incident incident = 5;
+}
+
+// Alerts that belong together.
+message Incident {
+  uint64 id = 1;
+  // Of its most severe alert.
+  string title = 2;
+  Severity severity = 3;
+  // The titles of the rules that matched, each once, in the order they did:
+  // at most 20.
+  repeated string rules = 4;
+  // At most 200, in the order they were added.
+  repeated uint64 alerts = 5;
+  // Of its alerts, at most 40.
+  repeated string tags = 6;
+  // The hosts, accounts and addresses of its alerts, at most 32.
+  repeated Field involves = 7;
+  // When the first and the latest event happened, as of when the latest alert
+  // was added.
+  int64 first_unix_nanos = 8;
+  int64 last_unix_nanos = 9;
+  // When it was changed last.
+  int64 updated_unix_nanos = 10;
+  // Whether somebody chose what is in it.
+  bool by_hand = 11;
+  // Where its alerts stand: new while all of them are, closed once all of
+  // them are. The owner and the verdict are those that all have, or empty.
+  Work work = 12;
+  // How many of its alerts are not closed.
+  uint32 left = 13;
+  // Only in the store: alerts that somebody wants in no incident.
+  bool apart = 14;
+}
+
+message ListIncidentsRequest {
+  // How many to return: 1 to 200, and 50 when unset.
+  uint32 limit = 1;
+  Severity min_severity = 2;
+  // Only those changed before this time: the previous response's
+  // next_before_unix_nanos, for the next page.
+  int64 before_unix_nanos = 3;
+  // Only those changed at or after this time; 0 for all.
+  int64 after_unix_nanos = 4;
+  // Only those that stand like this; all when there is none.
+  repeated AlertStatus statuses = 5;
+  // Only those with an alert this account looks after; all when empty.
+  string owner = 6;
+}
+
+message ListIncidentsResponse {
+  repeated Incident incidents = 1;
+  // Where to go on from for older ones; 0 when there are none.
+  int64 next_before_unix_nanos = 2;
+}
+
+message GetIncidentRequest {
+  uint64 id = 1;
+}
+
+// One thing somebody did about some of the alerts of an incident.
+message IncidentEntry {
+  WorkEntry entry = 1;
+  repeated uint64 alerts = 2;
+}
+
+message GetIncidentResponse {
+  Incident incident = 1;
+  // Its alerts that are still stored, by when they began.
+  repeated Alert alerts = 2;
+  // What people did about them, oldest first: the latest 500 of them.
+  repeated IncidentEntry history = 3;
+}
+
+message MoveAlertsRequest {
+  // 1 to 200 of them.
+  repeated uint64 ids = 1;
+  // Where to: an incident there is, or 0 for a new one.
+  uint64 incident = 2;
+  // To none, and then the hub puts them into none by itself either.
+  bool none = 3;
+}
+
+message MoveAlertsResponse {
+  // The incident they are in now, unless that is none.
+  Incident incident = 1;
 }
 
 message WorkOnAlertsRequest {
