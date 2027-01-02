@@ -29,6 +29,7 @@ use crate::{MAX_MESSAGE_BYTES, config, run, state};
 use ports::free_address;
 use wardeon_update::testing::Signer;
 
+mod actions;
 mod configuration;
 mod exceptions;
 mod intake;
@@ -60,7 +61,7 @@ const SEC: i64 = 1_000_000_000;
 struct Running {
     addr: String,
     shutdown: Shutdown,
-    stopped: std::sync::mpsc::Receiver<bool>,
+    stopped: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
     /// The administrator's session.
     session: String,
     access: Arc<Access>,
@@ -109,7 +110,7 @@ impl Running {
         Running {
             addr,
             shutdown,
-            stopped,
+            stopped: stopped.into(),
             session,
             access,
         }
@@ -265,7 +266,7 @@ impl Running {
     /// it.
     fn stop(&self, bound: Duration) -> bool {
         self.shutdown.shutdown();
-        self.stopped.recv_timeout(bound) == Ok(true)
+        self.stopped.lock().unwrap().recv_timeout(bound) == Ok(true)
     }
 }
 
@@ -1097,6 +1098,8 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "ListOwners",
             "RefreshHost",
             "CheckVulnerabilities",
+            "StartAction",
+            "EndAction",
         ];
         let works = works.contains(&method.as_str());
         let changes = [
@@ -1119,6 +1122,7 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "RemoveDevice",
             "AcceptRisk",
             "RemoveAcceptedRisk",
+            "DecideAction",
         ];
         let changes = changes.contains(&method.as_str());
         assert_eq!(denied(&eve), changes || works, "{path}");

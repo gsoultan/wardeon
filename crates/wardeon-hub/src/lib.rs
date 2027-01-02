@@ -14,6 +14,8 @@
 mod access;
 mod access_api;
 mod accounts;
+mod actions;
+mod actions_api;
 mod alerts;
 mod api;
 mod book;
@@ -70,7 +72,7 @@ use intake::Intake;
 use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
     DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
-    NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
+    NotificationServiceServer, PackageServiceServer, ResponseServiceServer, UpdateServiceServer,
     VulnerabilityServiceServer,
 };
 use state::Shared;
@@ -142,6 +144,7 @@ fn run(
         .build_global();
     let (listen, workers) = (settings.listen.clone(), settings.workers);
     let shared = Arc::new(Shared::open(settings, state::now())?);
+    shared.actions.desk.stop_on(shutdown.clone());
     let door = Door::new(&shared.settings);
     let mut server = Server::bind(&listen)?
         .workers(workers)
@@ -210,6 +213,7 @@ fn run(
             .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))
             .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

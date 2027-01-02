@@ -36,20 +36,25 @@ use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
 use crate::state::now;
 
 /// What somebody did in the console.
-struct Deed<'a> {
-    category: &'static str,
-    action: &'static str,
-    done: bool,
+pub(crate) struct Deed<'a> {
+    pub category: &'static str,
+    pub action: &'static str,
+    pub done: bool,
     /// Who did it, if that is known.
-    account: Option<&'a str>,
-    from: Option<IpAddr>,
-    message: String,
+    pub account: Option<&'a str>,
+    pub from: Option<IpAddr>,
+    pub message: String,
 }
 
 impl Api {
     /// Records `deed`. A hub that cannot store events says so elsewhere,
     /// and still lets people in to see it.
-    async fn record(&self, deed: Deed<'_>) {
+    pub(crate) async fn record(&self, deed: Deed<'_>) {
+        self.record_on("", deed).await;
+    }
+
+    /// Records `deed`, which is about `host`.
+    pub(crate) async fn record_on(&self, host: &str, deed: Deed<'_>) {
         let mut e = Event::new(now(), source::HUB, Limits::DEFAULT);
         e.set_severity(if deed.done {
             Severity::Info
@@ -66,6 +71,7 @@ impl Api {
         for (name, value) in [
             (ecs::USER_NAME, deed.account.unwrap_or_default()),
             (ecs::SOURCE_IP, &from),
+            (ecs::HOST_NAME, host),
         ] {
             if !value.is_empty() {
                 e.push_field(name, value);
@@ -167,17 +173,29 @@ impl Api {
         action: &'static str,
         message: String,
     ) {
+        self.did_on("", req, category, action, message).await;
+    }
+
+    /// Records what whoever is calling did about `host`.
+    pub(crate) async fn did_on(
+        &self,
+        host: &str,
+        req: &Request<'_>,
+        category: &'static str,
+        action: &'static str,
+        message: String,
+    ) {
         let who = self.access.session(req).map(|w| w.name);
         let who = who.as_deref();
-        self.record(Deed {
+        let deed = Deed {
             category,
             action,
             done: true,
             account: who,
             from: address(req),
             message: format!("{} {message}", who.unwrap_or("someone")),
-        })
-        .await;
+        };
+        self.record_on(host, deed).await;
     }
 }
 

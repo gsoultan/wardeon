@@ -6,7 +6,8 @@
 // only.
 
 import { Code as Status } from '@connectrpc/connect'
-import { Alert, Badge, Button, Group, Loader, Stack, Table, Text } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Stack, Table, Text } from '@mantine/core'
+import { IconDotsVertical } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { PasswordState, type InventoryItem } from '../gen/wardeon/v1/inventory_pb'
@@ -22,11 +23,16 @@ const MAX_PAGES = 20
 /** What the hub knows of hosts is under this key. */
 export const INVENTORY = ['inventory'] as const
 
+/** What is done about an item: what it is called, and to what. */
+type Act = (i: InventoryItem) => { label: string; icon: ReactNode; name: string; run: () => void } | undefined
+
 interface Props {
   list: List
   /** Only what is on this host. */
   host?: string
   filter: string
+  /** What can be done about one, if anything. */
+  act?: Act
   /** What is said after how many there are. */
   children?: ReactNode
   /** What is said if there is none. */
@@ -34,7 +40,7 @@ interface Props {
 }
 
 /** One list with its states. Give it a `key` of its `list`: what is shown while another is loaded is not of that kind. */
-export function InventoryList({ list, host = '', filter, children, none }: Props) {
+export function InventoryList({ list, host = '', filter, act, children, none }: Props) {
   const { part, one, many } = LISTS[list]
   const found = useInfiniteQuery({
     queryKey: [...INVENTORY, list, host, filter],
@@ -65,7 +71,7 @@ export function InventoryList({ list, host = '', filter, children, none }: Props
       ) : (
         <>
           <Text size="sm" c="dimmed">{count(last.total, one, many)}. {children}</Text>
-          <Items list={list} items={found.data.pages.flatMap((p) => p.items)} everywhere={host === ''} />
+          <Items list={list} items={found.data.pages.flatMap((p) => p.items)} everywhere={host === ''} act={act} />
           {found.hasNextPage && (
             <Group>
               <Button variant="default" loading={found.isFetchingNextPage} onClick={() => void found.fetchNextPage()}>Show more {many}</Button>
@@ -142,7 +148,21 @@ function columns(list: List, everywhere: boolean): Column[] {
   }
 }
 
-function Items({ list, items, everywhere }: { list: List; items: readonly InventoryItem[]; everywhere: boolean }) {
+function Actions({ does }: { does: ReturnType<Act> }) {
+  if (does === undefined) return null
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <ActionIcon variant="subtle" color="gray" aria-label={`Actions for ${does.name}`}><IconDotsVertical size={16} aria-hidden /></ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item color="red" leftSection={does.icon} onClick={does.run}>{does.label}</Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+function Items({ list, items, everywhere, act }: { list: List; items: readonly InventoryItem[]; everywhere: boolean; act: Act | undefined }) {
   const all = columns(list, everywhere)
 
   return (
@@ -152,6 +172,7 @@ function Items({ list, items, everywhere }: { list: List; items: readonly Invent
           <Table.Tr>
             {all.map((c) => <Table.Th key={c.head} {...(c.w !== undefined && { w: c.w })}>{c.head}</Table.Th>)}
             {everywhere && <Table.Th>Host</Table.Th>}
+            {act && <Table.Th w={40} aria-label="Actions" />}
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -159,6 +180,7 @@ function Items({ list, items, everywhere }: { list: List; items: readonly Invent
             <Table.Tr key={n}>
               {all.map((c) => <Table.Td key={c.head}>{c.cell(i)}</Table.Td>)}
               {everywhere && <Table.Td><TextLink to="/inventory/$host" params={{ host: i.host }} search={{ show: list }} size="sm" style={{ wordBreak: 'break-all' }}>{i.host}</TextLink></Table.Td>}
+              {act && <Table.Td><Actions does={act(i)} /></Table.Td>}
             </Table.Tr>
           ))}
         </Table.Tbody>

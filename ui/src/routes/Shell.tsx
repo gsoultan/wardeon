@@ -3,7 +3,7 @@
 
 import { Alert, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldHalf } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
@@ -15,6 +15,7 @@ import { TIME_RANGES, useUi, type TimeRange } from '../store/ui'
 const NAV = [
   { to: '/', label: 'Overview', icon: IconDashboard },
   { to: '/alerts', label: 'Alerts', icon: IconAlertTriangle },
+  { to: '/responses', label: 'Responses', icon: IconShieldBolt },
   { to: '/events', label: 'Live events', icon: IconActivity },
   { to: '/search', label: 'Search', icon: IconSearch },
   { to: '/files', label: 'File integrity', icon: IconFileCheck },

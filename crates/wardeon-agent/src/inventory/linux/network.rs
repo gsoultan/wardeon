@@ -181,6 +181,34 @@ fn dns(root: &Path, reader: &mut Reader) -> Vec<Vec<u8>> {
     all
 }
 
+/// The addresses that something has to get through to or this host is lost.
+#[derive(Clone, Debug, Default)]
+pub struct Around {
+    /// Those of this host.
+    pub own: Vec<IpAddr>,
+    /// Where it sends what is for other networks.
+    pub gateways: Vec<IpAddr>,
+    /// Whom it asks for names.
+    pub resolvers: Vec<IpAddr>,
+}
+
+/// What is around the host whose files are below `root`.
+#[must_use]
+pub fn around(root: &Path) -> Around {
+    let (net, mut reader) = (root.join("proc/net"), Reader::default());
+    let routes = routes(&net, &mut reader);
+    let mut own = Vec::new();
+    addresses4(&net, &routes, &mut reader, &mut own);
+    addresses6(&net, &mut reader, &mut own);
+    let named = dns(root, &mut reader);
+    let parse = |t: &Vec<u8>| std::str::from_utf8(t).ok()?.parse().ok();
+    Around {
+        own: own.into_iter().map(|a| a.ip).collect(),
+        gateways: gateways(&net, &routes, &mut reader),
+        resolvers: named.iter().filter_map(parse).collect(),
+    }
+}
+
 /// Writes it.
 pub fn write(root: &Path, reader: &mut Reader, to: &mut Body) {
     let net = root.join("proc/net");

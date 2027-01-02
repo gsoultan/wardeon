@@ -970,6 +970,68 @@ wardeon:
         message: 'Alerts cannot be sent through the channel "On call"'
         fields: {event.action: channel-failing, wardeon.channel: On call}
 ---
+title: Wardeon could not act on a host
+id: de140f9c-fefb-4937-9396-4bff2e072d57
+status: stable
+level: medium
+description: >-
+  Somebody asked for an address to be blocked, a process to be stopped, an
+  account to be locked or a host to be cut off, and it was not done. The event
+  says why. Whoever asked may believe that it was.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: [response-failed, response-dropped]
+  condition: selection
+falsepositives:
+  - The process had ended by itself, or the host was switched off.
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'the host could not lock the account bob on web-01: there is no account bob'
+        fields: {event.action: response-failed, host.name: web-01}
+      - source: wardeon.hub
+        message: 'nothing came of the request to block 203.0.113.9 on web-01: the host''s agent did not come for it within 15 minutes'
+        fields: {event.action: response-dropped, host.name: web-01}
+    benign:
+      - source: wardeon.hub
+        message: 'the host did it: block 203.0.113.9 on web-01'
+        fields: {event.action: response-done, host.name: web-01}
+      - source: not-wardeon
+        message: 'the host could not lock the account bob on web-01'
+        fields: {event.action: response-failed, host.name: web-01}
+---
+title: An action on a host waits for an administrator
+id: 8b571aa1-6dfa-4fa9-a795-20cec3e42a07
+status: stable
+level: medium
+description: >-
+  An analyst asks for a process to be stopped, an account to be locked or a
+  host to be cut off. That may stop work on the host, so an administrator has
+  to agree, within a day, on the page Responses.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: response-waits
+  condition: selection
+wardeon:
+  group-by: [host.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'ann asked to cut web-01 off from the network for 1 hour: it sends spam; an administrator has to agree'
+        fields: {event.action: response-waits, user.name: ann, host.name: web-01}
+    benign:
+      - source: wardeon.hub
+        message: 'ann asked to block 203.0.113.9 on web-01 for 1 hour: it guesses passwords'
+        fields: {event.action: response-asked, user.name: ann, host.name: web-01}
+---
 title: Log line that passes itself off as Wardeon's
 id: 368f746a-3d23-4846-9e50-3b4f64d21100
 status: stable

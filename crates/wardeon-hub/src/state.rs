@@ -12,6 +12,7 @@ use wardeon_detect::builtin;
 use wardeon_detect::ruleset::{Ruleset, Source, State};
 use wardeon_detect::sigma::MAX_FILE_BYTES;
 
+use crate::actions::Actions;
 use crate::alerts::work::Worked;
 use crate::alerts::{self, Alerts};
 use crate::config::Settings;
@@ -54,6 +55,7 @@ pub struct Shared {
     pub worked: RwLock<Worked>,
     pub exceptions: Exceptions,
     pub devices: Arc<Devices>,
+    pub actions: Actions,
     pub counts: Counts,
     /// Why events cannot be stored now, if they cannot.
     problem: Mutex<Option<String>>,
@@ -68,6 +70,7 @@ impl Shared {
         let rules = rules(&settings)?;
         let exceptions = Exceptions::open(&settings.data, &rules)?;
         let devices = Arc::new(Devices::open(&settings.data)?);
+        let actions = Actions::open(&settings.data)?;
         let events = events::open(
             &settings.data.join("events"),
             settings.disk_bytes,
@@ -88,6 +91,7 @@ impl Shared {
             worked: RwLock::new(worked),
             exceptions,
             devices,
+            actions,
             counts,
             problem: Mutex::new(None),
         })

@@ -28,6 +28,7 @@ const weak = createRoute({ getParentRoute: () => root, path: '/vulnerabilities',
 const weakness = createRoute({ getParentRoute: () => root, path: '/vulnerabilities/$cve', component: lazyRouteComponent(() => import('./routes/VulnerabilityDetail')) })
 const checks = createRoute({ getParentRoute: () => root, path: '/configuration', validateSearch: checkChoice, component: lazyRouteComponent(() => import('./routes/Configuration')) })
 const check = createRoute({ getParentRoute: () => root, path: '/configuration/$check', component: lazyRouteComponent(() => import('./routes/ConfigurationDetail')) })
+const responses = createRoute({ getParentRoute: () => root, path: '/responses', component: lazyRouteComponent(() => import('./routes/Responses')) })
 const agents = createRoute({ getParentRoute: () => root, path: '/agents', component: lazyRouteComponent(() => import('./routes/Agents')) })
 const devices = createRoute({ getParentRoute: () => root, path: '/devices', component: lazyRouteComponent(() => import('./routes/Devices')) })
 const rules = createRoute({ getParentRoute: () => root, path: '/rules', component: lazyRouteComponent(() => import('./routes/Rules')) })
@@ -35,7 +36,7 @@ const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions'
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, inventory, host, weak, weakness, checks, check, agents, devices, rules, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, events, search, files, inventory, host, weak, weakness, checks, check, responses, agents, devices, rules, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

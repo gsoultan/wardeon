@@ -1,0 +1,47 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+[Unit]
+Description=Wardeon agent: does one thing that the hub asked for
+Documentation=https://github.com/gsoultan/wardeon
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/wardeon-agent respond
+EnvironmentFile=-/etc/wardeon/agent.env
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=wardeon-agent
+# What is in force, to be put back and undone.
+StateDirectory=wardeon-respond
+StateDirectoryMode=0700
+UMask=0077
+RuntimeMaxSec=60
+
+# The firewall, processes of others, and the file with the accounts: that and
+# no more. It runs nft, kill, chage and loginctl for it.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_KILL CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_AUDIT_WRITE
+ReadWritePaths=/etc
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=64M
+TasksMax=16

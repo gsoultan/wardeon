@@ -66,9 +66,11 @@ impl Api {
         let (all, name) = (Arc::clone(&self.ingest.inventory), name.to_owned());
         let weak = Arc::clone(&self.ingest.vulnerabilities);
         let checks = Arc::clone(&self.ingest.configuration);
+        let shared = Arc::clone(&self.shared);
         let done = kinetio::spawn_blocking(move || {
             let done = all.remove(&name).and_then(|()| weak.remove(&name));
             let done = done.and_then(|()| checks.forget(&name));
+            let done = done.and_then(|()| shared.actions.forget(&name, now()));
             done.map_err(|e| (name, e))
         });
         if let Err((name, e)) = done.await {

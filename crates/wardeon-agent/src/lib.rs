@@ -12,6 +12,7 @@ pub mod journal;
 pub mod line;
 pub mod os;
 pub mod registry;
+pub mod respond;
 pub mod say;
 pub mod tail;
 pub mod update;

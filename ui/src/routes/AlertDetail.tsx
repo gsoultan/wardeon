@@ -7,10 +7,11 @@
 
 import { Alert, Badge, Breadcrumbs, Button, Card, Code, Group, List, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
-import { IconBellOff, IconCircleCheck, IconNote, IconUserCheck, IconUserShare } from '@tabler/icons-react'
+import { IconBellOff, IconCircleCheck, IconNote, IconShieldBolt, IconUserCheck, IconUserShare } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
 import { useState } from 'react'
+import { ActionDialog, type Task as Act } from '../components/ActionDialog'
 import { EventTable } from '../components/EventTable'
 import { ExceptionDialog, type Task as Except } from '../components/ExceptionDialog'
 import { Severity } from '../components/Severity'
@@ -22,6 +23,7 @@ import { AlertStatus, type Alert as Found, type GetAlertResponse, type WorkEntry
 import { ApiError } from '../lib/api'
 import { count, searchFor, time } from '../lib/format'
 import { call, detection } from '../lib/hub'
+import { canAsk, knownOf, respondersQuery } from '../lib/responses'
 import { deed, mayWork } from '../lib/work'
 import { sessionQuery } from '../queryClient'
 
@@ -175,6 +177,8 @@ function Work({ alert: a, exceptionFields: fields }: Pick<DetailsProps, 'alert' 
   const take = useTake(me)
   const [task, setTask] = useState<Task | null>(null)
   const [except, setExcept] = useState<Except | null>(null)
+  const [action, setAction] = useState<Act | null>(null)
+  const hosts = useQuery({ ...respondersQuery, enabled: mayWork(session?.role) }).data?.responders ?? []
   if (!mayWork(session?.role)) return null
   const isClosed = a.work?.status === AlertStatus.CLOSED
   const isMine = a.work?.status === AlertStatus.IN_PROGRESS && a.work.owner === me
@@ -188,9 +192,11 @@ function Work({ alert: a, exceptionFields: fields }: Pick<DetailsProps, 'alert' 
         {!isClosed && <Button variant="default" leftSection={<IconUserShare size={16} aria-hidden />} onClick={() => act('hand')}>Hand over</Button>}
         {!isClosed && <Button variant="default" leftSection={<IconCircleCheck size={16} aria-hidden />} onClick={() => act('close')}>Close</Button>}
         <Button variant="default" leftSection={<IconNote size={16} aria-hidden />} onClick={() => act('note')}>Add a note</Button>
+        {canAsk(hosts) && <Button variant="default" leftSection={<IconShieldBolt size={16} aria-hidden />} onClick={() => setAction({ do: 'start', alertId: a.id, known: knownOf(a, hosts) })}>Act on a host</Button>}
         {session?.role === Role.ADMIN && fields.length > 0 && <Button variant="default" leftSection={<IconBellOff size={16} aria-hidden />} onClick={() => setExcept({ do: 'add', alert: a, fields })}>Do not raise again</Button>}
       </Group>
       <WorkDialog task={task} close={() => setTask(null)} />
+      <ActionDialog task={action} close={() => setAction(null)} />
       <ExceptionDialog task={except} close={() => setExcept(null)} />
     </>
   )

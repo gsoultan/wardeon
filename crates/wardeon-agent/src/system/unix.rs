@@ -7,26 +7,67 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
 use wardeon_agent::inventory::{self, Host};
+use wardeon_agent::respond::linux::{self, Helper, Rules, System};
+use wardeon_agent::respond::{self, Allowed, Ask};
 use wardeon_agent::say;
 use wardeon_core::service;
 
 use crate::Shared;
-use crate::config::Config;
+use crate::config::{Config, HUB};
 use crate::state::State;
 
 /// What `--help` says of the commands there are only here.
 pub const HELP: &str = "\
 wardeon-agent update --undo   as root: puts back the version before the last update
+wardeon-agent respond --list  as root: what the hub has in force on this host
+wardeon-agent respond --undo  as root: undoes all of that
 ";
 
+/// Where the helper remembers what it did, if systemd names no other place.
+const RESPONDS: &str = "/var/lib/wardeon-respond";
+
 /// Runs a command there is only on this system. `None` if `args` is none.
-pub fn command(_: &[&str], _: fn() -> u8) -> Option<ExitCode> {
-    None
+pub fn command(args: &[&str], _: fn() -> u8) -> Option<ExitCode> {
+    let helper = || {
+        let var = |name: &str| std::env::var(name).ok();
+        let dir = var("STATE_DIRECTORY").unwrap_or_else(|| RESPONDS.into());
+        let allowed = Allowed::read(&var).unwrap_or_else(|(name, why)| {
+            say!("{name}: {why}; so nothing is allowed");
+            Allowed::default()
+        });
+        let hub = var("WARDEON_AGENT_HUB").unwrap_or_else(|| HUB.into());
+        let rules = Rules { allowed, hub };
+        Helper::new("/".as_ref(), dir.as_ref(), rules, System)
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |t| i64::try_from(t.as_nanos()).unwrap_or(i64::MAX));
+    let done = match args {
+        // Run by systemd, with the agent at the other end.
+        ["respond"] => linux::serve(&helper(), now),
+        ["respond", "--list"] => helper().list(now).map(|text| print!("{text}")),
+        ["respond", "--undo"] => helper()
+            .undo()
+            .map(|()| println!("nothing is blocked, locked or cut off any more")),
+        // When the host has started, or its firewall.
+        ["respond", "--again"] => match helper().answer(&Ask::Look, now).problem {
+            Some(why) => Err(io::Error::other(why)),
+            None => Ok(()),
+        },
+        _ => return None,
+    };
+    Some(match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            say!("{e}");
+            ExitCode::FAILURE
+        }
+    })
 }
 
 /// Where a new version is that is to be installed: the units say.
@@ -114,6 +155,18 @@ pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
         )));
         ask
     })
+}
+
+/// Begins to do what the hub asks for, if it may ask for anything.
+pub fn respond(channel: &Channel, config: &Config) {
+    if !config.respond.kinds.is_empty() {
+        let (channel, name) = (channel.clone(), config.name.clone());
+        drop(kinetio::spawn(respond::run(
+            channel,
+            name,
+            respond::SOCKET.into(),
+        )));
+    }
 }
 
 /// To be called before any thread is started, so that a signal to stop

@@ -28,7 +28,8 @@ WARDEON_CONSOLE=ui/dist cargo build --release --locked -p wardeon-hub -p wardeon
 packaging/licences.py wardeon-hub "$WARDEON_CONSOLE_PARTS" >"$out/wardeon-hub.copyright"
 packaging/licences.py wardeon-agent >"$out/wardeon-agent.copyright"
 
-# package PART READY FIRST PURGE: what must hold for it to be started when it is
+# package PART UNITS READY FIRST PURGE: the units that are enabled beside
+# those of the program itself, what must hold for it to be started when it is
 # installed, whether its first steps are said only if that does not hold, and
 # what a purge does.
 package() {
@@ -37,8 +38,9 @@ package() {
     rm -rf "$root"
     install -d -m 755 "$root/DEBIAN" "$root/etc/wardeon"
     install -D -m 755 -s "target/release/$name" "$root/usr/bin/$name"
-    for unit in "$name.service" "$name-update.path" "$name-update.service"; do
-        install -D -m 644 "$from/$unit" "$root/usr/lib/systemd/system/$unit"
+    for unit in "$from/$name"*.service "$from/$name"*.path "$from/$name"*.socket; do
+        [ -e "$unit" ] || continue
+        install -D -m 644 "$unit" "$root/usr/lib/systemd/system/${unit##*/}"
     done
     install -D -m 644 "$from/sysusers.conf" "$root/usr/lib/sysusers.d/$name.conf"
     install -D -m 644 "$out/$name.copyright" "$root/usr/share/doc/$name/copyright"
@@ -46,7 +48,7 @@ package() {
     install -D -m 600 "$from/$part.env" "$root/etc/wardeon/$part.env"
     echo "/etc/wardeon/$part.env" >"$root/DEBIAN/conffiles"
     for script in postinst prerm postrm; do
-        sed "s|@NAME@|$name|g; s|@READY@|$2|; s|@ALWAYS@|$3|; s|@PURGE@|$4|
+        sed "s|@NAME@|$name|g; s|@UNITS@|$2|; s|@READY@|$3|; s|@ALWAYS@|$4|; s|@PURGE@|$5|
             /^@FIRST@/ { r $from/first-steps
                 d }" "packaging/$script" \
             >"$root/DEBIAN/$script"
@@ -69,5 +71,5 @@ package() {
     dpkg-deb --root-owner-group -Zxz --build "$root" "$out"
 }
 
-package hub true no 'echo "wardeon-hub: events and accounts are still in /var/lib/wardeon; delete it if you need neither"'
-package agent "grep -q '^WARDEON_AGENT_KEY=.' /etc/wardeon/agent.env" yes 'rm -rf /var/lib/wardeon-agent'
+package hub "" true no 'echo "wardeon-hub: events and accounts are still in /var/lib/wardeon; delete it if you need neither"'
+package agent " wardeon-agent-respond.socket wardeon-agent-respond-again.service" "grep -q '^WARDEON_AGENT_KEY=.' /etc/wardeon/agent.env" yes 'rm -rf /var/lib/wardeon-agent /var/lib/wardeon-respond'

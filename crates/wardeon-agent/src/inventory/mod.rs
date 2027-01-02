@@ -26,7 +26,7 @@ use std::io;
 
 use body::Body;
 #[cfg(unix)]
-pub use linux::Host;
+pub use linux::{Around, Host, Running, around, running};
 pub use teller::run;
 #[cfg(windows)]
 pub use windows::Host;

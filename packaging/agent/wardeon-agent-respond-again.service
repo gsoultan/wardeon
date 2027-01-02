@@ -1,0 +1,50 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# The kernel forgets what is blocked when the host stops, and so it does when
+# nftables is started again.
+[Unit]
+Description=Wardeon agent: puts back what the hub has blocked on this host
+Documentation=https://github.com/gsoultan/wardeon
+After=nftables.service
+ConditionPathExists=/var/lib/wardeon-respond/standing
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wardeon-agent respond --again
+EnvironmentFile=-/etc/wardeon/agent.env
+SyslogIdentifier=wardeon-agent
+StateDirectory=wardeon-respond
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=60
+
+# The firewall, processes of others, and the file with the accounts: that and
+# no more. It runs nft, kill, chage and loginctl for it.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_KILL CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_AUDIT_WRITE
+ReadWritePaths=/etc
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=64M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target nftables.service

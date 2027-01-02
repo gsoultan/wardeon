@@ -19,7 +19,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use accounts::Names;
+pub use network::{Around, around};
 use ports::Ports;
+pub use processes::{Running, running};
 use read::{Reader, Stamp};
 
 use super::body::Body;

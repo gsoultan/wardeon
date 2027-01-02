@@ -348,6 +348,7 @@ async fn run(
     }
     let updates = updates(&config).map(|u| Updates::new(channel.clone(), u));
     let ask = system::inventory(&channel, &config);
+    system::respond(&channel, &config);
     let mut look_at = Instant::now() + LOOK_EVERY;
     let mut idle = IDLE_MIN;
     let mut event = Event::new(0, "", Limits::DEFAULT);

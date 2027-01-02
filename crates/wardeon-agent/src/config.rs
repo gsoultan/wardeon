@@ -11,12 +11,16 @@ use std::path::{Path, PathBuf};
 
 use wardeon_agent::integrity::Scope;
 use wardeon_agent::registry::{self, Pattern, USUAL};
+use wardeon_agent::respond::Allowed;
 use wardeon_agent::tail::Start;
 use wardeon_agent::update::AGENT;
 use wardeon_core::winlog::Log;
 use wardeon_update::command;
 
 use crate::system;
+
+/// Where the hub is if nobody says.
+pub const HUB: &str = "http://127.0.0.1:7880";
 
 /// Most files one agent follows. Each costs one 64 KiB buffer and two
 /// system calls a poll.
@@ -58,6 +62,8 @@ pub struct Config {
     pub baseline: Option<PathBuf>,
     /// Whether the hub is told what is on this host.
     pub inventory: bool,
+    /// What the hub may do on this host.
+    pub respond: Allowed,
     /// Where the service looks that installs new versions. Set by the unit
     /// in the package, which comes with that service.
     pub updates: Option<PathBuf>,
@@ -221,6 +227,16 @@ fn logs(get: &impl Fn(&str) -> Option<String>) -> io::Result<Vec<Log>> {
     Ok(logs)
 }
 
+/// What the hub may do on this host.
+fn respond(get: &impl Fn(&str) -> Option<String>) -> io::Result<Allowed> {
+    let allowed = Allowed::read(get).map_err(|(name, why)| bad(name, why))?;
+    if cfg!(windows) && !allowed.kinds.is_empty() {
+        let why = "the agent cannot do that on Windows yet".into();
+        return Err(bad("WARDEON_AGENT_RESPOND", why));
+    }
+    Ok(allowed)
+}
+
 impl Config {
     /// From the environment, and from the agent's own file what is not there.
     pub fn load() -> io::Result<Config> {
@@ -232,7 +248,7 @@ impl Config {
     /// Reads settings through `get`, so tests need not touch the process
     /// environment.
     pub fn from(get: impl Fn(&str) -> Option<String>) -> io::Result<Config> {
-        let hub = get("WARDEON_AGENT_HUB").unwrap_or_else(|| "http://127.0.0.1:7880".to_owned());
+        let hub = get("WARDEON_AGENT_HUB").unwrap_or_else(|| HUB.to_owned());
         if !hub.starts_with("http://") && !hub.starts_with("https://") {
             return Err(bad(
                 "WARDEON_AGENT_HUB",
@@ -332,6 +348,7 @@ impl Config {
             integrity: checks.then_some(integrity),
             baseline,
             inventory: on_off("WARDEON_AGENT_INVENTORY", &get)?.unwrap_or(true),
+            respond: respond(&get)?,
             registry: registry(checks, &get)?,
             registry_state,
             updates: get(command::FOLDER).map_or_else(system::updates, |f| Some(f.into())),

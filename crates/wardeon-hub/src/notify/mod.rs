@@ -21,7 +21,7 @@ mod teller;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kinetio::sync::mpsc;
@@ -54,6 +54,8 @@ pub struct Notices {
     least: AtomicI32,
     /// The most severe one that opened and the task has not seen.
     worst: AtomicI32,
+    /// The highest number of an alert that opened.
+    last: AtomicU64,
     wakes: mpsc::Sender<Wake>,
     calls: AtomicUsize,
 }
@@ -117,6 +119,7 @@ impl Notices {
             changing: Mutex::default(),
             least: AtomicI32::new(NOBODY),
             worst: AtomicI32::new(0),
+            last: AtomicU64::new(0),
             wakes,
             calls: AtomicUsize::new(0),
         };
@@ -131,7 +134,9 @@ impl Notices {
     fn take_up(&self, book: Book) {
         let on = book.channels.iter().filter(|c| c.enabled);
         let least = on.map(|c| rank(c.min)).min().unwrap_or(NOBODY);
-        let from = alerts::id_at(state::now());
+        // An alert that opened within this millisecond, or before the clock
+        // was set back, has a number above the one of this moment.
+        let from = alerts::id_at(state::now()).max(self.last.load(Relaxed));
         let mut live = self.live();
         let Live {
             book: before,
@@ -155,9 +160,10 @@ impl Notices {
         let _ = self.wakes.try_send(Wake::Look);
     }
 
-    /// Alerts opened, the most severe of this severity as a number, and are
-    /// stored.
-    pub fn opened(&self, worst: i32) {
+    /// Alerts opened, the most severe of this severity as a number and the
+    /// latest with the number `last`, and are stored.
+    pub fn opened(&self, worst: i32, last: u64) {
+        self.last.fetch_max(last, Relaxed);
         if worst >= self.least.load(Relaxed) {
             self.worst.fetch_max(worst, Relaxed);
             self.look();
@@ -314,26 +320,45 @@ mod tests {
     use super::*;
     use crate::testing::Dir;
 
+    fn open(dir: &Dir) -> Arc<Notices> {
+        let data = dir.path().display().to_string();
+        let settings = Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| data.clone()));
+        Notices::open(&settings.unwrap()).unwrap().0
+    }
+
+    fn hook(name: usize) -> pb::Channel {
+        pb::Channel {
+            name: name.to_string(),
+            min_severity: pb::Severity::High,
+            enabled: true,
+            to: Some(pb::channel::To::Webhook(pb::WebhookChannel {
+                url: "https://example.com/hook".into(),
+                ..pb::WebhookChannel::default()
+            })),
+            ..pb::Channel::default()
+        }
+    }
+
+    #[test]
+    fn a_channel_is_not_told_of_an_alert_of_the_moment_before_it_was_on() {
+        let dir = Dir::new();
+        let n = open(&dir);
+        // The clock has not moved on since the alert, or was set back.
+        let alert = alerts::id_at(state::now() + 60_000_000_000) + 1;
+        n.opened(0, alert);
+        let id = n.set(hook(1)).unwrap().now.id;
+        let from = n.live().states.get(&id).unwrap().on_from;
+        assert_eq!(from, Some(alert));
+    }
+
     #[test]
     fn there_are_never_more_channels_than_the_most() {
         let dir = Dir::new();
         // One of a later version counts too.
         let later = "wardeon-channels 1\nchannel 7\nkind carrier-pigeon\n";
         std::fs::write(dir.path().join("channels"), later).unwrap();
-        let data = dir.path().display().to_string();
-        let settings = Settings::read(|n| (n == "WARDEON_HUB_DATA").then(|| data.clone()));
-        let (n, _woken) = Notices::open(&settings.unwrap()).unwrap();
-        let add = |name: usize| {
-            n.set(pb::Channel {
-                name: name.to_string(),
-                min_severity: pb::Severity::High,
-                to: Some(pb::channel::To::Webhook(pb::WebhookChannel {
-                    url: "https://example.com/hook".into(),
-                    ..pb::WebhookChannel::default()
-                })),
-                ..pb::Channel::default()
-            })
-        };
+        let n = open(&dir);
+        let add = |name: usize| n.set(hook(name));
         let ids: Vec<_> = (1..MAX_CHANNELS).map(|i| add(i).unwrap().now.id).collect();
         assert!(matches!(add(0), Err(Failed::Asked(why)) if why.contains("20 channels")));
         for id in ids {

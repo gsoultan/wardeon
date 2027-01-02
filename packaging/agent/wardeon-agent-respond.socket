@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# The agent may not act on this host, and should not: what listens here does,
+# and only what WARDEON_AGENT_RESPOND in agent.env allows (ADR 0024). Without
+# that setting nobody calls, and who does is refused.
+[Unit]
+Description=Wardeon agent: waits for what the hub asks to have done on this host
+Documentation=https://github.com/gsoultan/wardeon
+
+[Socket]
+ListenStream=/run/wardeon-respond.sock
+SocketUser=root
+SocketGroup=wardeon-agent
+SocketMode=0660
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target
