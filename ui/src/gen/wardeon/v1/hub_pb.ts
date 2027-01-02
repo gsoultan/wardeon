@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/hub.proto.
  */
 export const file_wardeon_v1_hub: GenFile = /*@__PURE__*/
-  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSISChBHZXRTdGF0dXNSZXF1ZXN0IqADChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEg8KB2hlYWx0aHkYAiABKAgSDwoHd29ya2VycxgDIAEoDRIXCg9ldmVudHNfcmVjZWl2ZWQYBCABKAQSGAoQYmF0Y2hlc19yZWNlaXZlZBgFIAEoBBIXCg9iYXRjaGVzX3JlZnVzZWQYBiABKAQSFgoOZXZlbnRzX3RyaW1tZWQYByABKAQSFQoNZXZlbnRzX3N0b3JlZBgLIAEoBBIUCgxzdG9yZWRfYnl0ZXMYDCABKAQSHQoVc3RvcmVkX2NhcGFjaXR5X2J5dGVzGA0gASgEEhEKCWtlZXBfZGF5cxgOIAEoDRIXCg9iYXRjaGVzX2RlbGF5ZWQYDyABKAQSDwoHcHJvYmxlbRgQIAEoCRIVCg1ydWxlc19ydW5uaW5nGBQgASgNEhQKDHJ1bGVzX2ZhaWxlZBgVIAEoDRITCgthbGVydHNfb3BlbhgWIAEoDRIXCg9tYXRjaGVzX2Ryb3BwZWQYFyABKARKBAgIEAlKBAgJEApKBAgKEAsiaAoTU2VhcmNoRXZlbnRzUmVxdWVzdBINCgVxdWVyeRgBIAEoCRINCgVsaW1pdBgCIAEoDRIZChFiZWZvcmVfdW5peF9uYW5vcxgDIAEoAxIYChBhZnRlcl91bml4X25hbm9zGAQgASgDIoYBChRTZWFyY2hFdmVudHNSZXNwb25zZRIhCgZldmVudHMYASADKAsyES53YXJkZW9uLnYxLkV2ZW50Eh4KFm5leHRfYmVmb3JlX3VuaXhfbmFub3MYAiABKAMSEwoLb3V0X29mX3RpbWUYAyABKAgSFgoOZGFtYWdlZF9ibG9ja3MYBCABKAQyqQEKCkh1YlNlcnZpY2USSAoJR2V0U3RhdHVzEhwud2FyZGVvbi52MS5HZXRTdGF0dXNSZXF1ZXN0Gh0ud2FyZGVvbi52MS5HZXRTdGF0dXNSZXNwb25zZRJRCgxTZWFyY2hFdmVudHMSHy53YXJkZW9uLnYxLlNlYXJjaEV2ZW50c1JlcXVlc3QaIC53YXJkZW9uLnYxLlNlYXJjaEV2ZW50c1Jlc3BvbnNlYgZwcm90bzM", [file_wardeon_v1_ingest]);
+  fileDesc("ChR3YXJkZW9uL3YxL2h1Yi5wcm90bxIKd2FyZGVvbi52MSISChBHZXRTdGF0dXNSZXF1ZXN0Is4DChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEg8KB2hlYWx0aHkYAiABKAgSDwoHd29ya2VycxgDIAEoDRIXCg9ldmVudHNfcmVjZWl2ZWQYBCABKAQSGAoQYmF0Y2hlc19yZWNlaXZlZBgFIAEoBBIXCg9iYXRjaGVzX3JlZnVzZWQYBiABKAQSFgoOZXZlbnRzX3RyaW1tZWQYByABKAQSFQoNZXZlbnRzX3N0b3JlZBgLIAEoBBIUCgxzdG9yZWRfYnl0ZXMYDCABKAQSHQoVc3RvcmVkX2NhcGFjaXR5X2J5dGVzGA0gASgEEhEKCWtlZXBfZGF5cxgOIAEoDRIXCg9iYXRjaGVzX2RlbGF5ZWQYDyABKAQSDwoHcHJvYmxlbRgQIAEoCRIVCg1ydWxlc19ydW5uaW5nGBQgASgNEhQKDHJ1bGVzX2ZhaWxlZBgVIAEoDRITCgthbGVydHNfb3BlbhgWIAEoDRIXCg9tYXRjaGVzX2Ryb3BwZWQYFyABKAQSLAoJY291bnRyaWVzGBggASgLMhkud2FyZGVvbi52MS5Db3VudHJ5U3RhdHVzSgQICBAJSgQICRAKSgQIChALIpoBCg1Db3VudHJ5U3RhdHVzEg0KBWlzX29uGAEgASgIEgwKBHllYXIYAiABKA0SDQoFbW9udGgYAyABKA0SDgoGcmFuZ2VzGAQgASgNEhYKDmdvdF91bml4X25hbm9zGAUgASgDEg8KB3Byb2JsZW0YBiABKAkSEgoKaXNfZ2V0dGluZxgHIAEoCBIQCghpc19kYl9pcBgIIAEoCCJoChNTZWFyY2hFdmVudHNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEhkKEWJlZm9yZV91bml4X25hbm9zGAMgASgDEhgKEGFmdGVyX3VuaXhfbmFub3MYBCABKAMihgEKFFNlYXJjaEV2ZW50c1Jlc3BvbnNlEiEKBmV2ZW50cxgBIAMoCzIRLndhcmRlb24udjEuRXZlbnQSHgoWbmV4dF9iZWZvcmVfdW5peF9uYW5vcxgCIAEoAxITCgtvdXRfb2ZfdGltZRgDIAEoCBIWCg5kYW1hZ2VkX2Jsb2NrcxgEIAEoBDKpAQoKSHViU2VydmljZRJICglHZXRTdGF0dXMSHC53YXJkZW9uLnYxLkdldFN0YXR1c1JlcXVlc3QaHS53YXJkZW9uLnYxLkdldFN0YXR1c1Jlc3BvbnNlElEKDFNlYXJjaEV2ZW50cxIfLndhcmRlb24udjEuU2VhcmNoRXZlbnRzUmVxdWVzdBogLndhcmRlb24udjEuU2VhcmNoRXZlbnRzUmVzcG9uc2ViBnByb3RvMw", [file_wardeon_v1_ingest]);
 
 /**
  * @generated from message wardeon.v1.GetStatusRequest
@@ -145,6 +145,13 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
    * @generated from field: uint64 matches_dropped = 23;
    */
   matchesDropped: bigint;
+
+  /**
+   * How the hub knows the country of an address.
+   *
+   * @generated from field: wardeon.v1.CountryStatus countries = 24;
+   */
+  countries?: CountryStatus | undefined;
 };
 
 /**
@@ -153,6 +160,70 @@ export type GetStatusResponse = Message<"wardeon.v1.GetStatusResponse"> & {
  */
 export const GetStatusResponseSchema: GenMessage<GetStatusResponse> = /*@__PURE__*/
   messageDesc(file_wardeon_v1_hub, 1);
+
+/**
+ * @generated from message wardeon.v1.CountryStatus
+ */
+export type CountryStatus = Message<"wardeon.v1.CountryStatus"> & {
+  /**
+   * Whether it is to know it at all.
+   *
+   * @generated from field: bool is_on = 1;
+   */
+  isOn: boolean;
+
+  /**
+   * The month its list is of; 0 if nobody says or it has none.
+   *
+   * @generated from field: uint32 year = 2;
+   */
+  year: number;
+
+  /**
+   * @generated from field: uint32 month = 3;
+   */
+  month: number;
+
+  /**
+   * Stretches of addresses it knows something of; 0 if it has no list.
+   *
+   * @generated from field: uint32 ranges = 4;
+   */
+  ranges: number;
+
+  /**
+   * When the hub got it.
+   *
+   * @generated from field: int64 got_unix_nanos = 5;
+   */
+  gotUnixNanos: bigint;
+
+  /**
+   * Why it has nothing newer. Empty if it has.
+   *
+   * @generated from field: string problem = 6;
+   */
+  problem: string;
+
+  /**
+   * @generated from field: bool is_getting = 7;
+   */
+  isGetting: boolean;
+
+  /**
+   * Whether that list is the one of DB-IP, who ask to be named with it.
+   *
+   * @generated from field: bool is_db_ip = 8;
+   */
+  isDbIp: boolean;
+};
+
+/**
+ * Describes the message wardeon.v1.CountryStatus.
+ * Use `create(CountryStatusSchema)` to create a new message.
+ */
+export const CountryStatusSchema: GenMessage<CountryStatus> = /*@__PURE__*/
+  messageDesc(file_wardeon_v1_hub, 2);
 
 /**
  * @generated from message wardeon.v1.SearchEventsRequest
@@ -204,7 +275,7 @@ export type SearchEventsRequest = Message<"wardeon.v1.SearchEventsRequest"> & {
  * Use `create(SearchEventsRequestSchema)` to create a new message.
  */
 export const SearchEventsRequestSchema: GenMessage<SearchEventsRequest> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_hub, 2);
+  messageDesc(file_wardeon_v1_hub, 3);
 
 /**
  * @generated from message wardeon.v1.SearchEventsResponse
@@ -243,7 +314,7 @@ export type SearchEventsResponse = Message<"wardeon.v1.SearchEventsResponse"> & 
  * Use `create(SearchEventsResponseSchema)` to create a new message.
  */
 export const SearchEventsResponseSchema: GenMessage<SearchEventsResponse> = /*@__PURE__*/
-  messageDesc(file_wardeon_v1_hub, 3);
+  messageDesc(file_wardeon_v1_hub, 4);
 
 /**
  * The hub's own state and the events it stores. Every console page and API

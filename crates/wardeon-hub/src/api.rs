@@ -141,6 +141,7 @@ impl HubService for Api {
             ),
             alerts_open: count(c.open.load(Relaxed)),
             matches_dropped: c.dropped.load(Relaxed),
+            countries: Some(self.ingest.countries.status()),
         })
     }
 

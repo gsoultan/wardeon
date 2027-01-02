@@ -31,6 +31,7 @@ use wardeon_update::testing::Signer;
 
 mod actions;
 mod configuration;
+mod countries;
 mod exceptions;
 mod intake;
 mod inventory;
@@ -85,7 +86,9 @@ impl Running {
             "WARDEON_HUB_LISTEN" => Some(addr.clone()),
             "WARDEON_HUB_DATA" => Some(dir.path().display().to_string()),
             // No test calls anybody it did not name.
-            "WARDEON_HUB_VULNERABILITIES" => more(n).or_else(|| Some("off".into())),
+            "WARDEON_HUB_VULNERABILITIES" | "WARDEON_HUB_COUNTRIES" => {
+                more(n).or_else(|| Some("off".into()))
+            }
             _ => more(n),
         });
         let access = Arc::new(Access::open(dir.path()).unwrap());
