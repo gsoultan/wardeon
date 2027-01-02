@@ -22,17 +22,13 @@ mod tests;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::SETTINGS;
 use super::accounts::Names;
 use super::body::Body;
 use super::read::Reader;
+use super::setting::{self, Setting};
 
-/// The most of them that are told of one host.
-const MAX_SETTINGS: usize = 2_000;
 /// The most files that are read of one folder.
 const MAX_FILES: usize = 200;
-/// The most bytes of a value, a path or a name.
-const MAX_TEXT: usize = 512;
 
 /// Where settings are read, and where they are told.
 struct At<'a> {
@@ -42,39 +38,15 @@ struct At<'a> {
     to: &'a mut Body,
 }
 
-/// One setting.
-#[derive(Clone, Copy, Default)]
-struct Setting<'a> {
-    name: &'a str,
-    value: &'a [u8],
-    /// Where it is from. Empty if it is in no file.
-    file: &'a [u8],
-    /// For whom it holds, if not for all.
-    only: &'a [u8],
-}
-
-fn cut(text: &[u8]) -> &[u8] {
-    text.get(..MAX_TEXT).unwrap_or(text)
-}
-
 impl At<'_> {
     fn tell(&mut self, s: Setting<'_>) {
-        self.to.item(SETTINGS, MAX_SETTINGS, |i| {
-            i.text(1, s.name.as_bytes());
-            i.text(2, cut(s.value));
-            i.text(3, cut(s.file));
-            i.text(4, cut(s.only));
-        });
+        s.tell(self.to);
     }
 
     /// Tells that `name` is there and cannot be read, which is neither good
     /// nor bad.
     fn unread(&mut self, name: &str, file: &[u8]) {
-        self.to.item(SETTINGS, MAX_SETTINGS, |i| {
-            i.text(1, name.as_bytes());
-            i.text(3, cut(file));
-            i.number(5, 1);
-        });
+        setting::unread(name, file, self.to);
     }
 
     /// What `path` is called on the host, and not below the folder that is

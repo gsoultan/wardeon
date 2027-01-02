@@ -259,7 +259,8 @@ export type ListChecksRequest = Message<"wardeon.v1.ListChecksRequest"> & {
   filter: string;
 
   /**
-   * Only those that are so on the host, or on one at least.
+   * Only those that are so on the host, or on one at least. Unspecified for
+   * all, and of one host all that are about it.
    *
    * @generated from field: wardeon.v1.CheckState state = 3;
    */

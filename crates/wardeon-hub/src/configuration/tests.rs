@@ -190,24 +190,126 @@ const BAD: &str = "
     server.open = telnet
 ";
 
+/// The same of a host with Windows.
+const GOOD_WINDOWS: &str = r"
+    windows.there = yes
+    windows.role = domain controller
+    smb.server.1 = 0
+    smb.client.1 = 0
+    smb.server.signs = 1
+    smb.client.signs = 1
+    smb.client.guests = 0
+    lsa.lm-level = 5
+    lsa.protected = 2
+    lsa.restrict-anonymous = 1
+    password.length = 14
+    login.lockout.deny = 10
+    screen.locks-after = 900
+    rdp.there = yes
+    names.llmnr = 0
+    service.firewall = MpsSvc
+    firewall.domain = 1
+    service.antivirus = WinDefend
+    defender.guards-itself = yes
+    defender.left-out.path = C:\Program Files\App\data
+    defender.left-out.extension = mdf
+    service.updates = wuauserv
+    ldap.signs = 2
+    autorun.off-for = 255
+    kernel.secure-boot = on
+    service.clock = W32Time
+    powershell.scripts-recorded = 1
+    service.sysmon = Sysmon64
+";
+
+const BAD_WINDOWS: &str = r"
+    windows.there = yes
+    windows.role = domain controller
+    smb.server.1 = 1
+    smb.client.1 = 1
+    smb.server.signs = 0
+    smb.client.signs = 0
+    smb.client.guests = 1
+    lsa.lm-level = 2
+    lsa.no-lm-hash = 0
+    lsa.wdigest = 1
+    lsa.protected = 0
+    lsa.empty-passwords-here-only = 0
+    lsa.restrict-anonymous-accounts = 0
+    sign-in.password-for-all = yes
+    sign-in.automatic = yes : kiosk
+    password.length = 0
+    login.lockout.deny = 0
+    account.may-have-no-password = yes : ann
+    account.guest = yes : Guest
+    uac.administrators = 0
+    uac.full-rights-from-afar = 1
+    installer.always-elevated = 1
+    service.without-quotes = C:\Program Files\x.exe : x
+    rdp.there = yes
+    rdp.sign-in-first = 0
+    rdp.security-layer = 0
+    winrm.unencrypted = 1
+    firewall.public = 0
+    firewall.public.blocks = 0
+    service.antivirus = WinDefend
+    defender.does-not-watch = 1
+    defender.guards-itself = no
+    defender.left-out.path = C:\Program Files\App\data
+    defender.left-out.path = c:\Users\Public
+    updates.turned-off = 1
+    service.printing = Spooler
+    printers.drivers-by-administrators = 0
+    ldap.signs = 1
+    kernel.secure-boot = off
+    server.open = telnet
+";
+
 #[test]
 fn every_check_passes_where_all_is_well_and_fails_where_nothing_is() {
     let all = load(None).unwrap();
-    assert!(all.len() >= 61, "one of them was not read");
-    let (good, bad) = (host(GOOD), host(BAD));
-    let differ = |told: &Inventory, state| {
-        let told = Told::new(told);
-        let other = all.iter().filter(|c| c.judge(&told).state != state);
+    assert!(all.len() >= 105, "one of them was not read");
+    let of = |windows: bool| -> Vec<&Check> {
+        let is = |c: &&Check| c.id.starts_with("windows-") == windows;
+        all.iter().filter(is).collect()
+    };
+    let differ = |checks: &[&Check], told: &str, state| {
+        let host = host(told);
+        let told = Told::new(&host);
+        let other = checks.iter().filter(|c| c.judge(&told).state != state);
         other.map(|c| c.id.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(differ(&good, Passes), Vec::<String>::new());
+    let none = Vec::<String>::new();
+    let (linux, windows) = (of(false), of(true));
+    assert_eq!(differ(&linux, GOOD, Passes), none);
     // Whether a password is long enough is only asked where something looks.
-    assert_eq!(differ(&bad, Fails), ["password-length"]);
+    assert_eq!(differ(&linux, BAD, Fails), ["password-length"]);
     let short = host("password.quality = pam_pwquality");
     let length = all.iter().find(|c| c.id == "password-length").unwrap();
     assert_eq!(length.judge(&Told::new(&short)).state, Fails);
+
+    // On a controller nothing prints.
+    assert_eq!(
+        differ(&windows, GOOD_WINDOWS, Passes),
+        ["windows-printer-drivers"]
+    );
+    let prints = "service.printing = Spooler";
+    let prints = differ(&windows, prints, Passes);
+    assert!(!prints.contains(&"windows-printer-drivers".to_owned()));
+    // Without UAC nobody is asked, and Defender is looked at where it is on.
+    assert_eq!(
+        differ(&windows, BAD_WINDOWS, Fails),
+        ["windows-uac", "windows-antivirus"]
+    );
+    assert!(["windows-uac", "windows-antivirus"].iter().all(|id| {
+        !differ(&windows, "windows.there = yes\nuac.on = 0", Fails).contains(&(*id).to_owned())
+    }));
+
+    assert_eq!(differ(&windows, GOOD, NotApplicable), none);
+    assert_eq!(differ(&linux, GOOD_WINDOWS, NotApplicable), none);
     // None is about a host of another system.
-    assert_eq!(differ(&host(""), NotApplicable), Vec::<String>::new());
+    let every: Vec<&Check> = all.iter().collect();
+    assert_eq!(differ(&every, "", NotApplicable), none);
     for c in &all {
         assert!(!c.controls.is_empty(), "{}", c.id);
         let of_nist = |c: &String| {
@@ -614,7 +716,13 @@ fn what_fails_comes_first_and_the_worst_of_it() {
             .iter()
             .all(|(id, n)| { *n == 1 && hub.all.find(id).unwrap().severity == Severity::Critical })
     );
-    assert_eq!(all.last().unwrap(), &("password-length".to_owned(), 0));
+    // And last what is about neither.
+    let (about, windows) = all.split_at(all.len() - 44);
+    assert_eq!(about.last().unwrap(), &("password-length".to_owned(), 0));
+    assert!(windows.iter().all(|(id, _)| id.starts_with("windows-")));
+    // Of one host they are left out, unless somebody asks for them.
+    let of_one = hub.list(&["web-1"], &[], CheckState::Unspecified);
+    assert_eq!(of_one.len(), all.len() - 45);
     let found = hub.list(&["web-1", "web-2"], &["ac-6", "ROOT"], Fails);
     let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
     assert!(
@@ -622,7 +730,7 @@ fn what_fails_comes_first_and_the_worst_of_it() {
         "{ids:?}"
     );
     assert!(hub.list(&["web-2"], &[], Fails).is_empty());
-    assert_eq!(hub.list(&["web-1"], &[], NotApplicable).len(), 1);
+    assert_eq!(hub.list(&["web-1"], &[], NotApplicable).len(), 1 + 44);
     // A host that told nothing is in no number.
     assert!(hub.list(&["web-3"], &[], Passes).is_empty());
     assert_eq!(hub.all.score("web-3").unwrap().told, 0);
@@ -632,12 +740,12 @@ fn what_fails_comes_first_and_the_worst_of_it() {
         one: true,
         words: &[],
         state: CheckState::Unspecified,
-        skip: 60,
+        skip: 104,
         most: 500,
         until: Instant::now(),
     };
     let page = hub.all.list(&late).unwrap();
-    assert!(page.partial && page.checks.len() == 1 && page.total == 61);
+    assert!(page.partial && page.checks.len() == 1 && page.total == 105);
 }
 
 #[test]

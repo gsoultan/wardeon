@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, HANDLE};
 use windows_sys::Win32::NetworkManagement::NetManagement::{
     FILTER_NORMAL_ACCOUNT, LOCALGROUP_INFO_0, LOCALGROUP_MEMBERS_INFO_0, MAX_PREFERRED_LENGTH,
     NetApiBufferFree, NetLocalGroupEnum, NetLocalGroupGetMembers, NetUserEnum, NetUserModalsGet,
-    USER_INFO_20, USER_MODALS_INFO_2,
+    USER_INFO_20, USER_MODALS_INFO_0, USER_MODALS_INFO_2, USER_MODALS_INFO_3,
 };
 use windows_sys::Win32::Security::{
     CopySid, GetLengthSid, GetTokenInformation, IsValidSid, LookupAccountSidW, PSID, TOKEN_QUERY,
@@ -313,22 +313,67 @@ pub fn accounts(mut each: impl FnMut(Account) -> bool) -> io::Result<()> {
     )
 }
 
+/// What holds for all accounts, in the structure of `level`, of which there is
+/// one.
+///
+/// # Safety
+/// `T` is that structure.
+unsafe fn modals<T>(level: u32) -> io::Result<Given<T>> {
+    let mut at = null_mut();
+    // SAFETY: `at` is ours to write to.
+    worked(unsafe { NetUserModalsGet(null(), level, &raw mut at) })?;
+    // SAFETY: Windows put one there, for us to keep.
+    Ok(unsafe { Given::new(at, 1) })
+}
+
 /// The number of this computer, with which those of its accounts begin.
 ///
 /// # Errors
 /// If Windows does not say.
 pub fn computer() -> io::Result<Sid> {
-    let mut at = null_mut();
-    // SAFETY: `at` is ours to write to.
-    worked(unsafe { NetUserModalsGet(null(), 2, &raw mut at) })?;
-    // SAFETY: Windows put one there, for us to keep.
-    let given = unsafe { Given::<USER_MODALS_INFO_2>::new(at, 1) };
+    // SAFETY: it is the one of this level.
+    let given = unsafe { modals::<USER_MODALS_INFO_2>(2) }?;
     let sid = given
         .all()
         .first()
         // SAFETY: it leads to a whole one that came with it.
         .and_then(|m| unsafe { Sid::at(m.usrmod2_domain_id) });
     sid.ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+/// What is asked of a password, and what happens to who guesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rules {
+    /// How long a new password has to be.
+    pub length: u32,
+    /// After how many wrong ones an account is locked. 0 is never.
+    pub wrong: u32,
+    /// For how many seconds. `None` is until somebody unlocks it.
+    pub locked: Option<u32>,
+}
+
+/// What holds for the accounts of this computer, or on a domain controller for
+/// those of the domain.
+///
+/// # Errors
+/// If Windows does not say.
+pub fn rules() -> io::Result<Rules> {
+    // SAFETY: each is the one of its level.
+    let (a, b) = unsafe {
+        (
+            modals::<USER_MODALS_INFO_0>(0)?,
+            modals::<USER_MODALS_INFO_3>(3)?,
+        )
+    };
+    let (Some(password), Some(lockout)) = (a.all().first(), b.all().first()) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    let forever = lockout.usrmod3_lockout_duration == u32::MAX;
+    Ok(Rules {
+        length: password.usrmod0_min_passwd_len,
+        wrong: lockout.usrmod3_lockout_threshold,
+        locked: (!forever).then_some(lockout.usrmod3_lockout_duration),
+    })
 }
 
 /// Gives `each` the name of every group of this computer, until it says no.
@@ -438,6 +483,10 @@ mod tests {
             return;
         }
         let computer = computer().unwrap();
+        // No password of Windows is longer than that, and nobody locks an
+        // account after more wrong ones.
+        let rules = rules().unwrap();
+        assert!(rules.length <= 128 && rules.wrong <= 999, "{rules:?}");
         let mut all = Vec::new();
         accounts(|a| {
             all.push(a);

@@ -24,8 +24,14 @@ hub cannot ask for another file, and no value is told that could be a secret.
 value it finds, sudo the last, and both read further files. A search for a line, as
 checks of other products do, is wrong whenever there is an `Include` or a `Match`.
 
+**On Windows the settings are values of the registry**, with what the accounts of the host need to sign in. A policy of the
+domain comes before what was set on the host. Much of what nobody set depends on which Windows it is: since 24H2
+it signs SMB by itself, in some editions and in one direction on servers. The agent knows which Windows it
+is on, so it tells what holds there. Where Windows leaves no trace of what it chose, as for the protection of
+LSASS on Windows 11, it says that nobody knows.
+
 **The checks are data, on the hub.** A check says on which hosts it is about something, what each setting has to be, and
-what holds when it is not set. There are 61 in the program. A file in a folder of the operator can add
+what holds when it is not set. There are 105 in the program, 61 for Linux and 44 for Windows. A file in a folder of the operator can add
 some and replace these. They are written for Wardeon in its own words. The benchmarks of CIS may be
 copied only for what earns no money, so each names the controls of NIST SP 800-53 instead, which are in the public domain.
 
@@ -60,4 +66,5 @@ still done and shown. It goes when the agent of the host is removed.
 - An agent that was taken over can tell settings that are not so, as it can with everything else it tells.
 - What is set in a running program and not in its files is not seen, except for the
   kernel, which is asked itself.
-- Windows needs settings of its own, and checks for them. What judges them is the same.
+- What Windows keeps nowhere in the registry needs a function of its own in the agent: whether a password
+  has to be complex, what is audited, and whether a disk is encrypted are not told yet.

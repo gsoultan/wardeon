@@ -500,6 +500,9 @@ fn what_protects_a_host_is_told_if_it_is_turned_on() {
 #[test]
 fn what_is_told_is_what_the_documentation_says() {
     let doc = include_str!("../../../../../../doc/checks.md");
+    let (doc, _) = doc
+        .split_once("## What the agent tells of Windows")
+        .unwrap();
     let mut known: Vec<String> = { doc.lines() }
         .filter_map(|l| l.strip_prefix("| `")?.split_once('`'))
         .map(|(name, _)| name.to_owned())
