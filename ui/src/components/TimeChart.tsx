@@ -67,7 +67,7 @@ export function TimeChart({ title, lines, isStacked, isBytes, first, each, count
     <Stack gap="xs">
       {/* The arrow keys go through the steps, as the pointer does. */}
       <Box ref={ref} pos="relative" tabIndex={0} role="group" aria-label={`${title}, a chart over time. The arrow keys read it step by step.`} onKeyDown={press} onBlur={() => setAt(null)}>
-        <svg width="100%" height={HEIGHT} aria-hidden onPointerMove={point} onPointerDown={point} onPointerLeave={() => setAt(null)} style={{ display: 'block' }}>
+        <svg width="100%" height={HEIGHT} {...(width > 0 && { viewBox: `0 0 ${width} ${HEIGHT}` })} aria-hidden onPointerMove={point} onPointerDown={point} onPointerLeave={() => setAt(null)} style={{ display: 'block' }}>
           {axis.map((n) => (
             <g key={n}>
               <line x1={LEFT} x2={LEFT + inner} y1={y(n)} y2={y(n)} stroke={n === 0 ? BASE : GRID} />

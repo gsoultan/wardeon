@@ -12,6 +12,7 @@ use std::io;
 use std::path::Path;
 
 pub const MAX_FILE_BYTES: usize = 4 << 20;
+const MAX_NAME_CHARS: usize = 100;
 
 /// The lines of one thing in such a file.
 pub struct Block<'a> {
@@ -109,4 +110,86 @@ pub fn lines(text: &str) -> String {
         });
     }
     out
+}
+
+/// What a file says. What this version cannot read is written back as it is.
+#[derive(Clone)]
+pub struct Book<T> {
+    pub all: Vec<T>,
+    pub unread: Vec<String>,
+}
+
+impl<T> Default for Book<T> {
+    fn default() -> Book<T> {
+        Book {
+            all: Vec::new(),
+            unread: Vec::new(),
+        }
+    }
+}
+
+impl<T> Book<T> {
+    /// The things in `text`, each of which begins with `word` and is what
+    /// `read` makes of it; `None` if it does not begin with `head`.
+    pub fn parse(
+        text: &str,
+        head: &str,
+        word: &str,
+        read: impl Fn(&Block<'_>) -> Option<T>,
+    ) -> Option<Book<T>> {
+        let mut book = Book::default();
+        for block in blocks(text, head, word)? {
+            match read(&block) {
+                Some(x) => book.all.push(x),
+                None => book.unread.push(block.raw),
+            }
+        }
+        Some(book)
+    }
+
+    /// What to write to the file.
+    ///
+    /// # Errors
+    /// If it is too much, in words for whoever asked.
+    pub fn text(&self, head: &str, write: impl Fn(&T, &mut String)) -> Result<String, String> {
+        let mut s = format!("{head}\n");
+        self.all.iter().for_each(|x| write(x, &mut s));
+        s.extend(self.unread.iter().map(String::as_str));
+        if s.len() > MAX_FILE_BYTES {
+            return Err("all of them together are too large; remove some first".to_owned());
+        }
+        Ok(s)
+    }
+}
+
+/// A number no other of `all` has.
+pub fn new_id(all: impl Iterator<Item = u64>, now: i64) -> u64 {
+    let last = all.max().unwrap_or(0);
+    u64::try_from(now / 1_000_000).unwrap_or(0).max(last + 1)
+}
+
+/// Whether a change that began with what was there at `seen` may be made to
+/// what is there since `last`.
+///
+/// # Errors
+/// If not, in words for whoever asked.
+pub fn still(seen: i64, last: i64, by: &str) -> Result<(), String> {
+    if seen == last {
+        return Ok(());
+    }
+    Err(format!(
+        "{by} changed it while you did; load it again, then make your change"
+    ))
+}
+
+/// A name or a title, without spaces around it.
+///
+/// # Errors
+/// If it is none, in words for whoever asked.
+pub fn name(given: &str, of: &str) -> Result<String, String> {
+    let name = given.trim();
+    let ok =
+        (1..=MAX_NAME_CHARS).contains(&name.chars().count()) && !name.chars().any(char::is_control);
+    ok.then(|| name.to_owned())
+        .ok_or_else(|| format!("{of} has a name of 1 to {MAX_NAME_CHARS} characters"))
 }

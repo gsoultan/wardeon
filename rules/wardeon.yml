@@ -867,6 +867,46 @@ wardeon:
         message: 'gembit removed the channel "On call" for alerts'
         fields: {event.action: channel-removed, user.name: gembit}
 ---
+title: Where reports are sent was changed
+id: 7d9f2b64-0c1a-4e7b-8a35-2f6e9c4b1d70
+status: stable
+level: medium
+description: >-
+  An administrator added, changed or removed a report, which sends a dashboard
+  to people or programs again and again. Whoever takes over an account may have
+  what the hub knows sent to themselves this way, long after the account is
+  yours again. The message says which dashboard goes where.
+tags: [attack.exfiltration, attack.t1020]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action:
+      - report-added
+      - report-changed
+      - report-removed
+  condition: selection
+falsepositives:
+  - Somebody set up or changed a report.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit added the report "Every morning", which sends the dashboard "Sign-ins" every day through the channel "Mail"'
+        fields: {event.action: report-added, user.name: gembit}
+      - source: wardeon.hub
+        message: 'gembit changed the report "Every morning": it goes through the channel "Elsewhere" now'
+        fields: {event.action: report-changed, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit sent the report "Every morning"'
+        fields: {event.action: report-sent, user.name: gembit}
+      - source: not-wardeon
+        message: 'gembit added the report "Every morning"'
+        fields: {event.action: report-added, user.name: gembit}
+---
 title: What raises no alert was changed
 id: 51e3689e-a8cd-49c8-aa2a-7d1926627b37
 status: stable
@@ -1003,6 +1043,39 @@ wardeon:
       - source: not-wardeon
         message: 'Alerts cannot be sent through the channel "On call"'
         fields: {event.action: channel-failing, wardeon.channel: On call}
+---
+title: A report cannot be sent
+id: c35b0a8e-91f4-4d26-b7e2-60d8f1a97c4b
+status: stable
+level: medium
+description: >-
+  A report that is sent every day, week or month failed several times in a row.
+  The message says why. The hub goes on trying every hour until the next one is
+  due.
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: report-failing
+  condition: selection
+falsepositives:
+  - Its channel was turned off, or its dashboard removed.
+  - The other side is down or was changed, such as a bot's token or a mailbox's password.
+wardeon:
+  group-by: [wardeon.report]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'The report "Every morning" cannot be sent: its channel is off'
+        fields: {event.action: report-failing, wardeon.report: Every morning}
+    benign:
+      - source: wardeon.hub
+        message: 'The report "Every morning" is sent again'
+        fields: {event.action: report-working, wardeon.report: Every morning}
+      - source: not-wardeon
+        message: 'The report "Every morning" cannot be sent'
+        fields: {event.action: report-failing, wardeon.report: Every morning}
 ---
 title: What Wardeon does by itself was changed
 id: 0b5d6c0e-5a5e-4a06-9f0c-3a7e2f5b8d14

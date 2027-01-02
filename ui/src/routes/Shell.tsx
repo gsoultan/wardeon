@@ -3,7 +3,7 @@
 
 import { Alert, Anchor, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconReport, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
@@ -20,6 +20,7 @@ const NAV = [
   { to: '/events', label: 'Live events', icon: IconActivity },
   { to: '/search', label: 'Search', icon: IconSearch },
   { to: '/dashboards', label: 'Dashboards', icon: IconChartHistogram },
+  { to: '/reports', label: 'Reports', icon: IconReport, admin: true },
   { to: '/files', label: 'File integrity', icon: IconFileCheck },
   { to: '/inventory', label: 'Inventory', icon: IconPackages },
   { to: '/vulnerabilities', label: 'Vulnerabilities', icon: IconBug },

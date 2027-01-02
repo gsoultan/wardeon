@@ -61,7 +61,7 @@ struct Waiting {
     worst: i32,
 }
 
-/// A channel that is on.
+/// A channel that is told of alerts.
 struct Line {
     channel: Arc<Channel>,
     stamp: u64,
@@ -145,12 +145,12 @@ impl Teller {
     fn follow(&mut self) -> bool {
         let latest = alerts::lock(&self.shared.open).last_id().max(id_at(now()));
         let mut live = self.notices.live();
-        let on = |id| live.book.get(id).is_some_and(|c| c.enabled);
+        let on = |id| live.book.get(id).is_some_and(Channel::tells);
         let before = self.lines.len();
         self.lines.retain(|l| on(l.channel.id));
         let mut new = self.lines.len() != before;
         let super::Live { book, states } = &mut *live;
-        for c in book.channels.iter().filter(|c| c.enabled) {
+        for c in book.channels.iter().filter(|c| c.tells()) {
             let state = states.entry(c.id).or_default();
             let on_from = state.on_from.take();
             let line = self.lines.iter_mut().find(|l| l.channel.id == c.id);
@@ -421,6 +421,7 @@ mod tests {
             name: "On call".into(),
             enabled: true,
             min: crate::proto::wardeon::v1::Severity::High,
+            only_reports: false,
             console: String::new(),
             to: To::Telegram {
                 token: String::new(),

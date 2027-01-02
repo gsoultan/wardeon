@@ -40,6 +40,9 @@ message Channel {
     EmailChannel email = 7;
     WebhookChannel webhook = 8;
   }
+  // It is told of no alert, whatever min_severity says: only reports are sent
+  // through it.
+  bool only_reports = 9;
 }
 
 message TelegramChannel {

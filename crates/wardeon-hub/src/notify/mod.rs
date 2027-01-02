@@ -13,7 +13,7 @@
 //! hands it over on a thread that may wait.
 
 pub mod channel;
-mod message;
+pub mod message;
 mod pace;
 mod post;
 mod teller;
@@ -30,9 +30,12 @@ use crate::accounts::Failed;
 use crate::alerts::{self, rank};
 use crate::config::Settings;
 use crate::proto::wardeon::v1 as pb;
+use crate::reports::edition::Edition;
+use crate::reports::{CHANNEL_OFF, NO_CHANNEL};
 use crate::state;
 use channel::{Book, Channel, MAX_CHANNELS, To, check_token};
 pub use message::{when, which};
+pub use post::Failed as Untaken;
 pub use teller::Teller;
 use teller::Wake;
 
@@ -132,7 +135,7 @@ impl Notices {
     }
 
     fn take_up(&self, book: Book) {
-        let on = book.channels.iter().filter(|c| c.enabled);
+        let on = book.channels.iter().filter(|c| c.tells());
         let least = on.map(|c| rank(c.min)).min().unwrap_or(NOBODY);
         // An alert that opened within this millisecond, or before the clock
         // was set back, has a number above the one of this moment.
@@ -142,8 +145,8 @@ impl Notices {
             book: before,
             states,
         } = &mut *live;
-        for c in book.channels.iter().filter(|c| c.enabled) {
-            let was_on = before.get(c.id).is_some_and(|c| c.enabled);
+        for c in book.channels.iter().filter(|c| c.tells()) {
+            let was_on = before.get(c.id).is_some_and(Channel::tells);
             if !was_on {
                 states.entry(c.id).or_default().on_from = Some(from);
             }
@@ -287,6 +290,30 @@ impl Notices {
         }
         self.forgive(c.id);
         Ok(())
+    }
+
+    /// Sends `e` through the channel `id`, and waits for it to be taken. Gives
+    /// what the server said though it took it.
+    ///
+    /// # Errors
+    /// If it was not taken.
+    pub fn report(&self, id: u64, e: &Edition) -> Result<String, Untaken> {
+        let channel = || match self.get(id) {
+            Some(c) if c.enabled => Ok(c),
+            Some(_) => Err(Untaken::new(CHANNEL_OFF)),
+            None => Err(Untaken::new(NO_CHANNEL)),
+        };
+        let say = message::Say::Report(e);
+        let done = post::say(&self.telegram, &channel()?, &say);
+        let Some(chat) = done.as_ref().err().and_then(|f| f.moved.as_deref()) else {
+            return done;
+        };
+        // It has another number now.
+        if let Err(e) = self.moved(id, chat) {
+            eprintln!("wardeon-hub: cannot remember where a chat moved to: {e}");
+            return done;
+        }
+        post::say(&self.telegram, &channel()?, &say)
     }
 
     /// Says where `c` leads what changed about it. If that fails the log says

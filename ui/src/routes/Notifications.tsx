@@ -105,9 +105,9 @@ function ChannelTable({ rows, act, turn, test, testing }: TableProps) {
                   {c.enabled && s.problem !== '' && <Text size="sm" c="red" style={{ wordBreak: 'break-word' }}>{sentence(s.problem)} {nextTry(s.retryUnixNanos)}</Text>}
                   {testing === c.id && <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Sending a test…</Text></Group>}
                 </Table.Td>
-                <Table.Td><Text size="sm">{which(c.minSeverity)}</Text></Table.Td>
+                <Table.Td><Text size="sm">{c.onlyReports ? 'only reports' : which(c.minSeverity)}</Text></Table.Td>
                 <Table.Td>
-                  {s.sentUnixNanos === 0n ? <Text size="sm" c="dimmed">none yet</Text> : <Text size="sm" title={time(s.sentUnixNanos)}>{ago(s.sentUnixNanos)}</Text>}
+                  {s.sentUnixNanos === 0n ? <Text size="sm" c="dimmed">{c.onlyReports ? 'none' : 'none yet'}</Text> : <Text size="sm" title={time(s.sentUnixNanos)}>{ago(s.sentUnixNanos)}</Text>}
                 </Table.Td>
                 <Table.Td>
                   <Menu position="bottom-end">

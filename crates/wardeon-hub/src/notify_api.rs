@@ -47,9 +47,10 @@ fn difference(before: &Channel, now: &Channel) -> (String, Option<String>) {
     if before.name != now.name {
         all.push(format!("its name is {:?} now", now.name));
     }
-    if before.min != now.min {
+    if which(before) != which(now) {
         let what = format!("it sends {} now", which(now));
-        if now.min as i32 > before.min as i32 {
+        let least = |c: &Channel| (c.only_reports, c.min as i32);
+        if least(now) > least(before) {
             tell = Some(what.clone());
         }
         all.push(what);
@@ -79,7 +80,7 @@ fn difference(before: &Channel, now: &Channel) -> (String, Option<String>) {
 
 impl Api {
     /// Room for something that waits for somebody else's server.
-    fn call(&self) -> Result<Call, Status> {
+    pub(crate) fn call(&self) -> Result<Call, Status> {
         let busy = "the hub waits for other messages to be taken; try again in a minute";
         let call = self.ingest.notices.call();
         call.ok_or_else(|| Status::resource_exhausted(busy))

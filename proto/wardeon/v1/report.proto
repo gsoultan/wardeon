@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+// Dashboards that are sent through a channel every day, week or month
+// (ADR 0033). For administrators: a report says where what the hub knows is
+// sent.
+service ReportService {
+  // All of them, by name, and how each is doing. There are at most 50.
+  rpc ListReports(ListReportsRequest) returns (ListReportsResponse);
+  // Adds one, or changes the one with the same id.
+  rpc SaveReport(SaveReportRequest) returns (SaveReportResponse);
+  rpc RemoveReport(RemoveReportRequest) returns (RemoveReportResponse);
+  // Sends one now, of the time up to now, and waits for it to be taken. The
+  // next one comes as if this had not been. FAILED_PRECONDITION says why it
+  // was not sent.
+  rpc SendReport(SendReportRequest) returns (SendReportResponse);
+}
+
+enum Every {
+  EVERY_UNSPECIFIED = 0;
+  EVERY_DAY = 1;
+  EVERY_WEEK = 2;
+  EVERY_MONTH = 3;
+}
+
+message Report {
+  // 0 for a new one.
+  uint64 id = 1;
+  // 1 to 100 characters, and no other has it.
+  string name = 2;
+  bool enabled = 3;
+  string dashboard_id = 4;
+  // Of NotificationService.
+  uint64 channel_id = 5;
+
+  // When it is sent. It covers the day, the week or the month up to then.
+  Every every = 6;
+  // The day of the week, from 1 for Monday to 7, or of the month, from 1 to
+  // 28; 0 for every day.
+  uint32 day = 7;
+  // The time of day, in minutes since midnight.
+  uint32 minute = 8;
+  // How far the clock that time is read from is ahead of UTC, a multiple of
+  // 15. It stays so when clocks change for the summer.
+  int32 zone_minutes = 9;
+
+  // Told by the hub, and the time sent back with a change, which is refused
+  // if somebody else changed it since.
+  string changed_by = 10;
+  int64 changed_unix_nanos = 11;
+}
+
+message ReportStatus {
+  Report report = 1;
+  // What its dashboard and its channel are called; empty if they are gone.
+  string dashboard = 2;
+  string channel = 3;
+  // When it is sent next; 0 if it is off.
+  int64 next_unix_nanos = 4;
+  // When it was taken last; 0 if it never was.
+  int64 sent_unix_nanos = 5;
+  // Why the latest could not be sent, or the next one cannot be.
+  string problem = 6;
+  // When the hub tries again; 0 if nothing waits.
+  int64 retry_unix_nanos = 7;
+}
+
+message ListReportsRequest {}
+
+message ListReportsResponse {
+  repeated ReportStatus reports = 1;
+  // How many more there are that this version cannot read. They are kept and
+  // not sent.
+  uint32 unreadable = 2;
+}
+
+message SaveReportRequest {
+  Report report = 1;
+}
+
+message SaveReportResponse {
+  Report report = 1;
+}
+
+message RemoveReportRequest {
+  uint64 id = 1;
+}
+
+message RemoveReportResponse {}
+
+message SendReportRequest {
+  uint64 id = 1;
+}
+
+message SendReportResponse {}

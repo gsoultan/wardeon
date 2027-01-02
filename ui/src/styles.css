@@ -34,3 +34,52 @@
 body {
   background: var(--color-ground);
 }
+
+.only-print {
+  display: none;
+}
+
+/* A page on paper is what it shows: nothing to press, and no chart cut in two. */
+@media print {
+  :root {
+    --color-ground: #ffffff;
+    /* The lines of a chart. */
+    --mantine-color-dark-4: #dee2e6 !important;
+    --mantine-color-dark-2: #868e96 !important;
+  }
+
+  .only-print {
+    display: block;
+  }
+
+  .no-print,
+  .mantine-AppShell-header,
+  .mantine-AppShell-navbar,
+  .mantine-Notifications-root,
+  .mantine-Breadcrumbs-root,
+  .mantine-Card-root button {
+    display: none !important;
+  }
+
+  .mantine-AppShell-main {
+    padding: 0 !important;
+  }
+
+  /* Drawn for the width of the screen, a chart is made smaller as a whole. */
+  .mantine-Card-root [role='group'] > svg {
+    height: auto;
+  }
+
+  /* Paper does not scroll. */
+  .mantine-Card-root [class*='ScrollArea'],
+  .mantine-Card-root [class*='scrollContainer'] {
+    min-width: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .mantine-Card-root {
+    break-inside: avoid;
+    print-color-adjust: exact;
+  }
+}

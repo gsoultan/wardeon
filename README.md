@@ -443,6 +443,21 @@ works like this.
 A search that is needed again is kept under a name with the button Keep on the Search
 page, for everybody.
 
+To keep one as it is now, print it or save it as a PDF from its page.
+
+## Reports
+
+An administrator can have a dashboard sent every day, week or month, at a time of their
+choice, through one of the channels below. Each report is of the time since the one before.
+An email shows it in full, Telegram gets the most important of each panel, and a webhook
+gets every number. A channel can be for reports alone, without alerts.
+
+A report that is due while the hub is off is sent once it is back. One that cannot be sent
+is tried again, and after four times in a row that is an alert. The time is kept as so many
+hours ahead of UTC, so it does not follow clocks that change for the summer.
+[ADR 0033](doc/adr/0033-a-report-is-a-dashboard-sent-when-it-is-due.md) says why it works
+like this.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to
@@ -484,7 +499,8 @@ is added. The body looks like this:
 ```
 
 What is in `message`, `about` and `matched` was written by whoever caused the
-event. While a server is away the hub waits, for up to a day.
+event. While a server is away the hub waits, for up to a day. A report comes as
+`report.sent`, with `panels` of the same numbers that the console shows.
 [ADR 0013](doc/adr/0013-new-alerts-are-sent-to-people-and-programs.md) says
 how it works.
 

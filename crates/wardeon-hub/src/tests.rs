@@ -40,6 +40,7 @@ mod notify;
 mod playbooks;
 #[path = "../tests/ports/mod.rs"]
 mod ports;
+mod reports;
 mod syslog;
 mod threats;
 mod updates;
@@ -1267,6 +1268,10 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "DeleteChannel",
             "TestChannel",
             "ListTelegramChats",
+            "ListReports",
+            "SaveReport",
+            "RemoveReport",
+            "SendReport",
             "AddException",
             "RemoveException",
             "AddDevice",

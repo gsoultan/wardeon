@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use crate::accounts::{Failed, replace};
-use crate::book::{self, Block, lines, one_line};
+use crate::book::{self, Block, Book, lines, name, new_id, one_line, still};
 use crate::events::MAX_QUERY_BYTES;
 use crate::proto::wardeon::v1::{
     Dashboard, Look, Measure, Panel, Question, SavedSearch, Severity, Subject,
@@ -34,7 +34,6 @@ const BUILT_IN: &str = include_str!("built_in.txt");
 pub const MAX_DASHBOARDS: usize = 100;
 pub const MAX_SEARCHES: usize = 200;
 const MAX_PANELS: usize = 20;
-const MAX_NAME_CHARS: usize = 100;
 const MAX_TEXT_CHARS: usize = 500;
 /// Groups or events in a panel, and groups in one over time: more lines than
 /// that cannot be told apart.
@@ -72,15 +71,6 @@ fn word<T: PartialEq>(all: &[(&'static str, T)], of: &T) -> Option<&'static str>
 
 fn named<T: Copy>(all: &[(&'static str, T)], word: &str) -> Option<T> {
     all.iter().find(|(w, _)| *w == word).map(|(_, x)| *x)
-}
-
-/// A name or a title, without spaces around it.
-fn name(given: &str, of: &str) -> Result<String, String> {
-    let name = given.trim();
-    let ok =
-        (1..=MAX_NAME_CHARS).contains(&name.chars().count()) && !name.chars().any(char::is_control);
-    ok.then(|| name.to_owned())
-        .ok_or_else(|| format!("{of} has a name of 1 to {MAX_NAME_CHARS} characters"))
 }
 
 /// `given` as it is kept.
@@ -230,50 +220,6 @@ fn read(block: &Block<'_>, id: &str) -> Option<Dashboard> {
     })
 }
 
-/// What a file says. What this version cannot read is written back as it is.
-#[derive(Clone)]
-struct Book<T> {
-    all: Vec<T>,
-    unread: Vec<String>,
-}
-
-impl<T> Default for Book<T> {
-    fn default() -> Book<T> {
-        Book {
-            all: Vec::new(),
-            unread: Vec::new(),
-        }
-    }
-}
-
-impl<T> Book<T> {
-    fn parse(
-        text: &str,
-        head: &str,
-        word: &str,
-        read: impl Fn(&Block<'_>) -> Option<T>,
-    ) -> Option<Book<T>> {
-        let mut book = Book::default();
-        for block in book::blocks(text, head, word)? {
-            match read(&block) {
-                Some(x) => book.all.push(x),
-                None => book.unread.push(block.raw),
-            }
-        }
-        Some(book)
-    }
-
-    fn text(&self, head: &str, write: impl Fn(&T, &mut String)) -> Result<String, String> {
-        let mut s = format!("{head}\n");
-        self.all.iter().for_each(|x| write(x, &mut s));
-        s.extend(self.unread.iter().map(String::as_str));
-        if s.len() > book::MAX_FILE_BYTES {
-            return Err("all of them together are too large; remove some first".to_owned());
-        }
-        Ok(s)
-    }
-}
-
 /// The number of a dashboard that somebody made.
 fn own(block: &Block<'_>) -> Option<Dashboard> {
     read(block, &block.id?.to_string())
@@ -295,23 +241,6 @@ fn read_search(block: &Block<'_>) -> Option<SavedSearch> {
         changed_by: block.get("by")?.to_owned(),
         changed_unix_nanos: block.get("changed")?.parse().ok()?,
     })
-}
-
-/// A number no other of `all` has.
-fn new_id(all: impl Iterator<Item = u64>, now: i64) -> u64 {
-    let last = all.max().unwrap_or(0);
-    u64::try_from(now / 1_000_000).unwrap_or(0).max(last + 1)
-}
-
-/// Whether a change that began with what was there at `seen` may be made to
-/// what is there since `last`.
-fn still(seen: i64, last: i64, by: &str) -> Result<(), String> {
-    if seen == last {
-        return Ok(());
-    }
-    Err(format!(
-        "{by} changed it while you did; load it again, then make your change"
-    ))
 }
 
 /// The dashboards and searches, for the API.

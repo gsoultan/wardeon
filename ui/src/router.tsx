@@ -35,6 +35,7 @@ const boardNew = createRoute({
   validateSearch: (s: Record<string, unknown>): { from?: string } => (typeof s.from === 'object' || s.from === undefined ? {} : { from: String(s.from) }),
   component: lazyRouteComponent(() => import('./routes/DashboardNew')),
 })
+const reports = createRoute({ getParentRoute: () => root, path: '/reports', component: lazyRouteComponent(() => import('./routes/Reports')) })
 const files = createRoute({ getParentRoute: () => root, path: '/files', component: lazyRouteComponent(() => import('./routes/Files')) })
 const inventory = createRoute({ getParentRoute: () => root, path: '/inventory', validateSearch: choice, component: lazyRouteComponent(() => import('./routes/Inventory')) })
 const host = createRoute({ getParentRoute: () => root, path: '/inventory/$host', validateSearch: choice, component: lazyRouteComponent(() => import('./routes/HostDetail')) })
@@ -67,7 +68,7 @@ const exceptions = createRoute({ getParentRoute: () => root, path: '/exceptions'
 const notifications = createRoute({ getParentRoute: () => root, path: '/notifications', component: lazyRouteComponent(() => import('./routes/Notifications')) })
 const updates = createRoute({ getParentRoute: () => root, path: '/updates', component: lazyRouteComponent(() => import('./routes/Updates')) })
 
-export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, incidents, incident, events, search, boards, board, boardChange, boardNew, files, inventory, host, weak, weakness, checks, check, responses, agents, devices, rules, rule, ruleChange, ruleNew, attack, threats, playbooks, exceptions, notifications, updates]) })
+export const router = createRouter({ routeTree: root.addChildren([overview, alerts, alert, incidents, incident, events, search, boards, board, boardChange, boardNew, reports, files, inventory, host, weak, weakness, checks, check, responses, agents, devices, rules, rule, ruleChange, ruleNew, attack, threats, playbooks, exceptions, notifications, updates]) })
 
 declare module '@tanstack/react-router' {
   interface Register {
