@@ -573,6 +573,23 @@ enum Names {
     Audit,
     /// Those of Zeek's logs.
     Zeek,
+    /// Those of this log of a cloud.
+    Cloud(&'static str),
+}
+
+/// The logs of clouds by their product and service. Without a service it is
+/// the first.
+const CLOUDS: &[(&str, &str, &str)] = &[
+    ("aws", "cloudtrail", decode::CLOUDTRAIL),
+    ("aws", "guardduty", decode::GUARDDUTY),
+];
+
+/// The source of a cloud's log.
+fn cloud(product: &str, service: &str) -> Option<&'static str> {
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let mut all = CLOUDS.iter().filter(|(p, ..)| is(p, product));
+    all.find(|(_, s, _)| service.is_empty() || is(s, service))
+        .map(|(.., source)| *source)
 }
 
 fn names(d: &Node) -> Res<Names> {
@@ -583,6 +600,8 @@ fn names(d: &Node) -> Res<Names> {
     let (product, service) = (of("product")?, of("service")?);
     Ok(if product.eq_ignore_ascii_case("windows") {
         Names::Windows
+    } else if let Some(log) = cloud(&product, &service) {
+        Names::Cloud(log)
     } else if product.eq_ignore_ascii_case(decode::ZEEK) {
         Names::Zeek
     } else if service.eq_ignore_ascii_case(source::AUDIT) {
@@ -622,6 +641,17 @@ fn audited(name: &str) -> Named {
             known => known,
         },
     })
+}
+
+/// What `name` in this log of a cloud is in an event.
+fn of_cloud(log: &str, name: &str) -> Named {
+    let of = |n: &str| Field::Named(n.to_owned());
+    match name {
+        // A service of the cloud itself has a name there, and no address.
+        "sourceIPAddress" => Named::Either(of(ecs::SOURCE_IP), of(name)),
+        "title" if log == decode::GUARDDUTY => Named::One(Field::Message),
+        _ => Named::One(of(decode::cloud::known(log, name).unwrap_or(name))),
+    }
 }
 
 /// What `name` in Zeek's logs is in an event. Some are kept by another name
@@ -760,6 +790,16 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
                 return Ok(tests);
             }
             return err(l.line, "NetFlow is one log, without services or categories");
+        }
+        p if CLOUDS.iter().any(|(cloud, ..)| *cloud == p) => {
+            let Some(log) = cloud(p, &service) else {
+                return err(l.line, format!("`{service}` is no log of `{p}` this knows"));
+            };
+            tests.push(source_is(&[log]));
+            if category.is_empty() {
+                return Ok(tests);
+            }
+            return err(l.line, "what a cloud writes has services, not categories");
         }
         decode::ZEEK => {
             tests.push(source_is(&[decode::ZEEK]));
@@ -1031,6 +1071,7 @@ fn item(key: &str, v: &Node, budget: &mut usize, names: Names) -> Res<Expr> {
             Names::Windows => windows::named(name),
             Names::Audit => audited(name),
             Names::Zeek => seen_by_zeek(name),
+            Names::Cloud(log) => of_cloud(log, name),
             Names::Usual => Named::One(field(name)),
         }
     };
@@ -1579,6 +1620,8 @@ mod tests {
             ("product: macos", "`macos`"),
             ("product: docker\n  service: nosuch", "without services"),
             ("product: netflow\n  category: dns", "without services"),
+            ("product: aws\n  service: nosuch", "`nosuch`"),
+            ("product: aws\n  category: dns", "not categories"),
             ("product: zeek\n  service: '../x'", "`../x`"),
             ("product: zeek\n  category: dns", "not categories"),
             ("product: linux\n  category: dns_query", "`dns_query`"),
@@ -1774,6 +1817,73 @@ mod tests {
         }
         let network = "product: linux\n  category: network_connection";
         assert_eq!(hits(network, "DestinationPort: 80", &all), [1]);
+    }
+
+    /// And rules for AWS use those of AWS.
+    #[test]
+    fn rules_for_aws_find_what_they_name() {
+        use crate::windows::tests::hits;
+        let logs = [
+            (
+                decode::CLOUDTRAIL,
+                r#"{"eventName":"ConsoleLogin","eventSource":"signin.amazonaws.com","awsRegion":"us-east-1","sourceIPAddress":"203.0.113.7","userAgent":"curl/8","errorMessage":"Failed authentication","userIdentity":{"type":"IAMUser","userName":"ann","arn":"arn:aws:iam::1:user/ann"},"additionalEventData":{"MFAUsed":"No"},"responseElements":{"ConsoleLogin":"Failure"}}"#,
+            ),
+            (
+                decode::CLOUDTRAIL,
+                r#"{"eventName":"ListKeys","eventSource":"kms.amazonaws.com","sourceIPAddress":"backup.amazonaws.com","errorCode":"AccessDenied","userIdentity":{"type":"AssumedRole","arn":"arn:aws:sts::1:assumed-role/app/i-1","sessionContext":{"sessionIssuer":{"userName":"app"}}},"requestParameters":{"limit":5},"recipientAccountId":"111122223333"}"#,
+            ),
+            (
+                decode::GUARDDUTY,
+                r#"{"type":"Recon:EC2/Portscan","severity":5,"title":"i-1 searches","region":"eu-west-1","service":{"action":{"networkConnectionAction":{"remoteIpDetails":{"ipAddressV4":"203.0.113.7"}}}}}"#,
+            ),
+            // The same names from something that is not AWS.
+            (
+                "file",
+                r#"{"eventName":"ConsoleLogin","type":"Recon:EC2/Portscan","severity":5}"#,
+            ),
+        ];
+        let mut spare = decode::Spare::default();
+        let all = logs.map(|(source, l)| {
+            let mut e = wardeon_core::Event::new(0, source, wardeon_core::Limits::DEFAULT);
+            e.set_message(l);
+            decode::decode(&mut e, &mut spare);
+            e
+        });
+        for (service, selection, want) in [
+            ("cloudtrail", "eventName: ConsoleLogin", vec![0]),
+            ("cloudtrail", "eventSource: kms.amazonaws.com", vec![1]),
+            ("cloudtrail", "sourceIPAddress: 203.0.113.7", vec![0]),
+            (
+                "cloudtrail",
+                "sourceIPAddress|endswith: .amazonaws.com",
+                vec![1],
+            ),
+            ("cloudtrail", "userAgent|startswith: curl", vec![0]),
+            ("cloudtrail", "errorCode: AccessDenied", vec![1]),
+            ("cloudtrail", "errorMessage|contains: Failed", vec![0]),
+            ("cloudtrail", "userIdentity.userName: ann", vec![0]),
+            ("cloudtrail", "userIdentity.type: AssumedRole", vec![1]),
+            (
+                "cloudtrail",
+                "userIdentity.sessionContext.sessionIssuer.userName: app",
+                vec![1],
+            ),
+            ("cloudtrail", "additionalEventData.MFAUsed: 'No'", vec![0]),
+            (
+                "cloudtrail",
+                "responseElements.ConsoleLogin: Failure",
+                vec![0],
+            ),
+            ("cloudtrail", "requestParameters.limit: 5", vec![1]),
+            ("cloudtrail", "recipientAccountId: '111122223333'", vec![1]),
+            ("guardduty", "type|startswith: Recon", vec![2]),
+            ("guardduty", "severity|gte: 5", vec![2]),
+            ("guardduty", "title|contains: searches", vec![2]),
+            ("guardduty", "region: eu-west-1", vec![2]),
+        ] {
+            let of = format!("product: aws\n  service: {service}");
+            assert_eq!(hits(&of, selection, &all), want, "{selection}");
+        }
     }
 
     /// Rules for Zeek use its own names, whatever those became here.

@@ -1,0 +1,707 @@
+# What is done in an account of AWS, from CloudTrail, and what GuardDuty thinks of
+# it (ADR 0038). The fields have the names AWS gives them.
+title: The root account of AWS was used
+id: b72a8a53-d92d-4c52-b0e7-fb87ee8b2a57
+status: stable
+level: high
+description: >-
+  Somebody signed in as root, or a program used its access key. Root may do
+  everything, no policy holds it back, and AWS asks to lock it away after the
+  first day. If it was not you, change its password, remove its keys and look at
+  what it did.
+tags: [attack.privilege-escalation, attack.t1078.004]
+falsepositives:
+  - One of the few things only root can do, such as closing the account
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  root:
+    userIdentity.type: Root
+  sign_in:
+    eventName: ConsoleLogin
+    event.outcome: success
+  key:
+    userIdentity.accessKeyId|startswith: AKIA
+  condition: root and (sign_in or key)
+wardeon:
+  group-by: [cloud.account.id]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"Root","arn":"arn:aws:iam::111122223333:root","accountId":"111122223333"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"Root","arn":"arn:aws:iam::111122223333:root","accountId":"111122223333","accessKeyId":"AKIAEXAMPLE"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"ListUsers","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"Root","arn":"arn:aws:iam::111122223333:root","accountId":"111122223333"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"Root","arn":"arn:aws:iam::111122223333:root","accountId":"111122223333","accessKeyId":"ASIAEXAMPLE"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"GetBucketLocation","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+---
+title: Sign-in to AWS without a second factor
+id: dd6969bf-edb3-4d3d-b8fc-430bb0cadbfb
+status: stable
+level: medium
+description: >-
+  Somebody signed in to the console of AWS with nothing but a password. Whoever
+  has that password can do the same. Turn on a second factor for this user, and
+  demand it with a policy. People who sign in through a company's directory are
+  left out: AWS does not know what they were asked for.
+tags: [attack.initial-access, attack.t1078.004]
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: ConsoleLogin
+    event.outcome: success
+    userIdentity.type: [IAMUser, Root]
+    additionalEventData.MFAUsed: 'No'
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"No"},"responseElements":{"ConsoleLogin":"Success"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"No"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"AssumedRole","arn":"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Admin_1/ann@example.com"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"No"},"responseElements":{"ConsoleLogin":"Success"}}'
+---
+title: Sign-in to AWS failed
+id: 3293e5ef-b6e3-4a83-9c34-ba3ad1f79896
+name: aws_sign_in_failed
+status: stable
+level: informational
+description: >-
+  One sign-in to the console of AWS that did not work. By itself it means
+  nothing; other rules count these.
+tags: [attack.credential-access, attack.t1110]
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: ConsoleLogin
+    event.outcome: failure
+  condition: selection
+wardeon:
+  group-by: [source.ip]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+---
+title: Sign-in to AWS worked
+id: 70e6d148-8e14-4151-8dbd-e4182d49ddc1
+name: aws_sign_in
+status: stable
+level: informational
+description: >-
+  Somebody signed in to the console of AWS. By itself it means nothing; other
+  rules look at what came before it.
+tags: [attack.initial-access, attack.t1078.004]
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: ConsoleLogin
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [source.ip]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+---
+title: Passwords for AWS being guessed
+id: d8429432-13e6-462a-babe-34c08e5e46e5
+name: aws_guessing
+status: stable
+level: medium
+description: >-
+  One address failed to sign in to the console of AWS 8 times within 10 minutes.
+  AWS does not say in its log which user it was if there is none of that name.
+  Demand a second factor of everybody, and a guessed password is not enough.
+tags: [attack.credential-access, attack.t1110.001]
+falsepositives:
+  - An office behind one address on the day passwords expire
+correlation:
+  type: event_count
+  rules: [aws_sign_in_failed]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    gte: 8
+wardeon:
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+        repeat: 8
+        every: 30s
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+        repeat: 5
+        every: 30s
+---
+title: Sign-in to AWS after guessing passwords
+id: 5c183281-95af-44da-bf2e-7db6f5bd942d
+status: stable
+level: critical
+description: >-
+  An address that was guessing passwords for the console of AWS then signed in.
+  Treat the user as taken over: change the password, remove the access keys, end
+  the sessions with a policy that denies what was issued before now, and look at
+  what was done since.
+tags: [attack.initial-access, attack.credential-access, attack.t1110.001, attack.t1078.004]
+falsepositives:
+  - Somebody who forgot a password and remembered it in the end
+correlation:
+  type: temporal_ordered
+  rules: [aws_guessing, aws_sign_in]
+  group-by: [source.ip]
+  timespan: 1h
+  generate: true
+wardeon:
+  tests:
+    attack:
+      - events:
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+            repeat: 8
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+    benign:
+      - events:
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+            repeat: 8
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"198.51.100.4","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+      - events:
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Failure"},"errorMessage":"Failed authentication"}'
+            repeat: 2
+          - source: aws.cloudtrail
+            message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","additionalEventData":{"MFAUsed":"Yes"},"responseElements":{"ConsoleLogin":"Success"}}'
+---
+title: The log of AWS was turned off or changed
+id: 73234110-640b-4255-8652-8e43a7391574
+status: stable
+level: high
+description: >-
+  Somebody stopped or removed CloudTrail, or changed what it writes down. What is
+  done after that is not in the log, and this hub does not hear of it. Few do that
+  by accident. Turn it on again, and look at what the same user did before.
+tags: [attack.defense-evasion, attack.t1685.002]
+falsepositives:
+  - Somebody sets up CloudTrail anew
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: cloudtrail.amazonaws.com
+    eventName: [StopLogging, DeleteTrail, UpdateTrail, PutEventSelectors, DeleteEventDataStore, StopEventDataStoreIngestion]
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"StopLogging","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"name":"all"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"DeleteTrail","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"name":"all"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"PutEventSelectors","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"trailName":"all"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"StopLogging","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"name":"all"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"DescribeTrails","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"cloudtrail.amazonaws.com","eventName":"StartLogging","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"name":"all"}}'
+---
+title: What watches over AWS was turned off
+id: e104fda6-3424-447c-b93f-b0b492a377c4
+status: stable
+level: high
+description: >-
+  Somebody turned off GuardDuty, Security Hub, AWS Config, an alarm or the log of a
+  network, or took the account out of its organization and so from under its
+  rules. Whoever takes over an account does this first. If nobody meant to, turn
+  it on again and look at what the same user did.
+tags: [attack.defense-evasion, attack.t1685]
+falsepositives:
+  - Somebody takes an environment down
+  - A tool that replaces alarms
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  gone:
+    eventName:
+      - DeleteDetector
+      - DisassociateFromMasterAccount
+      - DisassociateFromAdministratorAccount
+      - StopMonitoringMembers
+      - DisableSecurityHub
+      - StopConfigurationRecorder
+      - DeleteConfigurationRecorder
+      - DeleteDeliveryChannel
+      - DeleteFlowLogs
+      - DeleteAlarms
+      - DisableAlarmActions
+      - LeaveOrganization
+  off:
+    eventSource: guardduty.amazonaws.com
+    eventName: UpdateDetector
+    requestParameters.enable: 'false'
+  worked:
+    event.outcome: success
+  condition: worked and (gone or off)
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"guardduty.amazonaws.com","eventName":"DeleteDetector","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"detectorId":"d1"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"guardduty.amazonaws.com","eventName":"UpdateDetector","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"detectorId":"d1","enable":false}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"config.amazonaws.com","eventName":"StopConfigurationRecorder","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"configurationRecorderName":"default"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"organizations.amazonaws.com","eventName":"LeaveOrganization","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"guardduty.amazonaws.com","eventName":"DeleteDetector","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"detectorId":"d1"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"guardduty.amazonaws.com","eventName":"UpdateDetector","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"detectorId":"d1","enable":true}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"guardduty.amazonaws.com","eventName":"ListDetectors","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+---
+title: Somebody was given every right in AWS
+id: 4a041ffb-2c4d-4e73-a324-a5943ecd7382
+status: stable
+level: high
+description: >-
+  A user, a group or a role got AdministratorAccess or a policy that allows
+  everything. That is how whoever is in an account stays there. Ask whoever did it
+  what for, and give fewer rights if fewer will do.
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003]
+falsepositives:
+  - Somebody sets up an account, by hand or with a tool
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  attached:
+    eventName: [AttachUserPolicy, AttachGroupPolicy, AttachRolePolicy]
+    requestParameters.policyArn|endswith: [':policy/AdministratorAccess', ':policy/IAMFullAccess']
+  written:
+    eventName: [PutUserPolicy, PutGroupPolicy, PutRolePolicy, CreatePolicyVersion, CreatePolicy]
+    requestParameters.policyDocument|re: '"Action"\s*:\s*\[?\s*"\*"'
+  denies:
+    requestParameters.policyDocument|re: '"Effect"\s*:\s*"Deny"'
+  worked:
+    event.outcome: success
+  condition: worked and (attached or (written and not denies))
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"AttachUserPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob","policyArn":"arn:aws:iam::aws:policy/AdministratorAccess"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"PutRolePolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"roleName":"app","policyName":"x","policyDocument":"{\"Statement\":[{\"Effect\": \"Allow\",\"Action\": \"*\",\"Resource\": \"*\"}]}"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"AttachUserPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob","policyArn":"arn:aws:iam::aws:policy/ReadOnlyAccess"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"PutRolePolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"roleName":"app","policyName":"x","policyDocument":"{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"*\"}]}"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"AttachUserPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob","policyArn":"arn:aws:iam::aws:policy/AdministratorAccess"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+---
+title: A new way into AWS was made
+id: b735a602-0c46-4ff2-893f-f57f2d1dc8ef
+status: stable
+level: medium
+description: >-
+  Somebody made an access key, gave a user a password for the console, or let
+  another account or a stranger's directory in. Each goes on working after the
+  password that was used to make it was changed. Ask whoever did it what for.
+tags: [attack.persistence, attack.t1098.001, attack.t1136.003]
+falsepositives:
+  - Somebody new, or a program that needs a key
+  - A tool that sets up accounts
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: iam.amazonaws.com
+    eventName: [CreateAccessKey, CreateLoginProfile, UpdateLoginProfile, CreateUser, CreateSAMLProvider, CreateOpenIDConnectProvider, UpdateAssumeRolePolicy]
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"CreateAccessKey","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"UpdateAssumeRolePolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"roleName":"app"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"CreateAccessKey","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"ListAccessKeys","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"DeleteAccessKey","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"}}'
+---
+title: A second factor was taken from a user of AWS
+id: 66a1de8b-3574-4fd5-b115-7cc94b449fa8
+status: stable
+level: high
+description: >-
+  Somebody turned off the second factor of a user. From then on a password is
+  enough. If the user did not lose a phone, somebody is making way for
+  themselves.
+tags: [attack.credential-access, attack.defense-evasion, attack.t1556.006]
+falsepositives:
+  - Somebody has a new phone
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: iam.amazonaws.com
+    eventName: DeactivateMFADevice
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"DeactivateMFADevice","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"EnableMFADevice","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"iam.amazonaws.com","eventName":"DeactivateMFADevice","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"userName":"bob"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+---
+title: Something in AWS was opened to the whole internet
+id: 7d6eca79-c00a-4572-9d39-99a9ac0c3bdb
+status: stable
+level: medium
+description: >-
+  A security group lets every address in, on other ports than those of web pages.
+  Programs that look for open doors find it within minutes. Name the addresses
+  that need it instead.
+tags: [attack.defense-evasion, attack.t1686.001]
+falsepositives:
+  - A server that is meant for everybody, such as one for mail
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  open:
+    eventName: [AuthorizeSecurityGroupIngress, ModifySecurityGroupRules]
+    event.outcome: success
+  world:
+    - requestParameters.ipPermissions.items|contains: ['0.0.0.0/0', '"::/0"']
+    - requestParameters.cidrIp: ['0.0.0.0/0', '::/0']
+    - requestParameters.ModifySecurityGroupRulesRequest.SecurityGroupRule.SecurityGroupRule.CidrIpv4: 0.0.0.0/0
+    - requestParameters.ModifySecurityGroupRulesRequest.SecurityGroupRule.SecurityGroupRule.CidrIpv6: '::/0'
+  web:
+    requestParameters.ipPermissions.items|re: '"fromPort":(80|443),"toPort":(80|443)[^0-9]'
+  several:
+    requestParameters.ipPermissions.items|re: '"fromPort".*"fromPort"'
+  condition: open and world and not (web and not several)
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"AuthorizeSecurityGroupIngress","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"groupId":"sg-1","ipPermissions":{"items":[{"ipProtocol":"tcp","fromPort":22,"toPort":22,"groups":{},"ipRanges":{"items":[{"cidrIp":"0.0.0.0/0"}]},"ipv6Ranges":{},"prefixListIds":{}}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"AuthorizeSecurityGroupIngress","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"groupId":"sg-1","ipPermissions":{"items":[{"ipProtocol":"tcp","fromPort":443,"toPort":443,"groups":{},"ipRanges":{"items":[{"cidrIp":"0.0.0.0/0"}]},"ipv6Ranges":{},"prefixListIds":{}},{"ipProtocol":"tcp","fromPort":5432,"toPort":5432,"groups":{},"ipRanges":{"items":[{"cidrIp":"0.0.0.0/0"}]},"ipv6Ranges":{},"prefixListIds":{}}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"AuthorizeSecurityGroupIngress","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"groupId":"sg-1","ipPermissions":{"items":[{"ipProtocol":"tcp","fromPort":80,"toPort":8080,"groups":{},"ipRanges":{"items":[{"cidrIp":"0.0.0.0/0"}]},"ipv6Ranges":{},"prefixListIds":{}}]}}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"AuthorizeSecurityGroupIngress","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"groupId":"sg-1","ipPermissions":{"items":[{"ipProtocol":"tcp","fromPort":443,"toPort":443,"groups":{},"ipRanges":{"items":[{"cidrIp":"0.0.0.0/0"}]},"ipv6Ranges":{},"prefixListIds":{}}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"AuthorizeSecurityGroupIngress","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"groupId":"sg-1","ipPermissions":{"items":[{"ipProtocol":"tcp","fromPort":22,"toPort":22,"groups":{},"ipRanges":{"items":[{"cidrIp":"198.51.100.0/24"}]},"ipv6Ranges":{},"prefixListIds":{}}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"DescribeSecurityGroups","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"filter":"0.0.0.0/0"}}'
+---
+title: Files in S3 may be public now
+id: c1d344f6-7eeb-4cf6-9d75-d51285dd5238
+status: stable
+level: high
+description: >-
+  Somebody let everybody read a bucket, or took away what keeps buckets from being
+  public. Look at what is in it. Files that have to be public are safer behind
+  CloudFront.
+tags: [attack.exfiltration, attack.t1537]
+falsepositives:
+  - Files that are for everybody, such as those of a web page
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  policy:
+    eventName: PutBucketPolicy
+    requestParameters.bucketPolicy.Statement|re: '"Principal"\s*:\s*("\*"|\{\s*"AWS"\s*:\s*\[?\s*"\*")'
+  denies:
+    requestParameters.bucketPolicy.Statement|contains: '"Effect":"Deny"'
+  acl:
+    eventName: [PutBucketAcl, CreateBucket, PutObjectAcl]
+    requestParameters.x-amz-acl|contains: public-read
+  unlocked:
+    eventName: [DeleteBucketPublicAccessBlock, DeleteAccountPublicAccessBlock]
+  less:
+    eventName: [PutBucketPublicAccessBlock, PutAccountPublicAccessBlock]
+  less_policy:
+    requestParameters.PublicAccessBlockConfiguration.BlockPublicPolicy: 'false'
+  less_all:
+    requestParameters.PublicAccessBlockConfiguration.RestrictPublicBuckets: 'false'
+  worked:
+    event.outcome: success
+  condition: worked and ((policy and not denies) or acl or unlocked or (less and (less_policy or less_all)))
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","bucketPolicy":{"Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::acme/*"}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketAcl","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","x-amz-acl":["public-read"]}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"DeleteBucketPublicAccessBlock","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketPublicAccessBlock","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","PublicAccessBlockConfiguration":{"BlockPublicPolicy":false,"RestrictPublicBuckets":false}}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","bucketPolicy":{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::111122223333:user/ann"},"Action":"s3:GetObject","Resource":"*"}]}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketPolicy","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","bucketPolicy":{"Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::acme/*"}]}},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketPublicAccessBlock","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"bucketName":"acme","PublicAccessBlockConfiguration":{"BlockPublicPolicy":true,"RestrictPublicBuckets":true}}}'
+---
+title: A copy of a disk or a database was given to others
+id: b3e0ffb8-9e49-4749-920c-b6e467dd2348
+status: stable
+level: high
+description: >-
+  Somebody let another account of AWS, or everybody, have a snapshot or an image.
+  That is a whole disk or database, and nobody sees when it is copied. If the
+  account is not one of yours, treat what was on it as stolen.
+tags: [attack.exfiltration, attack.t1537]
+falsepositives:
+  - A copy for another account of yours
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  disk:
+    eventName: ModifySnapshotAttribute
+    requestParameters.createVolumePermission.add.items|contains: ['"userId"', '"group"']
+  image:
+    eventName: ModifyImageAttribute
+    requestParameters.launchPermission.add.items|contains: ['"userId"', '"group"']
+  database:
+    eventName: [ModifyDBSnapshotAttribute, ModifyDBClusterSnapshotAttribute]
+    requestParameters.valuesToAdd|exists: true
+  worked:
+    event.outcome: success
+  condition: worked and (disk or image or database)
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"ModifySnapshotAttribute","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"snapshotId":"snap-1","createVolumePermission":{"add":{"items":[{"userId":"999988887777"}]}}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"ModifyImageAttribute","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"imageId":"ami-1","launchPermission":{"add":{"items":[{"group":"all"}]}}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"rds.amazonaws.com","eventName":"ModifyDBSnapshotAttribute","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"dBSnapshotIdentifier":"s","attributeName":"restore","valuesToAdd":["all"]}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"ModifySnapshotAttribute","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"snapshotId":"snap-1","createVolumePermission":{"remove":{"items":[{"userId":"999988887777"}]}}}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"ModifySnapshotAttribute","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"snapshotId":"snap-1","createVolumePermission":{"add":{"items":[{"userId":"999988887777"}]}}},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"ec2.amazonaws.com","eventName":"CreateSnapshot","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"volumeId":"vol-1"}}'
+---
+title: A key that files are encrypted with is to be deleted
+id: f1a0cdfb-26db-4751-b434-4a94677ab8d0
+status: stable
+level: high
+description: >-
+  Somebody turned off a key of KMS or set a day on which it is deleted. After that
+  nobody can read what it encrypted, and there is no way back. Until the day comes
+  it can be called off, with CancelKeyDeletion.
+tags: [attack.impact, attack.t1485]
+falsepositives:
+  - Somebody takes an environment down
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: kms.amazonaws.com
+    eventName: [ScheduleKeyDeletion, DisableKey, DeleteImportedKeyMaterial]
+    event.outcome: success
+  condition: selection
+wardeon:
+  group-by: [cloud.account.id, user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"kms.amazonaws.com","eventName":"ScheduleKeyDeletion","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"keyId":"k1","pendingWindowInDays":7}}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"kms.amazonaws.com","eventName":"CancelKeyDeletion","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"keyId":"k1"}}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"kms.amazonaws.com","eventName":"ScheduleKeyDeletion","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","requestParameters":{"keyId":"k1"},"errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+---
+title: AWS refused a call
+id: 154ece9b-2e9b-4c85-9b4b-9ba9c616f70d
+name: aws_denied
+status: stable
+level: informational
+description: >-
+  One call to AWS that the caller has no right to. By itself it means nothing;
+  another rule counts how many different ones somebody tries.
+tags: [attack.discovery, attack.t1580]
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    errorCode: [AccessDenied, AccessDeniedException, Client.UnauthorizedOperation, UnauthorizedOperation]
+  condition: selection
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"ListBuckets","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","errorCode":"AccessDenied","errorMessage":"User: ann is not authorized"}'
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"ListBuckets","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7"}'
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventTime":"2027-01-02T08:15:30Z","eventSource":"s3.amazonaws.com","eventName":"GetObject","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","errorCode":"NoSuchKey"}'
+---
+title: Somebody tries what they may do in AWS
+id: 6a155057-8d34-417e-8621-dc14dc1ce399
+status: stable
+level: medium
+description: >-
+  AWS refused one user 10 different calls within 10 minutes. Programs that somebody
+  set up know what they may do; whoever has a stolen key does not, and tries. See
+  where the calls came from, and turn the key off if that is not yours.
+tags: [attack.discovery, attack.t1580, attack.t1526]
+falsepositives:
+  - A program that was given too few rights
+  - Somebody clicks through a console they may not see all of
+correlation:
+  type: value_count
+  rules: [aws_denied]
+  group-by: [user.name]
+  timespan: 10m
+  condition:
+    field: event.action
+    gte: 10
+wardeon:
+  tests:
+    attack:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"ec2.amazonaws.com","eventName":"Describe{n}","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","errorCode":"Client.UnauthorizedOperation"}'
+        repeat: 10
+        every: 20s
+    benign:
+      - source: aws.cloudtrail
+        message: '{"userIdentity":{"type":"IAMUser","arn":"arn:aws:iam::111122223333:user/ann","accountId":"111122223333","userName":"ann"},"eventSource":"ec2.amazonaws.com","eventName":"DescribeInstances","awsRegion":"eu-west-1","sourceIPAddress":"203.0.113.7","errorCode":"Client.UnauthorizedOperation"}'
+        repeat: 30
+        every: 10s
+---
+title: GuardDuty found something serious
+id: ce061e80-3a8c-4635-8aa6-c6d3510b7374
+status: stable
+level: high
+description: >-
+  GuardDuty looks at the calls to an account of AWS, at its networks and at the
+  names its servers ask for. It holds this for serious: something was taken over,
+  or is being used against you. The alert says what and where.
+tags: [attack.initial-access, attack.t1078.004]
+logsource:
+  product: aws
+  service: guardduty
+detection:
+  selection:
+    severity|gte: 7
+  condition: selection
+wardeon:
+  group-by: [rule.name, cloud.account.id]
+  tests:
+    attack:
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Backdoor:EC2/C&CActivity.B!DNS","severity":8,"title":"The EC2 instance i-1 calls a command and control server","updatedAt":"2027-01-02T08:15:30Z"}'
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS","severity":7.5,"title":"Keys of an instance were used from elsewhere","updatedAt":"2027-01-02T08:15:30Z"}'
+    benign:
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Recon:IAMUser/UserPermissions","severity":5,"title":"ann asks what she may do","updatedAt":"2027-01-02T08:15:30Z"}'
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Recon:EC2/PortProbeUnprotectedPort","severity":2,"title":"A port of i-1 is being tried","updatedAt":"2027-01-02T08:15:30Z"}'
+---
+title: GuardDuty found something odd
+id: f622318b-a00f-4caa-b551-bcc447873e4e
+status: stable
+level: medium
+description: >-
+  GuardDuty saw something in an account of AWS that is not as it was before or as
+  it is elsewhere. It holds it for neither harmless nor serious. What it holds for
+  harmless raises no alert; Search has it.
+tags: [attack.discovery, attack.t1580]
+logsource:
+  product: aws
+  service: guardduty
+detection:
+  selection:
+    severity|gte: 4
+  serious:
+    severity|gte: 7
+  condition: selection and not serious
+wardeon:
+  group-by: [rule.name, cloud.account.id]
+  tests:
+    attack:
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Recon:IAMUser/UserPermissions","severity":5,"title":"ann asks what she may do","updatedAt":"2027-01-02T08:15:30Z"}'
+    benign:
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Backdoor:EC2/C&CActivity.B!DNS","severity":8,"title":"The EC2 instance i-1 calls a command and control server","updatedAt":"2027-01-02T08:15:30Z"}'
+      - source: aws.guardduty
+        message: '{"accountId":"111122223333","region":"eu-west-1","id":"f1","type":"Recon:EC2/PortProbeUnprotectedPort","severity":2,"title":"A port of i-1 is being tried","updatedAt":"2027-01-02T08:15:30Z"}'

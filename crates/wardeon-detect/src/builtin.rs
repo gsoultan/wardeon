@@ -18,6 +18,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "accounts.yml",
     "audit.yml",
+    "aws.yml",
     "behavior.yml",
     "commands.yml",
     "configuration.yml",
@@ -65,6 +66,13 @@ mod tests {
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
         assert!(set.infos().len() >= 190);
+        // One with the id of another takes its place, and nobody would know.
+        let twice: Vec<_> = set
+            .infos()
+            .iter()
+            .filter(|i| i.replaced.is_some())
+            .collect();
+        assert!(twice.is_empty(), "{twice:#?}");
         let loud: Vec<_> = set
             .infos()
             .iter()

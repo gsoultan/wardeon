@@ -30,6 +30,7 @@ use ports::free_address;
 use wardeon_update::testing::Signer;
 
 mod actions;
+mod clouds;
 mod compliance;
 mod configuration;
 mod countries;
@@ -1295,6 +1296,9 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "SetThreatList",
             "RefreshThreatList",
             "RemoveThreatList",
+            "SetCloudAccount",
+            "ReadCloudAccount",
+            "RemoveCloudAccount",
         ];
         let changes = changes.contains(&method.as_str());
         assert_eq!(denied(&eve), changes || works, "{path}");

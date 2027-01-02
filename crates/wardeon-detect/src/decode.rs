@@ -22,6 +22,7 @@ use wardeon_core::{Event, Severity, ecs, source};
 
 mod cef;
 mod cisco;
+pub mod cloud;
 pub mod flow;
 pub mod json;
 mod line;
@@ -36,6 +37,7 @@ pub mod zeek;
 
 pub use cef::{CEF, UNIFI};
 pub use cisco::{ASA, IOS};
+pub use cloud::{CLOUDTRAIL, GUARDDUTY};
 pub use flow::NETFLOW;
 pub use json::{JSON, Spare};
 pub use lists::PALO_ALTO;
@@ -225,6 +227,9 @@ pub fn device(source: &str) -> &'static str {
 /// Finds and adds the fields in `event`'s message. Allocates nothing once
 /// the event's buffers and `spare`, which is kept between events, have grown.
 pub fn decode(event: &mut Event, spare: &mut Spare) {
+    if cloud::is(event.source()) {
+        return cloud::in_message(event, spare);
+    }
     let network = event.source() == source::SYSLOG;
     let came = event.time_unix_nanos();
     for _ in 0..MAX_INSIDE {

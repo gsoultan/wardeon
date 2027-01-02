@@ -33,6 +33,7 @@ use wardeon_detect::ruleset::{Memory, Ruleset};
 use crate::access::Access;
 use crate::accounts::{Failed, HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
+use crate::clouds::{self, Clouds};
 use crate::compliance::Compliance;
 use crate::configuration::Configuration;
 use crate::countries::{Countries, Keeper as Mapper, Table};
@@ -117,6 +118,7 @@ pub struct Ingest {
     pub(crate) reports: Arc<Reports>,
     pub(crate) playbooks: Arc<Playbooks>,
     pub(crate) threats: Arc<Threats>,
+    pub(crate) clouds: Arc<Clouds>,
     pub(crate) countries: Arc<Countries>,
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
@@ -169,6 +171,7 @@ pub fn start(
     let (reports, changes) = Reports::open(&shared.settings.data)?;
     let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules.now())?;
     let (threats, lists) = Threats::open(&shared.settings.data)?;
+    let (clouds, accounts) = Clouds::open(&shared.settings.data, shared.settings.s3.clone())?;
     let from = shared.settings.countries.clone();
     let countries = Countries::open(&shared.settings.data, from)?;
     let (told, followed) = (Arc::clone(&notices), Arc::clone(&playbooks));
@@ -205,6 +208,7 @@ pub fn start(
         reports,
         playbooks,
         threats: Arc::clone(&threats),
+        clouds: Arc::clone(&clouds),
         countries: Arc::clone(&countries),
         habits: Arc::clone(&habits),
     };
@@ -214,6 +218,7 @@ pub fn start(
         data: ingest.shared.settings.data.clone(),
     };
     let getter = Getter::new(threats, lists);
+    let reader = clouds::Getter::new(clouds, accounts, ingest.clone());
     let follower = Follower::new(seen, ingest.clone());
     let teller = Teller::new(woken, ingest.clone());
     let sender = Sender::new(changes, ingest.clone());
@@ -237,6 +242,7 @@ pub fn start(
                 drop(kinetio::spawn(finder.run()));
                 drop(kinetio::spawn(follower.run()));
                 drop(kinetio::spawn(getter.run()));
+                drop(kinetio::spawn(reader.run()));
                 drop(kinetio::spawn(learner.run()));
                 drop(kinetio::spawn(Mapper(countries).run()));
                 taker.run(rx).await;
@@ -287,6 +293,7 @@ impl Ingest {
             reports: Reports::open(data).unwrap().0,
             playbooks: Playbooks::open(data, &shared.rules.now()).unwrap().0,
             threats: Threats::open(data).unwrap().0,
+            clouds: Clouds::open(data, None).unwrap().0,
             countries: Countries::open(data, settings.countries.clone()).unwrap(),
             habits: Habits::open(data).unwrap().0,
             shared,

@@ -11,7 +11,7 @@ or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata, Snort and Zeek see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (253 come with it, and you write your own in the console), alerts that show what they are based on and go to
+rules (274 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -164,6 +164,50 @@ your own.
 
 It is a lot on a busy network. If the disk of the hub is small, have only the
 router to the internet send it. sFlow is not read.
+
+### AWS
+
+The hub reads what is done in your accounts of AWS from the bucket that
+CloudTrail writes it to, and what GuardDuty found from the bucket it exports to.
+There is nothing to install in AWS, and nothing of it has to reach the hub.
+
+1. Turn on a trail for all regions in CloudTrail, if you have none. It writes to a
+   bucket. If you use GuardDuty, have it export its findings to S3: to the same
+   bucket, or to another one that you add as a second account.
+2. In IAM, make a user for Wardeon with an access key and no password, and give it
+   this policy, with the name of your bucket in it. GuardDuty always encrypts its
+   files with a key in KMS, and a trail may: then the user needs `kms:Decrypt` on
+   that key too. The console writes the policy for you.
+
+       {
+         "Version": "2012-10-17",
+         "Statement": [
+           {
+             "Effect": "Allow",
+             "Action": "s3:ListBucket",
+             "Resource": "arn:aws:s3:::my-trail"
+           },
+           {
+             "Effect": "Allow",
+             "Action": "s3:GetObject",
+             "Resource": "arn:aws:s3:::my-trail/*"
+           }
+         ]
+       }
+
+3. In the console, open Clouds and add the account: the access key, the bucket and
+   the region it is in.
+
+The hub looks every five minutes and begins an hour back. AWS writes a file some
+five to fifteen minutes after something was done, so that is how late an alert is.
+An organization's trail has all its accounts in one bucket: add that once.
+
+The rules raise an alert when root is used, when passwords are guessed, when
+somebody turns off CloudTrail or GuardDuty, gives away every right, makes an access
+key, opens a port to the internet, makes files public, gives a copy of a disk to
+somebody else or sets a key to be deleted, and for what GuardDuty found. Sign-ins are
+held against what is usual for a person, and addresses against your threat lists.
+Sigma rules with `product: aws` and `service: cloudtrail` work as they are.
 
 ### Suricata and Snort
 

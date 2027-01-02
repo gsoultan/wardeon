@@ -13,6 +13,7 @@ use std::io::{self, BufRead, Write};
 
 use crate::access::KEY_PREFIX;
 use crate::accounts::{Account, Agent, Failed, Role, Store};
+use crate::clouds::is_account;
 use crate::config::Settings;
 use crate::devices::is_device;
 use crate::secret::{self, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, Password};
@@ -140,6 +141,10 @@ pub fn run(
         ["agent", "add", name] => {
             if is_device(&settings.data, name)? {
                 return Err(wrong(format!("there is a device called {name} already")));
+            }
+            if is_account(&settings.data, name)? {
+                let why = format!("there is a cloud account called {name} already");
+                return Err(wrong(why));
             }
             let key = secret::token(KEY_PREFIX)?;
             change(&mut |b| {
