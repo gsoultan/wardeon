@@ -32,6 +32,7 @@ use wardeon_detect::ruleset::Memory;
 use crate::access::Access;
 use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
+use crate::configuration::Configuration;
 use crate::door::Door;
 use crate::events;
 use crate::inventory::Inventories;
@@ -103,6 +104,7 @@ pub struct Ingest {
     pub(crate) notices: Arc<Notices>,
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
+    pub(crate) configuration: Arc<Configuration>,
 }
 
 /// Whose signatures the hub believes.
@@ -155,8 +157,11 @@ pub fn start(
         trusted.lists,
         Arc::clone(&inventory),
     )?;
+    let (data, checks) = (&shared.settings.data, shared.settings.checks.as_deref());
+    let configuration = Arc::new(Configuration::open(data, checks, Arc::clone(&inventory))?);
     let ingest = Ingest {
         inventory,
+        configuration,
         vulnerabilities: Arc::clone(&vulnerabilities),
         queue: queue.clone(),
         shared,
@@ -217,7 +222,9 @@ impl Ingest {
         let inventory = Arc::new(Inventories::open(&settings.data, |_| true).unwrap());
         let (data, known) = (&settings.data, Arc::clone(&inventory));
         let weak = Vulnerabilities::open(data, Source::Off, Keys::default(), known).unwrap();
+        let checks = Configuration::open(data, None, Arc::clone(&inventory)).unwrap();
         let ingest = Ingest {
+            configuration: Arc::new(checks),
             vulnerabilities: weak.0,
             inventory,
             queue,

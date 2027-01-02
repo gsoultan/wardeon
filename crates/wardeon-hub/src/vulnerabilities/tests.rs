@@ -15,6 +15,7 @@ use wardeon_vuln::{ABOUT, INDEX, Level};
 use super::look::{Look, Looking};
 use super::testing::Published;
 use super::*;
+use crate::configuration::Configuration;
 use crate::proto::wardeon::v1::{Inventory, Package, System as Os};
 use crate::testing::Dir;
 
@@ -62,7 +63,13 @@ impl Hub {
 
     fn tell(&self, host: &str, part: InventoryPart, all: &Inventory) {
         let taking = self.inventory.begin(host, part).unwrap();
-        let (new, _) = taking.compare(&all.encode_to_vec(), NOW).unwrap();
+        let (new, _) = taking
+            .compare(
+                &all.encode_to_vec(),
+                &Configuration::built_in(&self.inventory),
+                NOW,
+            )
+            .unwrap();
         taking.keep(&new).unwrap();
         self.all.changed(host, part);
     }

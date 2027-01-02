@@ -19,6 +19,8 @@ mod api;
 mod book;
 mod cli;
 mod config;
+mod configuration;
+mod configuration_api;
 mod console;
 mod devices;
 mod devices_api;
@@ -66,9 +68,10 @@ use door::Door;
 use ingest::Trusted;
 use intake::Intake;
 use proto::wardeon::v1::{
-    AccessServiceServer, AgentServiceServer, DetectionServiceServer, DeviceServiceServer,
-    ExceptionServiceServer, HubServiceServer, InventoryServiceServer, NotificationServiceServer,
-    PackageServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
+    AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
+    DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
+    NotificationServiceServer, PackageServiceServer, UpdateServiceServer,
+    VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -206,6 +209,7 @@ fn run(
             .add_service(Guard::new(DeviceServiceServer(api.clone()), &access))
             .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))
             .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

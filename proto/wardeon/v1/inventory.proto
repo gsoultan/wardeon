@@ -35,6 +35,7 @@ enum InventoryPart {
   INVENTORY_PART_PORTS = 4;
   INVENTORY_PART_PROCESSES = 5;
   INVENTORY_PART_ACCOUNTS = 6;
+  INVENTORY_PART_SETTINGS = 7;
 }
 
 // One part of a host, as the agent sends it and the hub keeps it. Only what is
@@ -50,6 +51,7 @@ message Inventory {
   repeated Port ports = 6;
   repeated Process processes = 7;
   repeated LocalAccount accounts = 8;
+  repeated Setting settings = 9;
 }
 
 message System {
@@ -188,6 +190,22 @@ message Host {
   AgentState state = 3;
 }
 
+// How one thing is set up on a host, by a name of Wardeon's own. Whether that
+// is good the hub decides.
+message Setting {
+  // Such as "sshd.permitrootlogin" or "file.passwords.mode".
+  string name = 1;
+  string value = 2;
+  // Where it is from. Empty if it is in no file.
+  string file = 3;
+  // For whom it holds, if not for all: an account, or what a part of the
+  // file is about.
+  string only = 4;
+  // Whether it is there and the agent may not read it. Then there is no
+  // value.
+  bool unread = 5;
+}
+
 message ListHostsRequest {
   // How many to return: 1 to 500, and 100 when unset.
   uint32 limit = 1;
@@ -254,6 +272,7 @@ message InventoryItem {
   Port port = 3;
   Process process = 4;
   LocalAccount account = 5;
+  Setting setting = 6;
 }
 
 message RefreshHostRequest {

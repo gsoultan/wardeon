@@ -45,7 +45,8 @@ ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes
-ProtectKernelModules=yes
+# Not ProtectKernelModules, which hides which modules there are. Loading one
+# takes a right this has not, and a call that is refused below.
 ProtectKernelTunables=yes
 RemoveIPC=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

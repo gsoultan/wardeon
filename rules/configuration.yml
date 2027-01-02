@@ -1,0 +1,85 @@
+# How hosts are set up: what the hub tells when a check that a host passed
+# fails now, or something more is wrong in one that failed before. The first
+# time a host is looked at raises nothing; the console shows what it fails.
+title: A host lost a protection that matters
+id: 6d0a8f0c-31c4-4b38-9a52-6f6c8a0d9b17
+status: stable
+level: high
+description: >-
+  Somebody changed how this host is set up, and it fails a check of high or
+  critical severity since. The message says which setting it is and where it
+  stands. Attackers do this to get in again or to get more rights: a second
+  account with the rights of root, a key for everybody to add to, a file of
+  passwords that all can read. If nobody of yours did it, look at what else
+  happened on the host at that time.
+tags: [attack.defense-evasion, attack.persistence, attack.t1562, attack.t1098]
+falsepositives:
+  - An administrator changed it on purpose. Accept the risk in the console, and it raises no alert on this host again.
+logsource:
+  product: wardeon
+  service: configuration
+detection:
+  selection:
+    event.action: configuration-weakened
+    check.severity: [high, critical]
+  known:
+    check.accepted: 'yes'
+  condition: selection and not known
+wardeon:
+  group-by: [host.name, check.id]
+  tests:
+    attack:
+      - source: wardeon.configuration
+        message: 'web-1 fails the check "Only root has the rights of root". account.root-too is yes for backup in /etc/passwd'
+        fields: {event.action: configuration-weakened, check.id: account-root-too, check.severity: critical, check.accepted: 'no', check.setting: account.root-too, check.only: backup, file.path: /etc/passwd}
+      - source: wardeon.configuration
+        message: 'web-1 fails the check "Only root can read what is kept of passwords". file.passwords.mode is 0644 in /etc/shadow'
+        fields: {event.action: configuration-weakened, check.id: file-passwords, check.severity: high, check.accepted: 'no', check.setting: file.passwords.mode, file.path: /etc/shadow}
+    benign:
+      - source: wardeon.configuration
+        fields: {event.action: configuration-improved, check.id: account-root-too, check.severity: critical, check.accepted: 'no'}
+      - source: wardeon.configuration
+        fields: {event.action: configuration-weakened, check.id: file-passwords, check.severity: high, check.accepted: 'yes'}
+      - source: wardeon.configuration
+        fields: {event.action: configuration-weakened, check.id: ssh-passwords, check.severity: medium, check.accepted: 'no'}
+      - source: not-wardeon
+        fields: {event.action: configuration-weakened, check.id: account-root-too, check.severity: critical, check.accepted: 'no'}
+---
+title: A host is less protected than before
+id: 0f5b7d3e-8a8e-4c6f-9c1b-2a4f5e7d1c60
+status: stable
+level: medium
+description: >-
+  Somebody changed how this host is set up, and it fails a check of medium
+  severity since, such as that a firewall is on or that SSH takes no
+  passwords. The message says which setting it is and where it stands.
+tags: [attack.defense-evasion, attack.t1562]
+falsepositives:
+  - An administrator changed it on purpose. Accept the risk in the console, and it raises no alert on this host again.
+  - An update of the system brought another default.
+logsource:
+  product: wardeon
+  service: configuration
+detection:
+  selection:
+    event.action: configuration-weakened
+    check.severity: medium
+  known:
+    check.accepted: 'yes'
+  condition: selection and not known
+wardeon:
+  group-by: [host.name, check.id]
+  tests:
+    attack:
+      - source: wardeon.configuration
+        message: 'web-1 fails the check "A firewall is on". service.firewall is not there'
+        fields: {event.action: configuration-weakened, check.id: protection-firewall, check.severity: medium, check.accepted: 'no', check.setting: service.firewall}
+    benign:
+      - source: wardeon.configuration
+        fields: {event.action: configuration-weakened, check.id: kernel-messages, check.severity: low, check.accepted: 'no'}
+      - source: wardeon.configuration
+        fields: {event.action: configuration-weakened, check.id: protection-firewall, check.severity: medium, check.accepted: 'yes'}
+      - source: wardeon.configuration
+        fields: {event.action: configuration-improved, check.id: protection-firewall, check.severity: medium, check.accepted: 'no'}
+      - source: wardeon.configuration
+        fields: {event.action: configuration-weakened, check.id: account-root-too, check.severity: critical, check.accepted: 'no'}

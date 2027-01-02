@@ -39,6 +39,8 @@ const PACKAGES: u32 = 5;
 const PORTS: u32 = 6;
 const PROCESSES: u32 = 7;
 const ACCOUNTS: u32 = 8;
+#[cfg(unix)]
+const SETTINGS: u32 = 9;
 
 /// A part of the inventory, numbered as in `InventoryPart`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,9 +58,11 @@ pub enum Part {
     Processes,
     /// Who can sign in.
     Accounts,
+    /// How it is set up.
+    Settings,
 }
 
-const PARTS: usize = 6;
+const PARTS: usize = 7;
 
 impl Part {
     fn at(self) -> usize {
@@ -74,6 +78,7 @@ impl Part {
             Part::Ports => "open ports",
             Part::Processes => "processes",
             Part::Accounts => "accounts",
+            Part::Settings => "settings",
         }
     }
 }
@@ -90,7 +95,7 @@ pub struct Found {
 }
 
 /// What is looked at every time.
-const OFTEN: [Part; 3] = [Part::Accounts, Part::Packages, Part::Ports];
+const OFTEN: [Part; 4] = [Part::Accounts, Part::Packages, Part::Ports, Part::Settings];
 /// What only is when everything is.
 const SELDOM: [Part; 3] = [Part::System, Part::Network, Part::Processes];
 

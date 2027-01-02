@@ -64,7 +64,9 @@ fn open(dir: &Dir) -> Arc<Inventories> {
 /// each event what it says, and all of its fields.
 fn send(at: &Arc<Inventories>, part: InventoryPart, all: &Inventory) -> Vec<(String, String)> {
     let taking = at.begin("web-1", part).unwrap();
-    let (new, events) = taking.compare(&all.encode_to_vec(), NOW).unwrap();
+    let (new, events) = taking
+        .compare(&all.encode_to_vec(), &Configuration::built_in(at), NOW)
+        .unwrap();
     taking.keep(&new).unwrap();
     assert_eq!(events.sender(), "web-1");
     let mut event = Event::new(0, "", Limits::DEFAULT);
@@ -447,7 +449,10 @@ fn things_are_found_by_what_they_are_and_where() {
             ..Inventory::default()
         };
         let taking = at.begin(host, InventoryPart::Ports).unwrap();
-        let new = taking.compare(&all.encode_to_vec(), NOW).unwrap().0;
+        let new = taking
+            .compare(&all.encode_to_vec(), &Configuration::built_in(&at), NOW)
+            .unwrap()
+            .0;
         taking.keep(&new).unwrap();
     }
     let ports = |words: &[&str]| -> Vec<(String, u32)> {
@@ -530,7 +535,10 @@ fn files_of_hosts_that_are_none_are_deleted_at_the_start() {
     for name in ["web-1", "..", "gone"] {
         for part in [InventoryPart::System, InventoryPart::Packages] {
             let taking = at.begin(name, part).unwrap();
-            let new = taking.compare(b"", NOW).unwrap().0;
+            let new = taking
+                .compare(b"", &Configuration::built_in(&at), NOW)
+                .unwrap()
+                .0;
             taking.keep(&new).unwrap();
         }
     }

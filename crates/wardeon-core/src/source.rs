@@ -15,6 +15,8 @@ pub const INVENTORY: &str = "wardeon.inventory";
 /// What is known to be wrong with what is installed on a host, which the hub
 /// finds.
 pub const VULNERABILITY: &str = "wardeon.vulnerability";
+/// Whether a host is set up worse or better than before, which the hub finds.
+pub const CONFIGURATION: &str = "wardeon.configuration";
 /// A line a device sent over the network. What is in the line says which
 /// program wrote it.
 pub const SYSLOG: &str = "syslog";
@@ -48,6 +50,7 @@ mod tests {
             INTEGRITY,
             INVENTORY,
             VULNERABILITY,
+            CONFIGURATION,
             "Wardeon.HUB",
             "wardeon.",
         ] {

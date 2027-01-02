@@ -906,6 +906,37 @@ wardeon:
         message: 'gembit added an exception for good'
         fields: {event.action: exception-added, user.name: gembit}
 ---
+title: A risk of a host was accepted
+id: 4c8a1b52-7e0d-4f4b-8b36-5d3b0c9a7e21
+status: stable
+level: low
+description: >-
+  An administrator decided to live with a check that a host fails. It is left
+  out of the score of that host, and a change for the worse in it raises no
+  alert any more, so whoever takes over an account may begin with this. The
+  message says which check it is, for which host and why.
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: risk-accepted
+  condition: selection
+falsepositives:
+  - Somebody decided that a check does not matter on a host, and said why.
+wardeon:
+  group-by: [user.name]
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'gembit accepted a risk: that web-01 fails the check "A firewall is on". Reason: the gateway does this'
+        fields: {event.action: risk-accepted, user.name: gembit}
+    benign:
+      - source: wardeon.hub
+        message: 'gembit no longer accepts a risk: that web-01 fails the check "A firewall is on". Reason: the gateway does this'
+        fields: {event.action: accepted-risk-removed, user.name: gembit}
+---
 title: Alerts cannot be sent
 id: 0e3f1f0a-2b57-4c5d-8a55-7c1f0f6f2d93
 status: stable

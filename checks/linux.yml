@@ -1,0 +1,931 @@
+# How a Linux host should be set up, in the words of those who have to do it.
+# Each check is about settings that the agent tells by name; doc/checks.md has
+# them all and says how to write checks of your own. The controls are those of
+# NIST SP 800-53, revision 5.
+id: ssh-root-password
+title: Nobody signs in over SSH as root with a password
+area: SSH
+level: high
+controls: [AC-6, IA-2]
+why: >-
+  Every attacker knows the name root, so a password is all that is left to
+  guess, and whoever guesses it has the whole host.
+fix: >-
+  Set "PermitRootLogin no" in /etc/ssh/sshd_config, or "prohibit-password" if
+  programs need it with a key. Then reload the SSH server.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.permitrootlogin, unset: prohibit-password, is: [no, prohibit-password, without-password, forced-commands-only]}
+---
+id: ssh-empty-passwords
+title: SSH refuses accounts without a password
+area: SSH
+level: critical
+controls: [IA-5, CM-6]
+why: >-
+  With this on, anybody who can reach the host signs in to an account that has
+  no password.
+fix: >-
+  Remove "PermitEmptyPasswords yes" from the configuration of the SSH server
+  and reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.permitemptypasswords, unset: no, is: [no]}
+---
+id: ssh-passwords
+title: SSH takes keys and no passwords
+area: SSH
+level: medium
+controls: [IA-2, AC-17]
+why: >-
+  Passwords are guessed and reused. A key is neither, and without passwords
+  all the guessing that reaches a host from the internet is for nothing.
+fix: >-
+  Make sure everybody who needs it has a key that works. Then set
+  "PasswordAuthentication no" and "KbdInteractiveAuthentication no" and reload
+  the SSH server.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.passwordauthentication, unset: yes, is: [no]}
+  - {any: [{setting: sshd.kbdinteractiveauthentication, unset: yes, is: [no]}, {setting: sshd.usepam, unset: no, is: [no]}]}
+---
+id: ssh-trusted-hosts
+title: SSH does not let hosts vouch for their users
+area: SSH
+level: high
+controls: [IA-3, CM-6]
+why: >-
+  Whoever takes over one host that is trusted like this signs in to this one
+  without anything else.
+fix: >-
+  Remove "HostbasedAuthentication yes" and "IgnoreRhosts no" from the
+  configuration of the SSH server and reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.hostbasedauthentication, unset: no, is: [no]}
+  - {setting: sshd.ignorerhosts, unset: yes, is: [yes, shosts-only]}
+---
+id: ssh-environment
+title: SSH does not take settings for programs from users
+area: SSH
+level: medium
+controls: [CM-6, AC-3]
+why: >-
+  Somebody who may run only one command can use such settings to have it load
+  code of their own, and so run anything.
+fix: >-
+  Remove "PermitUserEnvironment" from the configuration of the SSH server and
+  reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.permituserenvironment, unset: no, is: [no]}
+---
+id: ssh-strict
+title: SSH refuses keys that others could have changed
+area: SSH
+level: medium
+controls: [AC-3, CM-6]
+why: >-
+  Without this the SSH server believes a list of keys that any account of the
+  host may write to.
+fix: >-
+  Remove "StrictModes no" from the configuration of the SSH server and reload
+  it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.strictmodes, unset: yes, is: [yes]}
+---
+id: ssh-weak-crypto
+title: SSH uses no outdated encryption
+area: SSH
+level: medium
+controls: [SC-8, SC-13]
+why: >-
+  These ciphers and ways to agree on a key are broken or close to it. Somebody
+  who can listen in may read or change what is sent.
+fix: >-
+  Remove the lines "Ciphers", "MACs" and "KexAlgorithms" from the
+  configuration of the SSH server, so that its own choice holds, or take the
+  outdated names out of them.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.ciphers, unset: the choice of the server, lacks: [3des, arcfour, blowfish, cast128, "-cbc"]}
+  - {setting: sshd.macs, unset: the choice of the server, lacks: [md5, "-96", ripemd160]}
+  - {setting: sshd.kexalgorithms, unset: the choice of the server, lacks: [group1-sha1, group14-sha1, group-exchange-sha1]}
+---
+id: ssh-tries
+title: SSH hangs up after a few wrong passwords
+area: SSH
+level: low
+controls: [AC-7]
+why: >-
+  Many tries on one connection make guessing faster and harder to see.
+fix: >-
+  Set "MaxAuthTries" to 6 or fewer in the configuration of the SSH server and
+  reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.maxauthtries, unset: 6, at-most: 6}
+---
+id: ssh-grace
+title: SSH does not wait for ever for somebody to sign in
+area: SSH
+level: low
+controls: [SC-5, AC-12]
+why: >-
+  Each connection that waits takes one of the places the server has. With no
+  end to it, a few hundred of them keep everybody out.
+fix: >-
+  Set "LoginGraceTime" to 2 minutes or less, and not to 0, in the
+  configuration of the SSH server and reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.logingracetime, unset: 120, at-most: 120, at-least: 1}
+---
+id: ssh-log
+title: SSH records who signs in
+area: SSH
+level: medium
+controls: [AU-2, AU-12]
+why: >-
+  Without these lines nobody sees that passwords are being guessed, and no
+  rule of Wardeon about SSH can work.
+fix: >-
+  Remove "LogLevel" from the configuration of the SSH server, or set it to
+  INFO or VERBOSE, and reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.loglevel, unset: INFO, is-not: [QUIET, FATAL, ERROR]}
+---
+id: ssh-x11
+title: SSH does not forward windows
+area: SSH
+level: low
+controls: [CM-7]
+why: >-
+  A server hardly ever needs it, and it gives whoever holds the server a way
+  to the screen and keyboard of those who connect to it.
+fix: >-
+  Set "X11Forwarding no" in the configuration of the SSH server and reload it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.x11forwarding, unset: no, is: [no]}
+---
+id: ssh-gateway
+title: Tunnels through SSH are open to this host only
+area: SSH
+level: low
+controls: [AC-4, CM-7]
+why: >-
+  With this on, somebody who signs in can open a way into the network behind
+  this host for everybody.
+fix: >-
+  Remove "GatewayPorts" from the configuration of the SSH server and reload
+  it.
+applies: [sshd.there]
+expect:
+  - {setting: sshd.gatewayports, unset: no, is: [no]}
+---
+id: ssh-configuration-file
+title: Only root can change how SSH works
+area: SSH
+level: high
+controls: [CM-5, AC-3]
+why: >-
+  Whoever can write to this file can let themselves in as anybody.
+fix: >-
+  Run "chown root: /etc/ssh/sshd_config" and "chmod 600 /etc/ssh/sshd_config".
+applies: [sshd.there, file.ssh.mode]
+expect:
+  - {setting: file.ssh.mode, mode: 644}
+  - {setting: file.ssh.owner, is: [root]}
+---
+id: ssh-host-keys
+title: Only root can read the keys of this host
+area: SSH
+level: high
+controls: [SC-12, AC-3]
+why: >-
+  With a copy of these keys somebody can pretend to be this host and take the
+  passwords of those who sign in.
+fix: >-
+  Run "chown root: /etc/ssh/ssh_host_*_key" and "chmod 600
+  /etc/ssh/ssh_host_*_key". If others could read them, make new keys.
+applies: [file.ssh-keys.mode]
+expect:
+  - {setting: file.ssh-keys.mode, mode: 640}
+  - {setting: file.ssh-keys.owner, is: [root]}
+  - {setting: file.ssh-keys.group, is: [root, ssh_keys]}
+---
+id: ssh-logins
+title: Nobody can add a key to the account of another
+area: SSH
+level: high
+controls: [AC-3, IA-5]
+why: >-
+  Whoever can write to the list of keys of an account can sign in to it.
+fix: >-
+  For each file and folder found, run "chmod go-w" on it, and "chown" it to
+  the account it belongs to.
+applies: [file.ssh-logins.mode]
+expect:
+  - {setting: file.ssh-logins.mode, mode: 755}
+  - {setting: file.ssh-logins.another-owner, absent: yes}
+---
+id: sudo-password
+title: Nobody becomes root without a password
+area: Administrator rights
+level: medium
+controls: [AC-6, IA-11]
+why: >-
+  Whoever gets hold of such an account, or only of a program that runs as it,
+  has the whole host.
+fix: >-
+  Remove "NOPASSWD" and "!authenticate" from /etc/sudoers and the files in
+  /etc/sudoers.d, or limit them to the few commands a program needs. Accept
+  the risk if sign-in to this account is by key only.
+applies: [sudo.there]
+expect:
+  - {setting: sudo.no-password, absent: yes}
+---
+id: sudo-files
+title: Only root decides who may become root
+area: Administrator rights
+level: high
+controls: [CM-5, AC-3]
+why: >-
+  Whoever can write to these files can make themselves root.
+fix: >-
+  Run "chown root:" and "chmod 440" on each file found.
+applies: [file.sudo.mode]
+expect:
+  - {setting: file.sudo.mode, mode: 644}
+  - {setting: file.sudo.owner, is: [root]}
+---
+id: su-limited
+title: Only some accounts can use su
+area: Administrator rights
+level: low
+controls: [AC-6]
+why: >-
+  With su everybody on the host can try the password of root, without being
+  one of those who administer it.
+fix: >-
+  Turn on the line with "pam_wheel.so" in /etc/pam.d/su and put those who may
+  in that group.
+applies: [pam.there]
+expect:
+  - {setting: su.limited, present: yes}
+---
+id: account-root-too
+title: Only root has the rights of root
+area: Accounts
+level: critical
+controls: [AC-2, AC-6]
+why: >-
+  Another account with the number 0 is root under another name. It is a
+  well-known way to come back after a break-in.
+fix: >-
+  Find out who made the account. Delete it, or give it a number of its own
+  with "usermod -u".
+applies: [linux.there]
+expect:
+  - {setting: account.root-too, absent: yes}
+---
+id: account-no-password
+title: Every account that can sign in has a password
+area: Accounts
+level: critical
+controls: [IA-5, AC-2]
+why: >-
+  Anybody signs in to an account that has none, and only has to know its name.
+fix: >-
+  Run "passwd -l" to lock each account found, or "passwd" to give it a
+  password.
+applies: [linux.there]
+expect:
+  - {setting: account.no-password, absent: yes}
+---
+id: account-password-for-all
+title: No password is where everybody can read it
+area: Accounts
+level: high
+controls: [IA-5]
+why: >-
+  Every account of the host can read /etc/passwd, and try passwords against
+  what is in it on a machine of its own.
+fix: >-
+  Run "pwconv", which moves the passwords to /etc/shadow, and have those found
+  choose a new one.
+applies: [linux.there]
+expect:
+  - {setting: account.password-for-all, absent: yes}
+---
+id: account-password-kept
+title: Passwords are kept in a way that is slow to guess
+area: Accounts
+level: medium
+controls: [IA-5, SC-13]
+why: >-
+  What is kept of a password in an old way such as MD5 or DES is guessed in
+  minutes by whoever gets a copy.
+fix: >-
+  Set "ENCRYPT_METHOD" in /etc/login.defs to YESCRYPT or SHA512. Then have
+  each account found change its password.
+applies: [linux.there]
+expect:
+  - {setting: account.password-kept, unset: none, is: [yescrypt, gost-yescrypt, scrypt, bcrypt, sha512, sha256, none]}
+---
+id: account-same-id
+title: No two accounts have the same number
+area: Accounts
+level: medium
+controls: [AC-2, IA-4]
+why: >-
+  To the system they are one account: each can read and change what belongs to
+  the other, and the logs name only one.
+fix: >-
+  Give one of them a number of its own with "usermod -u", and then its files.
+applies: [linux.there]
+expect:
+  - {setting: account.same-id, absent: yes}
+---
+id: account-homes
+title: Nobody can look into the home of another
+area: Accounts
+level: low
+controls: [AC-3]
+why: >-
+  Homes hold keys, tokens and histories of commands with passwords in them.
+fix: >-
+  Run "chmod 750" on each folder found.
+applies: [file.home.mode]
+expect:
+  - {setting: file.home.mode, mode: 750}
+---
+id: account-homes-owner
+title: Every home belongs to its account
+area: Accounts
+level: medium
+controls: [AC-3]
+why: >-
+  Whoever owns the home of another can change what that account runs when it
+  signs in.
+fix: >-
+  Run "chown" on each folder found, with the name of the account it belongs
+  to.
+applies: [file.home.mode]
+expect:
+  - {setting: file.home.another-owner, absent: yes}
+---
+id: password-quality
+title: A new password is checked before it is taken
+area: Passwords
+level: medium
+controls: [IA-5]
+why: >-
+  Without this, an account can have the password "123456", which is the first
+  one that is tried.
+fix: >-
+  Install "libpam-pwquality" on Debian and Ubuntu, or "libpwquality"
+  elsewhere.
+applies: [pam.there]
+expect:
+  - {setting: password.quality, present: yes}
+---
+id: password-length
+title: A new password has at least 12 characters
+area: Passwords
+level: medium
+controls: [IA-5]
+why: >-
+  Length is what makes a password slow to guess, more than signs and digits
+  do.
+fix: >-
+  Set "minlen = 12" in /etc/security/pwquality.conf.
+applies: [{setting: password.quality, is: [pam_pwquality, pam_cracklib]}]
+expect:
+  - {setting: password.quality.minlen, unset: 8, at-least: 12}
+---
+id: password-lockout
+title: Wrong passwords lock an account for a while
+area: Passwords
+level: medium
+controls: [AC-7]
+why: >-
+  Without this, somebody can try passwords for as long as they like.
+fix: >-
+  Turn on "pam_faillock": with "authselect enable-feature with-faillock" on
+  Red Hat and its relatives, or in /etc/pam.d/common-auth on Debian and
+  Ubuntu.
+applies: [pam.there]
+expect:
+  - {setting: login.lockout, present: yes}
+  - {setting: login.lockout.deny, unset: 3, at-most: 10, at-least: 1}
+---
+id: file-accounts
+title: Only root can change the list of accounts
+area: Files
+level: high
+controls: [AC-3, CM-5]
+why: >-
+  Whoever can write to these files can make an account with all rights.
+fix: >-
+  Run "chown root:root" and "chmod 644" on each file found.
+applies: [file.accounts.mode]
+expect:
+  - {setting: file.accounts.mode, mode: 644}
+  - {setting: file.accounts.owner, is: [root]}
+---
+id: file-passwords
+title: Only root can read what is kept of passwords
+area: Files
+level: high
+controls: [AC-3, IA-5]
+why: >-
+  Whoever can read these files can try passwords against them on a machine of
+  their own, as fast as it goes.
+fix: >-
+  Run "chown root:shadow" and "chmod 640" on each file found. Where there is
+  no group "shadow", use "root:root" and "chmod 000".
+applies: [file.passwords.mode]
+expect:
+  - {setting: file.passwords.mode, mode: 640}
+  - {setting: file.passwords.owner, is: [root]}
+  - {setting: file.passwords.group, is: [root, shadow]}
+---
+id: file-cron
+title: Only root decides what runs at set times
+area: Files
+level: high
+controls: [CM-5, AC-3]
+why: >-
+  What is in these files and folders runs as root, so whoever can write to
+  them is root.
+fix: >-
+  Run "chown root:root" and "chmod go-w" on each file and folder found.
+applies: [file.cron.mode]
+expect:
+  - {setting: file.cron.mode, mode: 755}
+  - {setting: file.cron.owner, is: [root]}
+---
+id: file-start
+title: Only root can change how the host starts
+area: Files
+level: medium
+controls: [CM-5, AC-3]
+why: >-
+  Whoever can write to this file decides what runs before anything else does.
+fix: >-
+  Run "chown root:root" and "chmod 600" on the file found.
+applies: [file.start.mode]
+expect:
+  - {setting: file.start.mode, mode: 755}
+  - {setting: file.start.owner, is: [root]}
+---
+id: file-trusted-hosts
+title: No file says which hosts are trusted without a password
+area: Files
+level: high
+controls: [IA-3, CM-7]
+why: >-
+  Files such as .rhosts let accounts of other hosts in without asking for
+  anything.
+fix: >-
+  Delete each file found.
+applies: [linux.there]
+expect:
+  - {setting: file.trusted-hosts.owner, absent: yes}
+---
+id: folder-shm
+title: No program gets more rights from /dev/shm
+area: Files
+level: low
+controls: [CM-7, AC-6]
+why: >-
+  Everybody can write to this folder. Without these options a program left
+  there can run with the rights of another account.
+fix: >-
+  Add the options "nosuid,nodev" to the line of /dev/shm in /etc/fstab, or to
+  its unit of systemd, and mount it again.
+applies: [mount.shm]
+expect:
+  - {setting: mount.shm, has: [nosuid, nodev]}
+---
+id: folder-tmp
+title: No program gets more rights from /tmp
+area: Files
+level: low
+controls: [CM-7, AC-6]
+why: >-
+  Everybody can write to this folder. Without these options a program left
+  there can run with the rights of another account.
+fix: >-
+  Add the options "nosuid,nodev" to the line of /tmp in /etc/fstab, or to its
+  unit of systemd, and mount it again.
+applies: [mount.tmp]
+expect:
+  - {setting: mount.tmp, has: [nosuid, nodev]}
+---
+id: folder-var-tmp
+title: No program gets more rights from /var/tmp
+area: Files
+level: low
+controls: [CM-7, AC-6]
+why: >-
+  Everybody can write to this folder. Without these options a program left
+  there can run with the rights of another account.
+fix: >-
+  Add the options "nosuid,nodev" to the line of /var/tmp in /etc/fstab, or to
+  its unit of systemd, and mount it again.
+applies: [mount.var-tmp]
+expect:
+  - {setting: mount.var-tmp, has: [nosuid, nodev]}
+---
+id: kernel-random-addresses
+title: Programs are at another place in memory each time
+area: Kernel
+level: high
+controls: [SI-16]
+why: >-
+  It makes most attacks on a flaw in a program fail, for they have to know
+  where things are.
+fix: >-
+  Put "kernel.randomize_va_space = 2" into a file in /etc/sysctl.d, and run
+  "sysctl --system".
+applies: [sysctl.kernel.randomize_va_space]
+expect:
+  - {setting: sysctl.kernel.randomize_va_space, unset: 2, is: [2]}
+---
+id: kernel-links
+title: Links in shared folders do not lead programs astray
+area: Kernel
+level: medium
+controls: [AC-3, SI-16]
+why: >-
+  A link in /tmp is an old way to have a program of root write to a file of
+  the attacker's choice.
+fix: >-
+  Put "fs.protected_symlinks = 1" and "fs.protected_hardlinks = 1" into a file
+  in /etc/sysctl.d, and run "sysctl --system".
+applies: [sysctl.fs.protected_symlinks]
+expect:
+  - {setting: sysctl.fs.protected_symlinks, unset: 1, is: [1]}
+  - {setting: sysctl.fs.protected_hardlinks, unset: 1, is: [1]}
+---
+id: kernel-shared-files
+title: Files in shared folders do not lead programs astray
+area: Kernel
+level: low
+controls: [AC-3, SI-16]
+why: >-
+  Somebody can wait in /tmp with a file that a program of another account then
+  writes its data to.
+fix: >-
+  Put "fs.protected_fifos = 1" and "fs.protected_regular = 1" into a file in
+  /etc/sysctl.d, and run "sysctl --system".
+applies: [sysctl.fs.protected_fifos]
+expect:
+  - {setting: sysctl.fs.protected_fifos, unset: 1, at-least: 1}
+  - {setting: sysctl.fs.protected_regular, unset: 1, at-least: 1}
+---
+id: kernel-core-dumps
+title: What a program of root held in memory is not left for others
+area: Kernel
+level: medium
+controls: [SC-4, AC-3]
+why: >-
+  When such a program crashes, all it had in memory may be written to a file:
+  keys and passwords too.
+fix: >-
+  Put "fs.suid_dumpable = 0" into a file in /etc/sysctl.d, and run "sysctl
+  --system".
+applies: [sysctl.fs.suid_dumpable]
+expect:
+  - {setting: sysctl.fs.suid_dumpable, is: [0, 2]}
+---
+id: kernel-messages
+title: Only root reads the messages of the kernel
+area: Kernel
+level: low
+controls: [SC-4, AC-3]
+why: >-
+  They tell an attacker where things are in memory, which the kernel else
+  keeps to itself.
+fix: >-
+  Put "kernel.dmesg_restrict = 1" into a file in /etc/sysctl.d, and run
+  "sysctl --system".
+applies: [sysctl.kernel.dmesg_restrict]
+expect:
+  - {setting: sysctl.kernel.dmesg_restrict, unset: 1, is: [1]}
+---
+id: kernel-addresses
+title: The kernel does not tell where things are in its memory
+area: Kernel
+level: low
+controls: [SC-4, SI-16]
+why: >-
+  That is what somebody needs to know to use a flaw in the kernel.
+fix: >-
+  Put "kernel.kptr_restrict = 1" into a file in /etc/sysctl.d, and run "sysctl
+  --system".
+applies: [sysctl.kernel.kptr_restrict]
+expect:
+  - {setting: sysctl.kernel.kptr_restrict, unset: 1, at-least: 1}
+---
+id: kernel-bpf
+title: Only root can load programs into the kernel
+area: Kernel
+level: medium
+controls: [CM-7, AC-6]
+why: >-
+  Many ways to become root in the last years were flaws in what checks these
+  programs.
+fix: >-
+  Put "kernel.unprivileged_bpf_disabled = 1" into a file in /etc/sysctl.d, and
+  run "sysctl --system".
+applies: [sysctl.kernel.unprivileged_bpf_disabled]
+expect:
+  - {setting: sysctl.kernel.unprivileged_bpf_disabled, unset: 1, at-least: 1}
+---
+id: kernel-ptrace
+title: A program cannot look into the others of its account
+area: Kernel
+level: low
+controls: [AC-6, SC-4]
+why: >-
+  Otherwise one program that was taken over reads the keys and passwords of
+  all the others.
+fix: >-
+  Put "kernel.yama.ptrace_scope = 1" into a file in /etc/sysctl.d, and run
+  "sysctl --system".
+applies: [sysctl.kernel.yama.ptrace_scope]
+expect:
+  - {setting: sysctl.kernel.yama.ptrace_scope, unset: 1, at-least: 1}
+---
+id: kernel-mitigations
+title: The protection against flaws of processors is on
+area: Kernel
+level: high
+controls: [SI-16, CM-6]
+why: >-
+  Without it a program can read what others, and on a virtual machine even its
+  neighbours, have in memory.
+fix: >-
+  Remove "mitigations=off" from the line that starts the kernel, in
+  /etc/default/grub, write the configuration of GRUB again and restart.
+applies: [linux.there]
+expect:
+  - {setting: kernel.mitigations, unset: auto, is-not: [off]}
+---
+id: kernel-secure-boot
+title: The host starts only what is signed
+area: Kernel
+level: low
+controls: [SI-7, CM-14]
+why: >-
+  Without it somebody who was root once can put something below the system
+  that no update and no check removes.
+fix: >-
+  Turn on Secure Boot in the settings of the machine's firmware.
+applies: [kernel.secure-boot]
+expect:
+  - {setting: kernel.secure-boot, is: [on]}
+---
+id: kernel-rare-parts
+title: Parts of the kernel that hardly anybody needs stay out
+area: Kernel
+level: low
+controls: [CM-7, SI-2]
+why: >-
+  These protocols and file systems get little attention and had flaws that
+  made anybody root. An account without rights can have them loaded.
+fix: >-
+  For each part found, put a line such as "install dccp /bin/false" into a
+  file in /etc/modprobe.d. Accept the risk for one that you use.
+applies: [linux.there]
+expect:
+  - {setting: module.cramfs, unset: blocked, is: [blocked]}
+  - {setting: module.dccp, unset: blocked, is: [blocked]}
+  - {setting: module.firewire-core, unset: blocked, is: [blocked]}
+  - {setting: module.rds, unset: blocked, is: [blocked]}
+  - {setting: module.sctp, unset: blocked, is: [blocked]}
+  - {setting: module.tipc, unset: blocked, is: [blocked]}
+---
+id: kernel-usb-storage
+title: Nobody carries data in or out on a USB stick
+area: Kernel
+level: low
+controls: [MP-7, CM-7]
+why: >-
+  A stick brings in programs and takes out data past every gateway. A server
+  needs none.
+fix: >-
+  Put the line "install usb-storage /bin/false" into a file in
+  /etc/modprobe.d.
+applies: [linux.there]
+expect:
+  - {setting: module.usb-storage, unset: blocked, is: [blocked]}
+---
+id: network-redirects
+title: Nobody else tells this host where to send its data
+area: Network
+level: medium
+controls: [SC-7, CM-7]
+why: >-
+  Somebody in the same network can send such a message and have the traffic
+  pass through a machine of their own.
+fix: >-
+  Set each setting found to 0 in a file in /etc/sysctl.d, and run "sysctl
+  --system".
+applies: [sysctl.net.ipv4.conf.all.accept_redirects]
+expect:
+  - {setting: sysctl.net.ipv4.conf.all.accept_redirects, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv4.conf.default.accept_redirects, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv6.conf.all.accept_redirects, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv6.conf.default.accept_redirects, unset: 0, is: [0]}
+---
+id: network-source-routes
+title: A packet does not choose its own way
+area: Network
+level: medium
+controls: [SC-7, CM-7]
+why: >-
+  With this on, somebody reaches places behind this host that they could not
+  reach otherwise.
+fix: >-
+  Set each setting found to 0 in a file in /etc/sysctl.d, and run "sysctl
+  --system".
+applies: [sysctl.net.ipv4.conf.all.accept_source_route]
+expect:
+  - {setting: sysctl.net.ipv4.conf.all.accept_source_route, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv4.conf.default.accept_source_route, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv6.conf.all.accept_source_route, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv6.conf.default.accept_source_route, unset: 0, is: [0]}
+---
+id: network-send-redirects
+title: This host does not tell others where to send their data
+area: Network
+level: low
+controls: [SC-7, CM-7]
+why: >-
+  Only a router does that. From a host that was taken over it leads the
+  traffic of others astray.
+fix: >-
+  Put "net.ipv4.conf.all.send_redirects = 0" and
+  "net.ipv4.conf.default.send_redirects = 0" into a file in /etc/sysctl.d, and
+  run "sysctl --system".
+applies: [sysctl.net.ipv4.conf.all.send_redirects]
+expect:
+  - {setting: sysctl.net.ipv4.conf.all.send_redirects, unset: 0, is: [0]}
+  - {setting: sysctl.net.ipv4.conf.default.send_redirects, unset: 0, is: [0]}
+---
+id: network-forged-addresses
+title: Packets that cannot be from where they say are dropped
+area: Network
+level: low
+controls: [SC-7]
+why: >-
+  Somebody can otherwise send packets with an address of your own network from
+  outside it.
+fix: >-
+  Put "net.ipv4.conf.all.rp_filter = 1" into a file in /etc/sysctl.d, and run
+  "sysctl --system". Use 2 where packets come in one way and leave another.
+applies: [sysctl.net.ipv4.conf.all.rp_filter]
+expect:
+  - {any: [{setting: sysctl.net.ipv4.conf.all.rp_filter, at-least: 1}, {setting: sysctl.net.ipv4.conf.default.rp_filter, at-least: 1}]}
+---
+id: network-syn-flood
+title: A flood of half-open connections does not keep others out
+area: Network
+level: medium
+controls: [SC-5]
+why: >-
+  Without it, a small machine can keep everybody from connecting to this host.
+fix: >-
+  Put "net.ipv4.tcp_syncookies = 1" into a file in /etc/sysctl.d, and run
+  "sysctl --system".
+applies: [sysctl.net.ipv4.tcp_syncookies]
+expect:
+  - {setting: sysctl.net.ipv4.tcp_syncookies, unset: 1, at-least: 1}
+---
+id: network-broadcasts
+title: This host does not answer to everybody at once
+area: Network
+level: low
+controls: [SC-5]
+why: >-
+  An answer to a whole network can be turned on somebody else, who then gets
+  all of them.
+fix: >-
+  Put "net.ipv4.icmp_echo_ignore_broadcasts = 1" into a file in /etc/sysctl.d,
+  and run "sysctl --system".
+applies: [sysctl.net.ipv4.icmp_echo_ignore_broadcasts]
+expect:
+  - {setting: sysctl.net.ipv4.icmp_echo_ignore_broadcasts, unset: 1, is: [1]}
+---
+id: protection-firewall
+title: A firewall is on
+area: Protection
+level: medium
+controls: [SC-7]
+why: >-
+  Everything that listens on this host, now or after the next installation,
+  can be reached by all who reach the host.
+fix: >-
+  Turn on "ufw" on Ubuntu and Debian, or "firewalld" elsewhere, and allow what
+  others need: SSH first. Accept the risk if a firewall before this host does
+  this.
+applies: [systemd.there]
+expect:
+  - {setting: service.firewall, present: yes}
+---
+id: protection-updates
+title: Security updates are installed by themselves
+area: Protection
+level: medium
+controls: [SI-2]
+why: >-
+  Attackers use a flaw within days of its update. A host that waits for
+  somebody is open until then.
+fix: >-
+  Install and turn on "unattended-upgrades" on Debian and Ubuntu, or
+  "dnf-automatic" with "dnf-automatic-install.timer" on Red Hat and its
+  relatives.
+applies: [systemd.there]
+expect:
+  - {setting: service.updates, present: yes}
+---
+id: protection-confinement
+title: Programs are held to what they are for
+area: Protection
+level: medium
+controls: [AC-3, AC-6]
+why: >-
+  SELinux and AppArmor keep a web server that was taken over from reading what
+  is none of its business.
+fix: >-
+  Set SELinux to "enforcing" in /etc/selinux/config, or install and turn on
+  AppArmor. Then restart.
+applies: [systemd.there]
+expect:
+  - {setting: service.confinement, present: yes, is: [selinux, apparmor]}
+---
+id: protection-clock
+title: The clock is kept right
+area: Protection
+level: low
+controls: [AU-8, SC-45]
+why: >-
+  With a wrong clock nobody can tell which of two events was first, and
+  certificates and second factors stop working.
+fix: >-
+  Turn on "systemd-timesyncd" or "chrony". Accept the risk if the machine this
+  one runs on keeps the clock.
+applies: [systemd.there]
+expect:
+  - {setting: service.clock, present: yes}
+---
+id: protection-logs
+title: Logs outlive a restart
+area: Protection
+level: medium
+controls: [AU-9, AU-11]
+why: >-
+  Otherwise whoever breaks in only has to restart the host for what they did
+  to be gone.
+fix: >-
+  Install "rsyslog", or make the folder /var/log/journal and run "systemctl
+  restart systemd-journald".
+applies: [systemd.there]
+expect:
+  - {setting: service.logs, present: yes}
+---
+id: protection-audit
+title: What programs do is recorded
+area: Protection
+level: low
+controls: [AU-2, AU-12]
+why: >-
+  Without the audit service nobody can tell later which program changed a file
+  or ran a command.
+fix: >-
+  Install "auditd" on Debian and Ubuntu, or "audit" elsewhere, and turn on its
+  service.
+applies: [systemd.there]
+expect:
+  - {setting: service.audit, present: yes}
+---
+id: protection-open-servers
+title: No server here sends passwords for all to read
+area: Protection
+level: high
+controls: [CM-7, SC-8]
+why: >-
+  Telnet, rsh, TFTP, finger and NIS are from a time when everybody in a
+  network was trusted. Whoever listens in gets what is sent.
+fix: >-
+  Remove the package of each server found, and use SSH instead.
+applies: [linux.there]
+expect:
+  - {setting: server.open, absent: yes}

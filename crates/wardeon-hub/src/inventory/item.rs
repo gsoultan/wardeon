@@ -14,7 +14,8 @@ use kinetio_http::protobuf::{DecodeError, Message, Reader, WireType};
 
 use crate::alerts::cut;
 use crate::proto::wardeon::v1::{
-    Inventory, InventoryItem, InventoryPart, LocalAccount, Network, Package, Port, Process, System,
+    Inventory, InventoryItem, InventoryPart, LocalAccount, Network, Package, Port, Process,
+    Setting, System,
 };
 
 /// The most bytes of what is no list: a system and a network.
@@ -207,6 +208,44 @@ impl Item for LocalAccount {
     }
 }
 
+impl Item for Setting {
+    const TAG: u32 = 9;
+    const MOST: usize = 2_000;
+    const WHAT: &'static str = "settings";
+
+    fn clean(&mut self) {
+        for text in [
+            &mut self.name,
+            &mut self.value,
+            &mut self.file,
+            &mut self.only,
+        ] {
+            tidy(text, 2 * MAX_TEXT);
+        }
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        (&self.name, &self.file, &self.only, &self.value).cmp(&(
+            &other.name,
+            &other.file,
+            &other.only,
+            &other.value,
+        ))
+    }
+
+    fn has(&self, word: &str) -> bool {
+        let all = [&self.name, &self.value, &self.file, &self.only];
+        all.iter().any(|t| within(t, word))
+    }
+
+    fn on(self, host: &str) -> InventoryItem {
+        InventoryItem {
+            setting: Some(self),
+            ..of(host)
+        }
+    }
+}
+
 fn of(host: &str) -> InventoryItem {
     InventoryItem {
         host: host.to_owned(),
@@ -336,6 +375,7 @@ pub fn take(part: InventoryPart, bytes: &[u8]) -> Result<Inventory, String> {
         InventoryPart::Ports => (all.ports, all.left_out) = list(bytes)?,
         InventoryPart::Processes => (all.processes, all.left_out) = list(bytes)?,
         InventoryPart::Accounts => (all.accounts, all.left_out) = list(bytes)?,
+        InventoryPart::Settings => (all.settings, all.left_out) = list(bytes)?,
         InventoryPart::Unspecified => return Err("say which part of the inventory it is".into()),
     }
     Ok(all)

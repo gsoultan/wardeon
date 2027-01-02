@@ -15,6 +15,7 @@ import { TextLink } from '../components/TextLink'
 import { AgentState } from '../gen/wardeon/v1/access_pb'
 import type { GetHostResponse, Host, Network, System } from '../gen/wardeon/v1/inventory_pb'
 import { STATE } from '../lib/agents'
+import { checkedQuery, standing as setUp } from '../lib/configuration'
 import { ago, bytes, count, time } from '../lib/format'
 import { call, inventory } from '../lib/hub'
 import { changesOn, choice, LIST_NAMES, LISTS, machine, MAX_FILTER, notable, size, type List } from '../lib/inventory'
@@ -77,6 +78,7 @@ function Head({ host: h }: { host: Host }) {
         {works && h.state !== AgentState.SILENT && <Button variant="default" leftSection={<IconRefresh size={16} aria-hidden />} loading={again.isPending} onClick={() => again.mutate()}>Look again</Button>}
         <TextLink to="/search" search={{ q: changesOn(h.name) }} size="sm">What changed on it</TextLink>
         <Weak host={h.name} />
+        <SetUp host={h.name} />
       </Group>
     </Stack>
   )
@@ -92,6 +94,16 @@ function Weak({ host: name }: { host: string }) {
   if (host.isError) return <Text size="sm" c="red">Its vulnerabilities could not be counted</Text>
   if (h === undefined) return null
   return h.total === 0 ? <Text size="sm" c="dimmed">{standing(h)}</Text> : <TextLink to="/vulnerabilities" search={{ host: name }} size="sm">{standing(h)}</TextLink>
+}
+
+/** How it does in the checks of how it is set up. Nothing if its agent does not tell. */
+function SetUp({ host: name }: { host: string }) {
+  const host = useQuery(checkedQuery(name))
+  const h = host.data?.hosts[0]
+
+  if (host.isError) return <Text size="sm" c="red">Its checks could not be counted</Text>
+  if (h === undefined || h.toldUnixNanos === 0n) return null
+  return h.failed === 0 ? <Text size="sm" c="dimmed">{setUp(h)}</Text> : <TextLink to="/configuration" search={{ host: name }} size="sm">{setUp(h)}</TextLink>
 }
 
 /** A card of what is known, by name. */
