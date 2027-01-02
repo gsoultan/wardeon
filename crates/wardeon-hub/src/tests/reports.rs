@@ -245,7 +245,8 @@ fn one_that_cannot_be_sent_says_why_and_goes_once_it_can() {
         let text = g.text("text");
         assert!(text.starts_with("<b>Every day</b>\nSign-ins, "), "{text}");
     }
-    let s = hub.report_until(|r| r.retry_unix_nanos == 0);
+    // While it is tried the time for that is gone and the problem is not.
+    let s = hub.report_until(|r| r.retry_unix_nanos == 0 && r.problem.is_empty());
     assert_eq!((&*s.problem, s.retry_unix_nanos), ("", 0));
 }
 
