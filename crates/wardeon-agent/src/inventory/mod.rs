@@ -114,6 +114,9 @@ const SELDOM: [Part; 3] = [Part::System, Part::Network, Part::Processes];
 #[derive(Debug)]
 pub struct Look {
     host: Host,
+    /// Whether the files of this host are watched, which is told beside how it
+    /// is set up.
+    integrity: bool,
     body: Body,
     /// What stands for what the hub has of each part.
     has: [Option<u64>; PARTS],
@@ -122,11 +125,12 @@ pub struct Look {
 }
 
 impl Look {
-    /// At `host`.
+    /// At `host`, whose files are watched if `integrity` says so.
     #[must_use]
-    pub fn new(host: Host) -> Look {
+    pub fn new(host: Host, integrity: bool) -> Look {
         Look {
             host,
+            integrity,
             body: Body::default(),
             has: [None; PARTS],
             failing: [false; PARTS],
@@ -149,6 +153,14 @@ impl Look {
     fn one(&mut self, part: Part, all: bool, each: &mut impl FnMut(Found)) {
         let again = all || !self.knows(part);
         self.body.clear();
+        if part == Part::Settings {
+            let setting = setting::Setting {
+                name: "wardeon.integrity",
+                value: if self.integrity { b"on" } else { b"off" },
+                ..setting::Setting::default()
+            };
+            setting.tell(&mut self.body);
+        }
         let read = self.host.write(part, again, &mut self.body);
         if self.works(part, read.as_ref().err()) && read.is_ok_and(|wrote| wrote) {
             self.found(part, each);

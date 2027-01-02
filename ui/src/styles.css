@@ -70,12 +70,23 @@ body {
     height: auto;
   }
 
-  /* Paper does not scroll. */
-  .mantine-Card-root [class*='ScrollArea'],
-  .mantine-Card-root [class*='scrollContainer'] {
+  /* Paper does not scroll. A height of 100% would stay what it was before rows
+     moved to the next page, and what follows would be printed over them. */
+  .mantine-AppShell-main [class*='ScrollArea'],
+  .mantine-AppShell-main [class*='scrollContainer'] {
     min-width: 0 !important;
+    height: auto !important;
     max-height: none !important;
     overflow: visible !important;
+  }
+
+  /* No row is cut, and no heading stands alone. */
+  .mantine-Table-tr {
+    break-inside: avoid;
+  }
+
+  .mantine-Title-root {
+    break-after: avoid;
   }
 
   .mantine-Card-root {

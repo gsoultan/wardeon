@@ -1,0 +1,16 @@
+# What the agent itself does on a host, whatever system that is.
+id: protection-files-watched
+title: Changes of files that matter are seen
+area: Protection
+level: medium
+controls: [SI-7, CM-5]
+why: >-
+  Who gets into a host changes its files: a program that is not what it was, an
+  account, something that starts by itself. Nobody sees it where the agent does
+  not look.
+fix: >-
+  Remove WARDEON_AGENT_INTEGRITY=off from the settings of the agent and start it
+  again.
+applies: [wardeon.integrity]
+expect:
+  - {setting: wardeon.integrity, is: ["on"]}

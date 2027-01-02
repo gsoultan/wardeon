@@ -11,7 +11,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Severity } from '../components/Severity'
 import { TextLink } from '../components/TextLink'
 import { CheckState, type Check, type CheckedHost } from '../gen/wardeon/v1/configuration_pb'
-import { asked, changesOn, checkedQuery, CONFIGURATION, failing, lines, others, RESULT, score, standing, type CheckChoice, type Only } from '../lib/configuration'
+import { asked, changesOn, checkedQuery, CONFIGURATION, failing, lines, others, RESULT, score, standing, UNTOLD, type CheckChoice, type Only } from '../lib/configuration'
 import { ago, count, time } from '../lib/format'
 import { call, configuration } from '../lib/hub'
 import { MAX_FILTER } from '../lib/inventory'
@@ -20,8 +20,6 @@ import { useTyped } from '../lib/useTyped'
 const LIMIT = 100
 /** At most this many pages are held and drawn. */
 const MAX_PAGES = 20
-
-const UNTOLD = 'An agent tells how its host is set up within two minutes of its start, unless it is an older version or WARDEON_AGENT_INVENTORY is off there.'
 
 const SHOW = [
   { value: 'all', label: 'Checks' },

@@ -1,0 +1,95 @@
+id: nis-2
+name: NIS 2
+about: >-
+  Companies that matter to the European Union, such as energy, transport,
+  health and digital services. The numbers are those of Directive (EU)
+  2022/2555.
+source: https://eur-lex.europa.eu/eli/dir/2022/2555/oj
+requirements:
+  - id: "21(2)(a)"
+    title: The risks are known
+    area: Measures
+    proofs: [compared, inventory]
+    yours: The policy, and that the management agreed to it.
+  - id: "21(2)(b)"
+    title: Incidents are handled
+    area: Measures
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [heard, handled]
+  - id: "21(2)(e)"
+    title: Vulnerabilities are found and closed
+    area: Measures
+    checks: [protection-updates, windows-updates]
+    proofs: [compared, patched]
+  - id: "21(2)(f)"
+    title: It is judged whether the measures work
+    area: Measures
+    checks:
+      - protection-files-watched
+      - protection-logs
+      - protection-audit
+      - ssh-log
+      - windows-powershell-recorded
+      - windows-commands-recorded
+    yours: When that was last done, and what came of it.
+  - id: "21(2)(g)"
+    title: The basics are done
+    area: Measures
+    checks:
+      - password-quality
+      - password-length
+      - windows-password-length
+      - password-lockout
+      - ssh-tries
+      - windows-password-lockout
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+      - protection-firewall
+      - windows-firewall
+      - windows-firewall-blocks
+    yours: Training of people.
+  - id: "21(2)(h)"
+    title: Encryption is used where it should be
+    area: Measures
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs
+    yours: Encryption of disks and databases.
+  - id: "21(2)(i)"
+    title: Access is limited, and it is known what there is
+    area: Measures
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+      - account-same-id
+      - account-root-too
+      - windows-account-guest
+    watches: [T1136, T1098]
+    proofs: [inventory]
+  - id: "23(4)"
+    title: A serious incident is told within 24 hours, and more within 72
+    area: Telling
+    proofs: [told, handled]
+    yours: Who tells the authority, and how.

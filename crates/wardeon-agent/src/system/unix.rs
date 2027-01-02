@@ -149,11 +149,13 @@ pub fn read_logs(_: &Arc<Shared>, _: &Config, _: &mut State) -> io::Result<()> {
 pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
     let (ask, asked) = mpsc::channel(1);
     let (channel, name) = (channel.clone(), config.name.clone());
+    let watched = config.integrity.is_some();
     config.inventory.then(|| {
         drop(kinetio::spawn(inventory::run(
             channel,
             name,
             Host::new("/".as_ref()),
+            watched,
             asked,
         )));
         ask

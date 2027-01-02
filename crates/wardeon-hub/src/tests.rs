@@ -30,6 +30,7 @@ use ports::free_address;
 use wardeon_update::testing::Signer;
 
 mod actions;
+mod compliance;
 mod configuration;
 mod countries;
 mod dashboards;

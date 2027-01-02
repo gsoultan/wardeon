@@ -1,0 +1,125 @@
+id: soc-2
+name: SOC 2
+about: >-
+  Whoever does something for other companies and has to show them that it is
+  secure. The numbers are those of the Trust Services Criteria.
+source: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+requirements:
+  - id: "CC6.1"
+    title: Only those get at systems and data who may
+    area: Access
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+      - password-quality
+      - password-length
+      - windows-password-length
+      - password-lockout
+      - ssh-tries
+      - windows-password-lockout
+    watches: [T1110]
+  - id: "CC6.2"
+    title: Accounts are given to known people, and taken back
+    area: Access
+    checks: [account-same-id, account-root-too, windows-account-guest]
+    watches: [T1136]
+    yours: Who agreed to each account, and that those who left have none.
+  - id: "CC6.3"
+    title: Rights follow from what somebody does
+    area: Access
+    checks:
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+    watches: [T1098]
+  - id: "CC6.6"
+    title: Systems are protected from outside
+    area: Access
+    checks:
+      - protection-firewall
+      - windows-firewall
+      - windows-firewall-blocks
+      - ssh-weak-crypto
+      - windows-rdp-tls
+      - windows-rdp-sign-in-first
+      - windows-winrm
+    watches: [T1190, T1595]
+  - id: "CC6.7"
+    title: Data is protected when it is sent or carried
+    area: Access
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs
+      - kernel-usb-storage
+      - windows-autorun
+  - id: "CC6.8"
+    title: Software nobody wants is kept out and found
+    area: Access
+    checks:
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+      - protection-files-watched
+    watches: [T1204, T1105]
+  - id: "CC7.1"
+    title: Weaker settings and new vulnerabilities are found
+    area: Running systems
+    checks: [protection-files-watched]
+    watches: [T1685]
+    proofs: [compared]
+  - id: "CC7.2"
+    title: Systems are watched for what is out of the ordinary
+    area: Running systems
+    checks:
+      - protection-logs
+      - protection-audit
+      - ssh-log
+      - windows-powershell-recorded
+      - windows-commands-recorded
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [heard]
+  - id: "CC7.3"
+    title: It is judged whether an event is an incident
+    area: Running systems
+    proofs: [handled]
+  - id: "CC7.4"
+    title: Incidents are answered
+    area: Running systems
+    proofs: [told, handled]
+    yours: The plan for an incident.
+  - id: "CC8.1"
+    title: Changes are made on purpose, and updates installed
+    area: Changes
+    checks: [protection-updates, windows-updates]
+    proofs: [patched]
+    yours: Who agreed to a change and tested it.

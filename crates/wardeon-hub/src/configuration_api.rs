@@ -41,7 +41,7 @@ fn result(r: configuration::Result) -> CheckResult {
     }
 }
 
-fn severity(s: wardeon_core::Severity) -> Severity {
+pub(crate) fn severity(s: wardeon_core::Severity) -> Severity {
     match s {
         wardeon_core::Severity::Info => Severity::Info,
         wardeon_core::Severity::Low => Severity::Low,

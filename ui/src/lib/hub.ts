@@ -8,6 +8,7 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { AccessService, AgentService } from '../gen/wardeon/v1/access_pb'
+import { ComplianceService } from '../gen/wardeon/v1/compliance_pb'
 import { ConfigurationService } from '../gen/wardeon/v1/configuration_pb'
 import { DashboardService } from '../gen/wardeon/v1/dashboard_pb'
 import { DetectionService } from '../gen/wardeon/v1/detection_pb'
@@ -42,6 +43,7 @@ const transport = createConnectTransport({
 export const access = createClient(AccessService, transport)
 export const agents = createClient(AgentService, transport)
 export const hub = createClient(HubService, transport)
+export const compliance = createClient(ComplianceService, transport)
 export const configuration = createClient(ConfigurationService, transport)
 export const dashboards = createClient(DashboardService, transport)
 export const detection = createClient(DetectionService, transport)

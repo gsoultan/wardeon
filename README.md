@@ -292,7 +292,7 @@ read and change the files that matter, what the kernel and the network let
 through, and whether there is a firewall, updates and a log. 44 are about Windows:
 SMB, NTLM and Remote Desktop, what keeps passwords in memory, UAC, services,
 printing, domain controllers, and whether the firewall, Defender, updates and
-recording are on. Each check says why it matters, what to do, and which controls of NIST SP 800-53 it is part of. Those that
+recording are on. One is about the agent: whether it watches files. Each check says why it matters, what to do, and which controls of NIST SP 800-53 it is part of. Those that
 fail come first, the worst before the others.
 
 Agents tell the settings and the hub judges them, so a new check holds at once for
@@ -309,6 +309,23 @@ To write checks of your own, or to change one of these, put them into the folder
 `WARDEON_HUB_CHECKS` names. [doc/checks.md](doc/checks.md) says how, and names every
 setting that agents tell.
 [ADR 0023](doc/adr/0023-the-hub-judges-settings-that-agents-tell.md) says how it works.
+
+## Compliance
+
+The Compliance page holds what the hub knows against PCI DSS, HIPAA, GDPR, NIST SP
+800-53, ISO 27001, SOC 2, CIS Controls and NIS 2: how hosts are set up, whether rules run
+that look for what is asked for, whether somebody is told of alerts and takes them up,
+and how long events are kept. Each requirement fails, holds or is not known, and the
+page says why, and what people have to show themselves. Filter it by the name of the
+hosts that a framework is about, and print it or save it as a PDF.
+
+It lists only what Wardeon can see something of. Each framework asks for more, so nobody
+complies because everything on the page holds.
+
+To write a framework of your own, or to change one of these, put it into the folder that
+`WARDEON_HUB_COMPLIANCE` names. [doc/compliance.md](doc/compliance.md) says how.
+[ADR 0034](doc/adr/0034-a-standard-is-held-against-what-the-hub-knows.md) says why it
+works this way.
 
 ## Vulnerabilities
 
@@ -624,6 +641,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_KEEP_DAYS` | `90` | How long events are kept |
 | `WARDEON_HUB_RULES` | none | A folder with Sigma rules of your own, read at the start and when you ask for it in the console. One with the id of a built-in rule takes its place |
 | `WARDEON_HUB_CHECKS` | none | A folder with checks of your own of how hosts are set up. One with the id of a built-in check takes its place |
+| `WARDEON_HUB_COMPLIANCE` | none | A folder with frameworks of your own for the Compliance page. One with the id of a built-in framework takes its place |
 | `WARDEON_HUB_WORKERS` | `1` | Threads that answer requests |
 | `WARDEON_HUB_CONNECTIONS` | `500` | The most connections open at once. About twice as many agents fit, since each needs one for half of the time |
 | `WARDEON_HUB_CONNECTIONS_EACH` | `100` | The most of them from one address, other than from the hub's own host |

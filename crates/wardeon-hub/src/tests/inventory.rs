@@ -263,7 +263,7 @@ fn the_agent_tells_the_hub_what_this_host_is() {
             let key = format!("Bearer {}", key("web-01"));
             let channel = channel.with_metadata("authorization", &key).unwrap();
             let host = Host::new("/".as_ref());
-            let run = wardeon_agent::inventory::run(channel, "web-01".into(), host, asked);
+            let run = wardeon_agent::inventory::run(channel, "web-01".into(), host, true, asked);
             run.await;
         });
     });

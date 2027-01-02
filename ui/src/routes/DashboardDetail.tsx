@@ -10,17 +10,17 @@ import { notifications } from '@mantine/notifications'
 import { IconCopy, IconPencil, IconPrinter, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useState } from 'react'
 import { PanelView } from '../components/PanelView'
 import { TextLink } from '../components/TextLink'
 import { Look, type Dashboard, type Panel } from '../gen/wardeon/v1/dashboard_pb'
 import { afresh, DASHBOARDS } from '../lib/dashboards'
-import { ago, time } from '../lib/format'
+import { ago, LAST, time } from '../lib/format'
 import { call, dashboards } from '../lib/hub'
+import { usePaper } from '../lib/usePaper'
 import { mayWork } from '../lib/work'
 import { sessionQuery } from '../queryClient'
-import { useUi, type TimeRange } from '../store/ui'
+import { useUi } from '../store/ui'
 
 export default function DashboardDetail() {
   const { id } = useParams({ from: '/dashboards/$id' })
@@ -48,9 +48,6 @@ export default function DashboardDetail() {
   )
 }
 
-/** The time range in words. */
-const LAST: Record<TimeRange, string> = { '1h': 'The last hour', '24h': 'The last 24 hours', '7d': 'The last 7 days', '30d': 'The last 30 days' }
-
 /** How much of the page a panel takes. */
 function wide(p: Panel) {
   if (p.wide) return 12
@@ -62,36 +59,9 @@ function isCount({ queryKey: [of, what] }: { queryKey: readonly unknown[] }) {
   return of === DASHBOARDS[0] && (what === 'count' || what === 'events')
 }
 
-/** Paper is white, so the console is as light while it is printed. Gives since when what is printed is known. */
-function usePaper(): Date | null {
-  const [at, setAt] = useState<Date | null>(null)
-  const client = useQueryClient()
-  useEffect(() => {
-    const page = document.documentElement
-    const name = 'data-mantine-color-scheme'
-    const before = page.getAttribute(name) ?? 'dark'
-    const light = () => {
-      page.setAttribute(name, 'light')
-      // The browser draws the page as soon as this returns.
-      const counted = client.getQueryCache().findAll({ type: 'active', predicate: isCount }).map((q) => q.state.dataUpdatedAt).filter((t) => t > 0)
-      flushSync(() => setAt(new Date(Math.min(Date.now(), ...counted))))
-    }
-    const back = () => page.setAttribute(name, before)
-    window.addEventListener('beforeprint', light)
-    window.addEventListener('afterprint', back)
-    return () => {
-      window.removeEventListener('beforeprint', light)
-      window.removeEventListener('afterprint', back)
-      back()
-    }
-  }, [client])
-
-  return at
-}
-
 function Details({ dashboard: d }: { dashboard: Dashboard }) {
   const range = useUi((s) => s.timeRange)
-  const counted = usePaper()
+  const counted = usePaper(isCount)
   const isCounting = useIsFetching({ predicate: isCount }) > 0
 
   return (

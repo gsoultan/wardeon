@@ -15,6 +15,9 @@ import { textOf } from './inventory'
 /** What the hub knows of how hosts are set up is under this key. */
 export const CONFIGURATION = ['configuration'] as const
 
+/** Why nothing is known of a host. */
+export const UNTOLD = 'An agent tells how its host is set up within two minutes of its start, unless it is an older version or WARDEON_AGENT_INVENTORY is off there.'
+
 /** How one host does. */
 export const checkedQuery = (name: string) => queryOptions({
   queryKey: [...CONFIGURATION, 'host', name],

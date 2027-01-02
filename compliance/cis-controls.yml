@@ -1,0 +1,178 @@
+id: cis-controls
+name: CIS Controls v8.1
+about: >-
+  Whoever wants a short list of what helps most against attacks, in the order
+  to do it.
+source: https://www.cisecurity.org/controls/v8-1
+requirements:
+  - id: "1.1"
+    title: There is a list of all systems
+    area: What there is
+    proofs: [inventory]
+  - id: "2.1"
+    title: There is a list of all software
+    area: What there is
+    proofs: [inventory]
+  - id: "3.3"
+    title: Only those get at data who may
+    area: Data
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+  - id: "3.10"
+    title: Data is encrypted on its way
+    area: Data
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs
+  - id: "4.1"
+    title: Systems are set up securely
+    area: Settings
+    checks:
+      - kernel-random-addresses
+      - kernel-links
+      - kernel-shared-files
+      - kernel-core-dumps
+      - kernel-messages
+      - kernel-addresses
+      - kernel-bpf
+      - kernel-ptrace
+      - kernel-mitigations
+  - id: "4.3"
+    title: A session left alone is locked
+    area: Settings
+    checks: [windows-screen-lock]
+  - id: "4.4"
+    title: Servers have a firewall
+    area: Settings
+    checks: [protection-firewall, windows-firewall, windows-firewall-blocks]
+  - id: "4.7"
+    title: Accounts that come with a system are taken care of
+    area: Settings
+    checks: [windows-account-guest, account-root-too, ssh-root-password]
+  - id: "4.8"
+    title: What is not needed does not run
+    area: Settings
+    checks:
+      - protection-open-servers
+      - kernel-rare-parts
+      - ssh-x11
+      - windows-open-servers
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-llmnr
+      - windows-autorun
+      - windows-controller-printing
+  - id: "5.1"
+    title: There is a list of all accounts
+    area: Accounts
+    watches: [T1136]
+    proofs: [inventory]
+  - id: "5.2"
+    title: Passwords are strong
+    area: Accounts
+    checks:
+      - password-quality
+      - password-length
+      - windows-password-length
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+  - id: "5.4"
+    title: Administrators use those rights only when they need them
+    area: Accounts
+    checks:
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+    watches: [T1548]
+  - id: "7.3"
+    title: Systems are updated by themselves
+    area: Vulnerabilities
+    checks: [protection-updates, windows-updates]
+  - id: "7.5"
+    title: Systems are searched for vulnerabilities
+    area: Vulnerabilities
+    proofs: [compared]
+  - id: "7.7"
+    title: Vulnerabilities that were found are closed
+    area: Vulnerabilities
+    proofs: [patched]
+  - id: "8.2"
+    title: Logs are collected
+    area: Logs
+    checks: [protection-logs, ssh-log]
+    proofs: [heard]
+  - id: "8.4"
+    title: Clocks agree
+    area: Logs
+    checks: [protection-clock, windows-clock]
+  - id: "8.5"
+    title: Logs say enough to follow what happened
+    area: Logs
+    checks: [protection-audit, windows-powershell-recorded]
+  - id: "8.8"
+    title: Commands are recorded
+    area: Logs
+    checks: [protection-audit, windows-commands-recorded, windows-powershell-recorded]
+  - id: "8.9"
+    title: Logs are in one place
+    area: Logs
+    proofs: [heard]
+  - id: "8.10"
+    title: Logs are kept for 90 days
+    area: Logs
+    keeps-days: 90
+  - id: "8.11"
+    title: Somebody looks at the logs every week
+    area: Logs
+    proofs: [handled]
+  - id: "10.1"
+    title: Something looks for malware
+    area: Malware
+    checks:
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+  - id: "10.3"
+    title: Nothing starts by itself from what is plugged in
+    area: Malware
+    checks: [windows-autorun]
+  - id: "10.5"
+    title: Flaws are hard to make use of
+    area: Malware
+    checks: [kernel-random-addresses, kernel-mitigations, kernel-ptrace, protection-confinement]
+  - id: "13.1"
+    title: Alerts come together in one place
+    area: Watching
+    proofs: [heard, told]
+  - id: "13.2"
+    title: Attacks on hosts are found
+    area: Watching
+    checks: [protection-files-watched]
+    watches: [T1110, T1059, T1543]
+    proofs: [heard]
+  - id: "13.3"
+    title: Attacks on the network are found
+    area: Watching
+    watches: [T1190, T1046, T1071]
+    yours: That a sensor such as Suricata sees the network, and sends to Wardeon.

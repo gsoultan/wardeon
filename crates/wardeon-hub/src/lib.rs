@@ -20,6 +20,8 @@ mod alerts;
 mod api;
 mod book;
 mod cli;
+mod compliance;
+mod compliance_api;
 mod config;
 mod configuration;
 mod configuration_api;
@@ -83,11 +85,11 @@ use door::Door;
 use ingest::Trusted;
 use intake::Intake;
 use proto::wardeon::v1::{
-    AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DashboardServiceServer,
-    DetectionServiceServer, DeviceServiceServer, ExceptionServiceServer, HubServiceServer,
-    InventoryServiceServer, NotificationServiceServer, PackageServiceServer, PlaybookServiceServer,
-    ReportServiceServer, ResponseServiceServer, RuleServiceServer, ThreatServiceServer,
-    UpdateServiceServer, VulnerabilityServiceServer,
+    AccessServiceServer, AgentServiceServer, ComplianceServiceServer, ConfigurationServiceServer,
+    DashboardServiceServer, DetectionServiceServer, DeviceServiceServer, ExceptionServiceServer,
+    HubServiceServer, InventoryServiceServer, NotificationServiceServer, PackageServiceServer,
+    PlaybookServiceServer, ReportServiceServer, ResponseServiceServer, RuleServiceServer,
+    ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -229,6 +231,7 @@ fn run(
             .add_service(Guard::new(InventoryServiceServer(api.clone()), &access))
             .add_service(Guard::new(VulnerabilityServiceServer(api.clone()), &access))
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ComplianceServiceServer(api.clone()), &access))
             .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
             .add_service(Guard::new(PlaybookServiceServer(api.clone()), &access))
             .add_service(Guard::new(RuleServiceServer(api.clone()), &access))

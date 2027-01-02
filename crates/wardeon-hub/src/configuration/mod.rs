@@ -29,10 +29,16 @@ use crate::proto::wardeon::v1::{AcceptedRisk, CheckState, FoundSetting, Inventor
 use crate::state::folder;
 use accepted::Accepted;
 pub use check::{Check, Outcome};
+
+/// How what people write down is read, for what is written like checks.
+pub mod read {
+    pub use super::check::{Res, at, several, text};
+}
 use check::{MAX_CHECKS, Told};
 
 /// The checks Wardeon ships, from `checks/` at the root of the repository.
 const BUILT_IN: &[(&str, &str)] = &[
+    ("agent.yml", include_str!("../../../../checks/agent.yml")),
     ("linux.yml", include_str!("../../../../checks/linux.yml")),
     (
         "windows.yml",
@@ -193,6 +199,12 @@ impl Configuration {
 
     pub fn find(&self, id: &str) -> Option<&Check> {
         self.checks.iter().find(|c| c.id == id)
+    }
+
+    /// Whether `name` is a check, or a control that one is part of.
+    pub fn stands(&self, name: &str) -> bool {
+        let mut all = self.checks.iter();
+        all.any(|c| c.id == name || c.controls.iter().any(|n| n == name))
     }
 
     fn judge(&self, c: &Check, host: &str, told: &Told<'_>) -> Result {

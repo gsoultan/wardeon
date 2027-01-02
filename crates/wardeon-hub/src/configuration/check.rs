@@ -291,13 +291,13 @@ impl Check {
     }
 }
 
-type Res<T> = Result<T, String>;
+pub type Res<T> = Result<T, String>;
 
-fn at<T>(n: &Node, what: impl std::fmt::Display) -> Res<T> {
+pub fn at<T>(n: &Node, what: impl std::fmt::Display) -> Res<T> {
     Err(format!("line {}: {what}", n.line))
 }
 
-fn text(n: &Node, most: usize) -> Res<String> {
+pub fn text(n: &Node, most: usize) -> Res<String> {
     match n.text().map(str::trim) {
         Some(t) if (1..=most).contains(&t.len()) => Ok(t.to_owned()),
         _ => at(n, format_args!("this is text of 1 to {most} bytes")),
@@ -305,7 +305,7 @@ fn text(n: &Node, most: usize) -> Res<String> {
 }
 
 /// The values in a list of `n`, or `n` itself as the only one.
-fn several(n: &Node) -> Res<Vec<String>> {
+pub fn several(n: &Node) -> Res<Vec<String>> {
     let all = match &n.kind {
         Kind::Seq(all) => all.iter().map(|n| text(n, MAX_TITLE)).collect(),
         _ => text(n, MAX_TITLE).map(|t| vec![t]),

@@ -3,7 +3,7 @@
 
 import { Alert, Anchor, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconReport, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconCertificate, IconChartHistogram, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconReport, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy, IconStack2, IconTargetArrow } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
@@ -25,6 +25,7 @@ const NAV = [
   { to: '/inventory', label: 'Inventory', icon: IconPackages },
   { to: '/vulnerabilities', label: 'Vulnerabilities', icon: IconBug },
   { to: '/configuration', label: 'Configuration', icon: IconSettingsCheck },
+  { to: '/compliance', label: 'Compliance', icon: IconCertificate },
   { to: '/agents', label: 'Agents', icon: IconServer2 },
   { to: '/devices', label: 'Devices', icon: IconRouter },
   { to: '/rules', label: 'Rules', icon: IconListCheck },

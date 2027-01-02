@@ -1,0 +1,80 @@
+id: gdpr
+name: GDPR
+about: >-
+  Whoever handles data about people in the European Union.
+source: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+requirements:
+  - id: "5(1)(f)"
+    title: Data about people is safe from who may not have it
+    area: Security of data
+    checks:
+      - file-accounts
+      - file-passwords
+      - file-cron
+      - file-start
+      - account-homes
+      - account-homes-owner
+      - ssh-configuration-file
+      - ssh-host-keys
+      - sudo-password
+      - sudo-files
+      - su-limited
+      - windows-uac
+      - windows-uac-asks
+      - windows-uac-from-afar
+      - windows-installer
+      - windows-service-paths
+      - account-no-password
+      - ssh-empty-passwords
+      - windows-account-no-password
+      - windows-empty-passwords
+    watches: [T1078, T1110]
+  - id: "32(1)(a)"
+    title: Data is encrypted where it should be
+    area: Security of data
+    checks:
+      - ssh-weak-crypto
+      - protection-open-servers
+      - windows-open-servers
+      - windows-rdp-tls
+      - windows-smb1-server
+      - windows-smb1-client
+      - windows-smb-server-signs
+      - windows-smb-client-signs
+      - account-password-for-all
+      - account-password-kept
+      - file-passwords
+      - windows-lm-hashes
+      - windows-wdigest
+      - windows-lsa-protected
+      - windows-password-in-registry
+    yours: Encryption of disks and databases.
+  - id: "32(1)(b)"
+    title: Systems stay confidential, whole and available
+    area: Security of data
+    checks:
+      - protection-firewall
+      - windows-firewall
+      - windows-firewall-blocks
+      - windows-antivirus
+      - windows-defender-watches
+      - windows-defender-guards-itself
+      - windows-defender-left-out
+      - protection-updates
+      - windows-updates
+    proofs: [heard, patched]
+  - id: "32(1)(d)"
+    title: It is tested regularly whether the protection works
+    area: Security of data
+    proofs: [compared, inventory]
+    yours: Tests by people, and what came of them.
+  - id: "33(1)"
+    title: A breach is told to the authority within 72 hours
+    area: Breaches
+    watches: [T1110, T1078, T1059, T1190, T1685]
+    proofs: [told, handled]
+    yours: Who tells the authority, and how.
+  - id: "33(5)"
+    title: Each breach is written down with what was done
+    area: Breaches
+    proofs: [handled]
