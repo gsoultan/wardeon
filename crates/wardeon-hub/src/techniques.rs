@@ -82,7 +82,7 @@ pub fn names(tags: &[String], technique: &str) -> bool {
 }
 
 /// The techniques that `tags` name, and those they are parts of.
-fn all_of(tags: &[String]) -> HashSet<String> {
+pub fn all_of(tags: &[String]) -> HashSet<String> {
     let mut all = HashSet::new();
     for id in tags.iter().filter_map(|t| named(t)) {
         let id = id.to_ascii_uppercase();

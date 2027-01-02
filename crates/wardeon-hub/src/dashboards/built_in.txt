@@ -1,0 +1,174 @@
+wardeon-dashboards 1
+dashboard security
+name Security at a glance
+about What the rules found, on which hosts and by whom.
+panel Alerts
+look number
+alerts all
+panel High and critical alerts
+look number
+alerts high
+panel Events
+look number
+events 
+panel Failed sign-ins
+look number
+events event.category = authentication and event.outcome = failure
+panel Alerts over time
+look time
+alerts all
+of-each level
+wide yes
+panel Rules that raised the most alerts
+look top
+alerts all
+of-each rule
+panel Hosts with the most alerts
+look top
+alerts all
+of-each host.name
+panel Addresses behind the most alerts
+look top
+alerts all
+of-each source.ip
+panel ATT&CK techniques
+look top
+alerts all
+of-each technique
+panel Where events come from
+look time
+events 
+of-each source
+wide yes
+dashboard sign-ins
+name Sign-ins
+about Who signed in, who could not, and from where.
+panel Signed in
+look number
+events event.category = authentication and event.outcome = success
+panel Failed
+look number
+events event.category = authentication and event.outcome = failure
+panel Sign-ins over time
+look time
+events event.category = authentication
+of-each event.outcome
+wide yes
+panel Accounts that failed most
+look top
+events event.category = authentication and event.outcome = failure
+of-each user.name
+panel Addresses that failed most
+look top
+events event.category = authentication and event.outcome = failure
+of-each source.ip
+panel Countries signed in from
+look top
+events event.category = authentication and event.outcome = success
+of-each source.geo.country_iso_code
+panel Hosts signed in to
+look top
+events event.category = authentication and event.outcome = success
+of-each host.name
+panel The latest failures
+look events
+events event.category = authentication and event.outcome = failure
+wide yes
+dashboard web
+name Web and WAF
+about Requests in the logs of web servers, and what Gateon's firewall stopped.
+panel Requests
+look number
+events exists(http.response.status_code)
+panel Server errors
+look number
+events http.response.status_code >= 500
+panel Found by Gateon's WAF
+look number
+events source = gateon.waf
+panel Answers over time
+look time
+events exists(http.response.status_code)
+of-each http.response.status_code
+wide yes
+panel Gateon's WAF over time
+look time
+events source = gateon.waf
+of-each event.action
+wide yes
+panel Addresses stopped or flagged most
+look top
+events source = gateon.waf
+of-each source.ip
+panel Countries of those addresses
+look top
+events source = gateon.waf
+of-each source.geo.country_iso_code
+panel Paths that were not found
+look top
+events http.response.status_code = 404
+of-each url.path
+panel Addresses with the most requests
+look top
+events exists(http.response.status_code)
+of-each source.ip
+dashboard hosts
+name Changes on hosts
+about Files, packages and accounts that changed.
+panel Files changed
+look number
+events source = wardeon.integrity
+panel Packages changed
+look number
+events event.category = package
+panel Accounts and groups changed
+look number
+events event.category = iam
+panel Changes over time
+look time
+events source in (wardeon.integrity, wardeon.inventory)
+of-each event.action
+wide yes
+panel Hosts with the most changed files
+look top
+events source = wardeon.integrity
+of-each host.name
+panel Files that changed most
+look top
+events source = wardeon.integrity
+of-each file.path
+panel The latest changes to packages and accounts
+look events
+events source = wardeon.inventory
+wide yes
+dashboard network
+name Firewalls and network
+about What firewalls let through and stopped, and how much was sent.
+panel Connections logged
+look number
+events exists(destination.port)
+panel Events with an address on a threat list
+look number
+events exists(threat.feed.name)
+panel Connections over time
+look time
+events exists(destination.port)
+of-each event.action
+wide yes
+panel Ports asked for most
+look top
+events exists(destination.port)
+of-each destination.port
+panel Addresses that asked most
+look top
+events exists(destination.port)
+of-each source.ip
+panel Countries connected to
+look top
+events exists(destination.port)
+of-each destination.geo.country_iso_code
+panel Bytes sent by address
+look top
+events exists(destination.port)
+of-each source.ip
+sum source.bytes

@@ -32,6 +32,7 @@ use wardeon_update::testing::Signer;
 mod actions;
 mod configuration;
 mod countries;
+mod dashboards;
 mod exceptions;
 mod intake;
 mod inventory;
@@ -1247,6 +1248,10 @@ fn a_viewer_changes_nothing_and_an_analyst_only_what_is_done_about_alerts() {
             "CheckVulnerabilities",
             "StartAction",
             "EndAction",
+            "SaveDashboard",
+            "RemoveDashboard",
+            "SaveSearch",
+            "RemoveSearch",
         ];
         let works = works.contains(&method.as_str());
         let changes = [

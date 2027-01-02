@@ -5,7 +5,7 @@ import { create } from '@bufbuild/protobuf'
 import { expect, test } from 'bun:test'
 import { Role } from '../gen/wardeon/v1/access_pb'
 import { AlertStatus, Verdict, WorkEntrySchema, type WorkEntry } from '../gen/wardeon/v1/detection_pb'
-import { deed, mayWork, MAX_NOTE_BYTES, noteProblem, shown } from './work'
+import { deed, levelOf, mayWork, MAX_NOTE_BYTES, noteProblem, shown } from './work'
 
 const { NEW, IN_PROGRESS, CLOSED } = AlertStatus
 
@@ -52,4 +52,9 @@ test('a note is measured as the hub does', () => {
   expect(noteProblem(` ${'x'.repeat(MAX_NOTE_BYTES)} `)).toBeUndefined()
   expect(noteProblem('x'.repeat(MAX_NOTE_BYTES + 1))).toBeDefined()
   expect(noteProblem('é'.repeat(MAX_NOTE_BYTES / 2 + 1))).toBeDefined()
+})
+
+test('an address opens the alerts at a severity that can be chosen', () => {
+  for (const level of [0, 4, 5]) expect(levelOf(level)).toEqual({ level })
+  for (const odd of [9, 4.5, '4', undefined, {}]) expect(levelOf(odd)).toEqual({})
 })

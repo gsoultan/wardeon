@@ -13,7 +13,7 @@ import { MoveDialog, type Move } from '../components/MoveDialog'
 import { TextLink } from '../components/TextLink'
 import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import type { Alert as Found } from '../gen/wardeon/v1/detection_pb'
-import type { Severity } from '../gen/wardeon/v1/ingest_pb'
+import { Severity } from '../gen/wardeon/v1/ingest_pb'
 import { titleOf } from '../lib/attack'
 import { count, since } from '../lib/format'
 import { call, detection } from '../lib/hub'
@@ -45,11 +45,11 @@ export default function Alerts() {
   const session = useQuery(sessionQuery).data?.session
   const me = session?.account ?? ''
   const works = mayWork(session?.role)
-  const { technique } = useSearch({ from: '/alerts' })
+  const { technique, level: from } = useSearch({ from: '/alerts' })
   const navigate = useNavigate()
-  // Whoever comes from the map wants to see what was counted there.
-  const [show, setShow] = useState<Show>(technique === undefined ? 'todo' : 'all')
-  const [level, setLevel] = useState(LEVELS[0]?.value ?? '0')
+  // Whoever comes from the map or a dashboard wants to see what was counted there.
+  const [show, setShow] = useState<Show>(technique === undefined && from === undefined ? 'todo' : 'all')
+  const [level, setLevel] = useState(String(from ?? Severity.UNSPECIFIED))
   const [picked, pick] = useState<ReadonlySet<bigint>>(new Set())
   const [task, setTask] = useState<Task | null>(null)
   const [move, setMove] = useState<Move | null>(null)

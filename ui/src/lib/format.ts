@@ -58,7 +58,7 @@ export function bytes(n: bigint): string {
   return `${size < 10 && unit > 0 ? size.toFixed(1) : Math.round(size)} ${units[unit]}`
 }
 
-const HOURS: Record<TimeRange, bigint> = { '1h': 1n, '24h': 24n, '7d': 168n }
+const HOURS: Record<TimeRange, bigint> = { '1h': 1n, '24h': 24n, '7d': 168n, '30d': 720n }
 
 /** Where the chosen time range starts, in nanoseconds since the Unix epoch. */
 export function since(range: TimeRange, now = Date.now()): bigint {

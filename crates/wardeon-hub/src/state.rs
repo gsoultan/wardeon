@@ -14,6 +14,7 @@ use crate::actions::Actions;
 use crate::alerts::work::Worked;
 use crate::alerts::{self, Alerts};
 use crate::config::Settings;
+use crate::dashboards::Dashboards;
 use crate::devices::Devices;
 use crate::events;
 use crate::exceptions::Exceptions;
@@ -42,6 +43,8 @@ pub struct Counts {
     pub broken: AtomicBool,
     /// Reads of the stores under way.
     pub reads: AtomicUsize,
+    /// Counts for dashboards under way and waiting.
+    pub counting: AtomicUsize,
 }
 
 /// Everything the hub holds that outlives a request.
@@ -58,6 +61,9 @@ pub struct Shared {
     pub exceptions: Exceptions,
     pub devices: Arc<Devices>,
     pub actions: Actions,
+    pub dashboards: Dashboards,
+    /// Held by the one count for a dashboard that is under way.
+    pub counting: Mutex<()>,
     pub counts: Counts,
     /// Why events cannot be stored now, if they cannot.
     problem: Mutex<Option<String>>,
@@ -73,6 +79,7 @@ impl Shared {
         let exceptions = Exceptions::open(&settings.data, &rules.now())?;
         let devices = Arc::new(Devices::open(&settings.data)?);
         let actions = Actions::open(&settings.data)?;
+        let dashboards = Dashboards::open(&settings.data)?;
         let events = events::open(
             &settings.data.join("events"),
             settings.disk_bytes,
@@ -96,6 +103,8 @@ impl Shared {
             exceptions,
             devices,
             actions,
+            dashboards,
+            counting: Mutex::default(),
             counts,
             problem: Mutex::new(None),
         })

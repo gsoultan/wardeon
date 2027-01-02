@@ -94,13 +94,18 @@ impl Api {
         })?;
         kinetio::spawn_blocking(move || f(&reading.0))
             .await
-            .map_err(|e| match e {
-                SearchError::Text(why) => Status::invalid_argument(why),
-                SearchError::Store(e) => {
-                    eprintln!("wardeon-hub: a store could not be read: {e}");
-                    Status::internal("the hub could not read its store; its log says why")
-                }
-            })
+            .map_err(unread)
+    }
+}
+
+/// What whoever asked is told of `e`.
+pub(crate) fn unread(e: SearchError) -> Status {
+    match e {
+        SearchError::Text(why) => Status::invalid_argument(why),
+        SearchError::Store(e) => {
+            eprintln!("wardeon-hub: a store could not be read: {e}");
+            Status::internal("the hub could not read its store; its log says why")
+        }
     }
 }
 

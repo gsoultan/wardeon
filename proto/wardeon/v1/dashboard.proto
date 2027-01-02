@@ -1,0 +1,226 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package wardeon.v1;
+
+import "wardeon/v1/ingest.proto";
+
+// Counts of events and alerts, and what people keep to look at them again:
+// dashboards and searches. Everyone who can sign in sees all of them.
+service DashboardService {
+  // Counts what is stored, grouped and over time.
+  rpc Count(CountRequest) returns (CountResponse);
+
+  // Those that come with the hub first, then by name.
+  rpc ListDashboards(ListDashboardsRequest) returns (ListDashboardsResponse);
+  rpc GetDashboard(GetDashboardRequest) returns (GetDashboardResponse);
+  // Adds one, or changes one that did not come with the hub.
+  rpc SaveDashboard(SaveDashboardRequest) returns (SaveDashboardResponse);
+  rpc RemoveDashboard(RemoveDashboardRequest) returns (RemoveDashboardResponse);
+
+  // All searches that were kept, by name. There are at most 200.
+  rpc ListSearches(ListSearchesRequest) returns (ListSearchesResponse);
+  rpc SaveSearch(SaveSearchRequest) returns (SaveSearchResponse);
+  rpc RemoveSearch(RemoveSearchRequest) returns (RemoveSearchResponse);
+}
+
+enum Subject {
+  SUBJECT_UNSPECIFIED = 0;
+  SUBJECT_EVENTS = 1;
+  // An alert counts once, at the time something was last added to it, as it
+  // is listed.
+  SUBJECT_ALERTS = 2;
+}
+
+// What is told of a group.
+enum Measure {
+  // As COUNT.
+  MEASURE_UNSPECIFIED = 0;
+  // How many there are.
+  MEASURE_COUNT = 1;
+  // Of the numbers in a field. An event without one counts for nothing
+  // here.
+  MEASURE_SUM = 2;
+  MEASURE_AVERAGE = 3;
+  MEASURE_LARGEST = 4;
+}
+
+// What to count.
+message Question {
+  Subject subject = 1;
+  // Only the events this search finds, written as in SearchEvents; empty for
+  // all. For events only.
+  string search = 2;
+  // Only alerts at least this severe; unspecified for all. For alerts only.
+  Severity min_severity = 3;
+  // One group for each value of this; empty for all together. A field of the
+  // event such as source.ip, or "source" or "level". For alerts: "rule",
+  // "level", "status", "verdict", "owner", "technique", or a field they are
+  // about or involve, such as host.name.
+  string by = 4;
+  // For events only, apart from COUNT.
+  Measure measure = 5;
+  // The field measured; empty for COUNT.
+  string field = 6;
+}
+
+message CountRequest {
+  Question question = 1;
+  // From when on, and until before when; 0 for until now.
+  int64 after_unix_nanos = 2;
+  int64 before_unix_nanos = 3;
+  // The most groups told; 10 when 0, at most 100.
+  uint32 limit = 4;
+  // Also tell how it was over time.
+  bool over_time = 5;
+  // How far the clock of who asks is ahead of UTC, so that a day begins when
+  // theirs does.
+  int32 zone_minutes = 6;
+}
+
+message CountResponse {
+  // The largest first.
+  repeated Tally groups = 1;
+  // All together, the groups that are not told included. There is one even
+  // if nothing was found.
+  Tally total = 2;
+  // How many groups there are, or at least this many if approximate.
+  uint32 group_count = 3;
+  // There were more groups than the hub counts at once. Those told are the
+  // largest all the same, or nearly; their numbers may be a little low.
+  bool approximate = 4;
+  // What was counted: from after_unix_nanos on, or later if there was no
+  // time for more. The latest is counted first.
+  int64 counted_after_unix_nanos = 5;
+  // With over_time: when the first step begins, and how long each is. Later
+  // ones follow it without a gap.
+  int64 first_step_unix_nanos = 6;
+  int64 step_nanos = 7;
+  // How many have no value to group them by. They are in total and in no
+  // group.
+  double ungrouped = 8;
+  // Parts of the store that could not be read.
+  uint64 damaged_blocks = 9;
+}
+
+// What was counted in a group.
+message Tally {
+  // The value of the field. For a rule its id; name has the title.
+  string value = 1;
+  string name = 2;
+  // What was measured. For COUNT the same as count.
+  double number = 3;
+  double count = 4;
+  // number for each step of time. NaN for an average or the largest of
+  // nothing.
+  repeated double steps = 5;
+}
+
+// How a panel shows its answer.
+enum Look {
+  LOOK_UNSPECIFIED = 0;
+  // One number.
+  LOOK_NUMBER = 1;
+  // Over time.
+  LOOK_TIME = 2;
+  // The groups with the largest numbers.
+  LOOK_TOP = 3;
+  // The latest events themselves. The question is a search alone.
+  LOOK_EVENTS = 4;
+}
+
+message Panel {
+  // 1 to 100 characters.
+  string title = 1;
+  Look look = 2;
+  Question question = 3;
+  // How many groups or events are shown; 10 when 0, at most 50. Over time at
+  // most 6, and 5 when 0.
+  uint32 limit = 4;
+  // As wide as the page.
+  bool wide = 5;
+}
+
+message Dashboard {
+  // Empty for a new one.
+  string id = 1;
+  // 1 to 100 characters, and no other has it.
+  string name = 2;
+  // At most 500 characters.
+  string description = 3;
+  // 1 to 20, in the order they are shown.
+  repeated Panel panels = 4;
+
+  // The rest is told by the hub.
+  // It comes with the hub, so it can be copied and not changed.
+  bool built_in = 5;
+  string changed_by = 6;
+  // Sent back with a change, which is refused if somebody else changed it
+  // since.
+  int64 changed_unix_nanos = 7;
+}
+
+message ListDashboardsRequest {}
+
+message ListDashboardsResponse {
+  repeated Dashboard dashboards = 1;
+  // How many this version of the hub cannot read.
+  uint32 unreadable = 2;
+}
+
+message GetDashboardRequest {
+  string id = 1;
+}
+
+message GetDashboardResponse {
+  Dashboard dashboard = 1;
+}
+
+message SaveDashboardRequest {
+  Dashboard dashboard = 1;
+}
+
+message SaveDashboardResponse {
+  Dashboard dashboard = 1;
+}
+
+message RemoveDashboardRequest {
+  string id = 1;
+}
+
+message RemoveDashboardResponse {}
+
+message SavedSearch {
+  // 0 for a new one.
+  uint64 id = 1;
+  // 1 to 100 characters, and no other has it.
+  string name = 2;
+  // Written as in SearchEvents.
+  string search = 3;
+  // Told by the hub, and the time sent back with a change.
+  string changed_by = 4;
+  int64 changed_unix_nanos = 5;
+}
+
+message ListSearchesRequest {}
+
+message ListSearchesResponse {
+  repeated SavedSearch searches = 1;
+  uint32 unreadable = 2;
+}
+
+message SaveSearchRequest {
+  SavedSearch search = 1;
+}
+
+message SaveSearchResponse {
+  SavedSearch search = 1;
+}
+
+message RemoveSearchRequest {
+  uint64 id = 1;
+}
+
+message RemoveSearchResponse {}
