@@ -36,6 +36,7 @@ const FILES: &[(&str, &str)] = files![
     "wardeon.yml",
     "web.yml",
     "windows.yml",
+    "zeek.yml",
 ];
 
 /// The built-in rules, for [`crate::ruleset::Ruleset::load`].

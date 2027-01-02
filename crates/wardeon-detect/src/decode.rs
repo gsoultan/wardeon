@@ -31,6 +31,7 @@ mod router;
 mod samples;
 mod sensor;
 mod words;
+pub mod zeek;
 
 pub use cef::{CEF, UNIFI};
 pub use cisco::{ASA, IOS};
@@ -39,6 +40,7 @@ pub use lists::PALO_ALTO;
 pub use pairs::{FORTIGATE, SONICWALL, SOPHOS};
 pub use router::{JUNOS, MIKROTIK};
 pub use sensor::{SNORT, SURICATA};
+pub use zeek::ZEEK;
 
 use line::Line;
 
@@ -211,6 +213,7 @@ pub fn device(source: &str) -> &'static str {
         "filterlog" => "pfSense or OPNsense",
         SURICATA => "Suricata",
         SNORT => "Snort",
+        ZEEK => "Zeek",
         CEF => "Common Event Format",
         _ => "",
     }

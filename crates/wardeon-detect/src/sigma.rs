@@ -571,6 +571,8 @@ enum Names {
     Windows,
     /// Those in the records of Linux's audit.
     Audit,
+    /// Those of Zeek's logs.
+    Zeek,
 }
 
 fn names(d: &Node) -> Res<Names> {
@@ -581,6 +583,8 @@ fn names(d: &Node) -> Res<Names> {
     let (product, service) = (of("product")?, of("service")?);
     Ok(if product.eq_ignore_ascii_case("windows") {
         Names::Windows
+    } else if product.eq_ignore_ascii_case(decode::ZEEK) {
+        Names::Zeek
     } else if service.eq_ignore_ascii_case(source::AUDIT) {
         Names::Audit
     } else {
@@ -617,6 +621,38 @@ fn audited(name: &str) -> Named {
             Field::Named(n) if n == name => own(),
             known => known,
         },
+    })
+}
+
+/// What `name` in Zeek's logs is in an event. Some are kept by another name
+/// from one of them only.
+fn seen_by_zeek(name: &str) -> Named {
+    let of = |n: &str| Field::Named(n.to_owned());
+    Named::One(match name {
+        "id.orig_h" | "src" => of(ecs::SOURCE_IP),
+        "id.orig_p" => of(ecs::SOURCE_PORT),
+        "id.resp_h" | "dst" => of(ecs::DESTINATION_IP),
+        "id.resp_p" => of(ecs::DESTINATION_PORT),
+        "proto" => of(ecs::NETWORK_TRANSPORT),
+        "query" => of(ecs::DNS_QUESTION),
+        "method" => of(ecs::HTTP_METHOD),
+        "status_code" => of(ecs::HTTP_STATUS),
+        "uri" => of(ecs::URL_ORIGINAL),
+        "user_agent" => of(ecs::USER_AGENT),
+        "referrer" => of(ecs::HTTP_REFERRER),
+        "user" | "username" => of(ecs::USER_NAME),
+        "response_body_len" => of(ecs::HTTP_BYTES),
+        "note" => of(ecs::RULE_NAME),
+        "msg" => Field::Message,
+        "orig_bytes" => of(ecs::SOURCE_BYTES),
+        "resp_bytes" => of(ecs::DESTINATION_BYTES),
+        "server_name" => of(ecs::DESTINATION_DOMAIN),
+        "filename" => of(ecs::FILE_NAME),
+        "sha256" => of(ecs::FILE_SHA256),
+        "name" => return Named::Either(of(ecs::FILE_NAME), of("name")),
+        "host" => return Named::Either(of(ecs::URL_DOMAIN), of("host")),
+        "service" => return Named::Either(of(ecs::NETWORK_PROTOCOL), of("service")),
+        _ => field(name),
     })
 }
 
@@ -717,6 +753,19 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
                 l.line,
                 "what Docker does is one log, without services or categories",
             );
+        }
+        decode::ZEEK => {
+            tests.push(source_is(&[decode::ZEEK]));
+            if !category.is_empty() {
+                return err(l.line, "what Zeek writes has services, not categories");
+            }
+            if !service.is_empty() {
+                if !decode::zeek::is_log(&service) {
+                    return err(l.line, format!("`{service}` is no log of Zeek's"));
+                }
+                tests.push(is(decode::zeek::LOG, &[&format!("zeek.{service}")]));
+            }
+            return Ok(tests);
         }
         p if devices(p, &service).is_some() => {
             tests.push(source_is(&devices(p, &service).unwrap_or_default()));
@@ -974,6 +1023,7 @@ fn item(key: &str, v: &Node, budget: &mut usize, names: Names) -> Res<Expr> {
         match names {
             Names::Windows => windows::named(name),
             Names::Audit => audited(name),
+            Names::Zeek => seen_by_zeek(name),
             Names::Usual => Named::One(field(name)),
         }
     };
@@ -1521,6 +1571,8 @@ mod tests {
         for (log, want) in [
             ("product: macos", "`macos`"),
             ("product: docker\n  service: nosuch", "without services"),
+            ("product: zeek\n  service: '../x'", "`../x`"),
+            ("product: zeek\n  category: dns", "not categories"),
             ("product: linux\n  category: dns_query", "`dns_query`"),
             ("product: windows\n  service: nosuch", "`nosuch`"),
             ("product: windows\n  category: nosuch", "`nosuch`"),
@@ -1714,5 +1766,73 @@ mod tests {
         }
         let network = "product: linux\n  category: network_connection";
         assert_eq!(hits(network, "DestinationPort: 80", &all), [1]);
+    }
+
+    /// Rules for Zeek use its own names, whatever those became here.
+    #[test]
+    fn rules_for_zeek_find_what_they_name() {
+        use crate::windows::tests::hits;
+        let logs = [
+            r#"{"_path":"conn","ts":1,"uid":"C1","id.orig_h":"10.0.0.5","id.orig_p":5,"id.resp_h":"192.0.2.1","id.resp_p":443,"proto":"tcp","service":"ssl","orig_bytes":517,"resp_bytes":4096,"conn_state":"SF"}"#,
+            r#"{"_path":"dns","ts":1,"uid":"C2","id.orig_h":"10.0.0.5","id.orig_p":6,"id.resp_h":"10.0.0.1","id.resp_p":53,"proto":"udp","query":"bad.example","qtype_name":"TXT","answers":["a","b"]}"#,
+            r#"{"_path":"http","ts":1,"uid":"C3","id.orig_h":"10.0.0.5","id.orig_p":7,"id.resp_h":"192.0.2.1","id.resp_p":80,"method":"GET","host":"shop.example","uri":"/a?b=c","referrer":"http://x.example/","user_agent":"curl/8","username":"ann","status_code":200,"response_body_len":5}"#,
+            r#"{"_path":"kerberos","ts":1,"uid":"C4","id.orig_h":"10.0.0.5","id.orig_p":8,"id.resp_h":"10.0.0.2","id.resp_p":88,"request_type":"TGS","service":"HTTP/a","cipher":"rc4-hmac"}"#,
+            r#"{"_path":"smb_files","ts":1,"uid":"C5","id.orig_h":"10.0.0.5","id.orig_p":9,"id.resp_h":"10.0.0.9","id.resp_p":445,"action":"SMB::FILE_OPEN","path":"C$","name":"a.exe"}"#,
+            r#"{"_path":"files","ts":1,"fuid":"F1","id.orig_h":"10.0.0.5","id.orig_p":9,"id.resp_h":"10.0.0.9","id.resp_p":80,"source":"HTTP","filename":"b.exe","sha256":"2cf2"}"#,
+            r#"{"_path":"ssl","ts":1,"uid":"C6","id.orig_h":"10.0.0.5","id.orig_p":9,"id.resp_h":"192.0.2.1","id.resp_p":443,"server_name":"tls.example"}"#,
+            r#"{"_path":"notice","ts":1,"note":"A::B","msg":"said","src":"203.0.113.7","dst":"192.0.2.1"}"#,
+            r#"{"_path":"software","ts":1,"host":"10.0.0.8","name":"OpenSSH"}"#,
+            // The same names from something that is not Zeek.
+            r#"{"query":"bad.example","service":"ssl"}"#,
+        ];
+        let mut spare = decode::Spare::default();
+        let all: Vec<_> = logs
+            .iter()
+            .map(|l| {
+                let mut e = wardeon_core::Event::new(0, "file", wardeon_core::Limits::DEFAULT);
+                e.set_message(l);
+                decode::decode(&mut e, &mut spare);
+                e
+            })
+            .collect();
+        for (selection, want) in [
+            ("id.orig_h: 10.0.0.5", vec![0, 1, 2, 3, 4, 5, 6]),
+            ("id.orig_p: 5", vec![0]),
+            ("id.resp_h: 10.0.0.1", vec![1]),
+            ("id.resp_p: 443", vec![0, 6]),
+            ("proto: udp", vec![1]),
+            ("service: ssl", vec![0]),
+            ("service|startswith: HTTP/", vec![3]),
+            ("orig_bytes|gte: 517", vec![0]),
+            ("resp_bytes: 4096", vec![0]),
+            ("query|endswith: .example", vec![1]),
+            ("answers|contains: b", vec![1]),
+            ("method: GET", vec![2]),
+            ("host: shop.example", vec![2]),
+            ("host: 10.0.0.8", vec![8]),
+            ("uri|contains: 'b=c'", vec![2]),
+            ("c-uri|contains: 'b=c'", vec![2]),
+            ("referrer|contains: x.example", vec![2]),
+            ("user_agent: curl/8", vec![2]),
+            ("username: ann", vec![2]),
+            ("status_code: 200", vec![2]),
+            ("response_body_len: 5", vec![2]),
+            ("action: SMB::FILE_OPEN", vec![4]),
+            ("path: C$", vec![4]),
+            ("name: a.exe", vec![4]),
+            ("name: OpenSSH", vec![8]),
+            ("filename: b.exe", vec![5]),
+            ("sha256: 2cf2", vec![5]),
+            ("server_name: tls.example", vec![6]),
+            ("note: A::B", vec![7]),
+            ("msg: said", vec![7]),
+            ("src: 203.0.113.7", vec![7]),
+            ("dst: 192.0.2.1", vec![0, 2, 6, 7]),
+        ] {
+            assert_eq!(hits("product: zeek", selection, &all), want, "{selection}");
+        }
+        let of = |log| hits(&format!("product: zeek\n  service: {log}"), "uid: C*", &all);
+        assert_eq!((of("dns"), of("http")), (vec![1], vec![2]));
+        assert!(of("weird").is_empty());
     }
 }
