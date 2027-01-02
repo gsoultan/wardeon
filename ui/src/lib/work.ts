@@ -38,6 +38,11 @@ export const LEVELS = [
   { value: String(Severity.CRITICAL), label: 'Critical' },
 ]
 
+/** The lowest severity that an address asks for, if it is one of those offered. */
+export function levelOf(value: unknown): { level?: number } {
+  return typeof value === 'number' && LEVELS.some((l) => l.value === String(value)) ? { level: value } : {}
+}
+
 /** The views of who may work on alerts, and of everybody. */
 export const SHOW: { value: Show; label: string }[] = [
   { value: 'todo', label: 'To do' },

@@ -65,7 +65,7 @@ const INVOLVED: [&str; 5] = [
     ecs::DESTINATION_IP,
 ];
 
-const ID: &str = "alert.id";
+pub(crate) const ID: &str = "alert.id";
 
 /// Opens the store of alerts in `dir`.
 ///

@@ -426,6 +426,23 @@ The ATT&CK map shows which of the 227 techniques of
 alerts told of, and leads to both. © 2026 The MITRE Corporation. This work is
 reproduced and distributed with the permission of The MITRE Corporation.
 
+## Dashboards
+
+Five come with Wardeon: security at a glance, sign-ins, web and WAF, changes on hosts,
+and firewalls and network. Analysts add their own on the Dashboards page, from nothing or
+as a copy of another, and everybody who can sign in sees them. A panel shows one number,
+how something was over time, the largest groups of a field, or the latest events, of the
+events a search finds or of alerts. Each leads to what it counted, and can be shown as a
+table or downloaded as CSV.
+
+The hub counts when somebody looks, for at most three seconds a panel and the latest
+first. If there was more than it had time for, the panel says since when it counted.
+[ADR 0032](doc/adr/0032-dashboards-are-questions-the-hub-counts-when-asked.md) says why it
+works like this.
+
+A search that is needed again is kept under a name with the button Keep on the Search
+page, for everybody.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to

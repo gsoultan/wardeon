@@ -25,6 +25,8 @@ mod configuration;
 mod configuration_api;
 mod console;
 mod countries;
+mod dashboards;
+mod dashboards_api;
 mod devices;
 mod devices_api;
 mod door;
@@ -79,10 +81,11 @@ use door::Door;
 use ingest::Trusted;
 use intake::Intake;
 use proto::wardeon::v1::{
-    AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
-    DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
-    NotificationServiceServer, PackageServiceServer, PlaybookServiceServer, ResponseServiceServer,
-    RuleServiceServer, ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
+    AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DashboardServiceServer,
+    DetectionServiceServer, DeviceServiceServer, ExceptionServiceServer, HubServiceServer,
+    InventoryServiceServer, NotificationServiceServer, PackageServiceServer, PlaybookServiceServer,
+    ResponseServiceServer, RuleServiceServer, ThreatServiceServer, UpdateServiceServer,
+    VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -212,6 +215,7 @@ fn run(
             .max_message_size(MAX_MESSAGE_BYTES)
             .add_service(Guard::new(HubServiceServer(api.clone()), &access))
             .add_service(Guard::new(DetectionServiceServer(api.clone()), &access))
+            .add_service(Guard::new(DashboardServiceServer(api.clone()), &access))
             .add_service(Guard::new(AgentServiceServer(api.clone()), &access))
             .add_service(Guard::new(AccessServiceServer(api.clone()), &access))
             .add_service(Guard::new(UpdateServiceServer(api.clone()), &access))

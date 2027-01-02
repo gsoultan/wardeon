@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use talus::{
-    Durability, Options, Query, RealEnv, Row, Talus, Value, WalOptions, WriteBatch, field,
-    parse_query_at,
+    Durability, Options, Query, RealEnv, Row, Talus, TextQuery, Value, WalOptions, WriteBatch,
+    field, parse_query_at,
 };
 use wardeon_core::{Event, Severity, ecs};
 use wardeon_detect::correlate::EventRef;
@@ -258,13 +258,13 @@ pub struct Search<'a> {
     pub deadline: Instant,
 }
 
-/// Finds events, newest first.
+/// Reads the text of a search.
 ///
 /// # Errors
-/// If the text cannot be understood or the store cannot be read.
-pub fn search(db: &Talus, s: &Search<'_>) -> Result<pb::SearchEventsResponse, SearchError> {
-    let text = levels(s.text);
-    let q = parse_query_at(&text, s.now).map_err(|e| {
+/// If it cannot be understood, in words for whoever typed it.
+pub fn parse(text: &str, now: u64) -> Result<TextQuery, SearchError> {
+    let text = levels(text);
+    let q = parse_query_at(&text, now).map_err(|e| {
         SearchError::Text(format!("{} at character {}", e.message, chars(&text, e.at)))
     })?;
     if q.aggregate.is_some() || !q.fields.is_empty() || !q.body {
@@ -272,6 +272,15 @@ pub fn search(db: &Talus, s: &Search<'_>) -> Result<pb::SearchEventsResponse, Se
             "a search lists events, so nothing but a limit may follow |".to_owned(),
         ));
     }
+    Ok(q)
+}
+
+/// Finds events, newest first.
+///
+/// # Errors
+/// If the text cannot be understood or the store cannot be read.
+pub fn search(db: &Talus, s: &Search<'_>) -> Result<pb::SearchEventsResponse, SearchError> {
+    let q = parse(s.text, s.now)?;
     let limit = usize::try_from(q.limit).unwrap_or(usize::MAX).min(s.limit);
     let mut out = pb::SearchEventsResponse::default();
     if limit == 0 {

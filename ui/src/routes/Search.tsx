@@ -3,12 +3,18 @@
 
 import { Alert, Button, Code, Group, List, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
 import { Code as Status } from '@connectrpc/connect'
+import { IconBookmark } from '@tabler/icons-react'
 import { useForm } from '@tanstack/react-form'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useState } from 'react'
 import { EventTable } from '../components/EventTable'
+import { KeptSearches, SearchDialog, searchesQuery, type Task } from '../components/KeptSearches'
+import { MAX_SEARCHES } from '../lib/dashboards'
 import { since } from '../lib/format'
 import { call, hub } from '../lib/hub'
+import { mayWork } from '../lib/work'
+import { sessionQuery } from '../queryClient'
 import { useUi } from '../store/ui'
 
 /** The longest query the console sends; the hub enforces its own limit too. */
@@ -97,17 +103,21 @@ function SearchFor({ q }: { q: string }) {
         </form.Field>
       </form>
       {q === '' ? (
-        <Alert color="gray" title="What you can search for">
-          <List size="sm" spacing={4}>
-            {EXAMPLES.map(([query, finds]) => <List.Item key={query}><Code>{query}</Code> {finds}</List.Item>)}
-          </List>
-        </Alert>
+        <>
+          <Alert color="gray" title="What you can search for">
+            <List size="sm" spacing={4}>
+              {EXAMPLES.map(([query, finds]) => <List.Item key={query}><Code>{query}</Code> {finds}</List.Item>)}
+            </List>
+          </Alert>
+          <KeptSearches />
+        </>
       ) : found.isPending ? (
         <Group gap="xs"><Loader size="xs" /><Text>Searching…</Text></Group>
       ) : found.isError ? (
         <Alert color="red" title="The search did not run">{found.error.message}</Alert>
       ) : (
         <>
+          <Keep q={q} />
           {found.data.pages.some((p) => p.damagedBlocks > 0n) && (
             <Alert color="red" title="Some stored events could not be read">Part of the hub's disk is damaged, so events may be missing here. The hub's log says which files.</Alert>
           )}
@@ -129,5 +139,25 @@ function SearchFor({ q }: { q: string }) {
         </>
       )}
     </Stack>
+  )
+}
+
+/** Offers to keep the search that ran, or says what it is kept as. */
+function Keep({ q }: { q: string }) {
+  const [task, setTask] = useState<Task | null>(null)
+  const mayKeep = mayWork(useQuery(sessionQuery).data?.session?.role)
+  const list = useQuery(searchesQuery)
+  const all = list.data?.searches
+  const kept = all?.find((s) => s.search === q)
+  if (list.isError) return <Alert color="red" title="Kept searches could not be loaded">{list.error.message}</Alert>
+  if (all === undefined) return null
+  if (kept !== undefined) return <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Kept as {kept.name}.</Text>
+  if (!mayKeep) return null
+
+  return (
+    <Group>
+      <Button variant="default" disabled={all.length >= MAX_SEARCHES} leftSection={<IconBookmark size={16} aria-hidden />} onClick={() => setTask({ do: 'keep', search: q })}>Keep</Button>
+      <SearchDialog task={task} close={() => setTask(null)} />
+    </Group>
   )
 }

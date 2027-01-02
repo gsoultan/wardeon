@@ -20,6 +20,15 @@
   --color-accent: #2bb3a3;
   --color-critical: #ff6b5a;
   --color-high: #f5b947;
+  /* Of charts, in the order they are given out: told apart by people who do
+     not see red from green too, on the ground of a card. */
+  --color-series-1: #338ced;
+  --color-series-2: #e76624;
+  --color-series-3: #00a888;
+  --color-series-4: #d28e05;
+  --color-series-5: #e24d8b;
+  --color-series-6: #0aac23;
+  --color-series-rest: #7d8590;
 }
 
 body {

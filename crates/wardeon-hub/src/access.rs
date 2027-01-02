@@ -107,6 +107,10 @@ pub fn need(service: &str, method: &str) -> Need {
             "ListAlerts" | "GetAlert" | "ListIncidents" | "GetIncident" | "ListRules"
             | "GetCoverage",
         )
+        | (
+            "wardeon.v1.DashboardService",
+            "Count" | "ListDashboards" | "GetDashboard" | "ListSearches",
+        )
         | ("wardeon.v1.ExceptionService", "ListExceptions")
         | ("wardeon.v1.ConfigurationService", "ListChecks" | "GetCheck" | "ListCheckedHosts")
         | ("wardeon.v1.DeviceService", "ListDevices")
@@ -125,6 +129,10 @@ pub fn need(service: &str, method: &str) -> Need {
         )
         | ("wardeon.v1.AgentService", "ListAgents") => Need::Role(Role::Viewer),
         ("wardeon.v1.DetectionService", "WorkOnAlerts" | "MoveAlerts" | "ListOwners")
+        | (
+            "wardeon.v1.DashboardService",
+            "SaveDashboard" | "RemoveDashboard" | "SaveSearch" | "RemoveSearch",
+        )
         | ("wardeon.v1.InventoryService", "RefreshHost")
         | ("wardeon.v1.ResponseService", "StartAction" | "EndAction")
         | ("wardeon.v1.VulnerabilityService", "CheckVulnerabilities") => Need::Role(Role::Analyst),
