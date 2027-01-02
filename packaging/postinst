@@ -26,6 +26,10 @@ if [ -d /run/systemd/system ]; then
     if [ -e /usr/lib/systemd/system/@NAME@-respond.socket ]; then
         deb-systemd-invoke start @NAME@-respond.socket || true
     fi
+    # Docker starts it from now on; one that runs already has not.
+    if [ -e /usr/lib/systemd/system/@NAME@-containers.service ] && systemctl is-active --quiet docker.service; then
+        deb-systemd-invoke restart @NAME@-containers.service || true
+    fi
 fi
 
 told=@ALWAYS@

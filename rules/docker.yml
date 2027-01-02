@@ -1,0 +1,391 @@
+# What Docker does on a host, as the agent tells it (ADR 0036). Each line says
+# what happened, and of a container that begins also what of the host it has.
+title: Container runs with all the rights of the host
+id: 055665f0-fbb3-484e-8ef1-52125425b7b2
+status: stable
+level: high
+description: >-
+  Docker started a container as privileged. Whoever is root in it is root on the
+  host: it may load kernel modules and mount the host's disks. Somebody who may
+  use Docker and nothing else gets the whole host that way. See who started it
+  and why; what it needs is mostly one right or one device, which can be given
+  alone.
+tags: [attack.privilege-escalation, attack.execution, attack.t1611, attack.t1610]
+falsepositives:
+  - Docker in Docker, and machines that build images
+  - A VPN or a tool that looks after the host
+logsource:
+  product: docker
+detection:
+  selection:
+    event.action: start
+    container.security_context.privileged: 'true'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.security_context.privileged: 'true'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4'}
+      - source: wardeon.docker
+        fields: {event.action: 'die', container.name: 'shop', process.exit_code: '0'}
+---
+title: Container can change the host's own files
+id: e8cd8ad5-eb17-4f64-8d26-8110f5913f13
+status: stable
+level: high
+description: >-
+  A container was started with a folder of the host that it can write to and that
+  decides what the host runs: the whole disk, /etc, the home of root or the
+  programs. With a line for cron or a key for SSH in there, whoever is in the
+  container is on the host. Give it only the folder it needs, or :ro.
+tags: [attack.privilege-escalation, attack.persistence, attack.t1611, attack.t1610]
+falsepositives:
+  - A tool that looks after the host from a container
+logsource:
+  product: docker
+detection:
+  start:
+    event.action: start
+  folder:
+    container.mounts|re: '(^|, )/((etc|root|boot|dev|proc|sys|usr|bin|sbin|lib|lib64|usr/bin|usr/sbin|usr/local|usr/local/bin|usr/lib|usr/lib/systemd|usr/lib/systemd/system|etc/systemd|etc/systemd/system|etc/cron\.d|etc/ssh|etc/sudoers\.d|etc/pam\.d|root/\.ssh|var/spool/cron|var/lib|var/lib/docker)(/crontabs)?)?:[^,:]*(,|$)'
+  condition: start and folder
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/:/host'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/srv/shop:/data, /etc/cron.d:/cron, /etc/localtime:/etc/localtime:ro'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/:/rootfs:ro, /srv/etc:/etc'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/etc/nginx:/etc/nginx, /srv/shop:/data'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4'}
+---
+title: Container can give orders to Docker
+id: 141ec2c0-e004-4dce-88d3-9be1ca37417a
+status: stable
+level: medium
+description: >-
+  A container was started with the socket of Docker or containerd in it. What can
+  write there can start another container with the whole host in it, so a hole in
+  this one is a hole in the host. :ro does not help, for that is about the file
+  and not about what is said through it. A proxy that lets only some questions
+  through does.
+tags: [attack.privilege-escalation, attack.t1611, attack.t1610]
+falsepositives:
+  - Tools that show or update containers, such as Portainer and Watchtower
+  - A reverse proxy that finds its sites by itself, such as Traefik
+logsource:
+  product: docker
+detection:
+  start:
+    event.action: start
+  socket:
+    container.mounts|re: '(^|/)(docker|containerd|podman|crio|dockershim)\.sock:|(^|, )(/var)?/run(/docker|/containerd|/podman|/crio)?:'
+  condition: start and socket
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/var/run/docker.sock:/var/run/docker.sock:ro'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/srv/a:/a, /run:/host/run'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/run/postgresql:/run/postgresql, /srv/docker.sock.d:/x'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4'}
+---
+title: Container can read what the host keeps for itself
+id: 2d2c309b-a082-4acb-80a5-0dd9001a6566
+status: stable
+level: low
+description: >-
+  A container was started with the whole disk, /etc or somebody's home in it, to
+  read. The hashes of passwords, the keys of the host and those of its users are
+  there. Programs that measure a host are often started so, and seldom need it.
+tags: [attack.credential-access, attack.t1552.001, attack.t1611]
+falsepositives:
+  - Programs that measure the host, such as node-exporter, cAdvisor and Netdata
+  - Backups
+logsource:
+  product: docker
+detection:
+  start:
+    event.action: start
+  folder:
+    container.mounts|re: '(^|, )/(etc|etc/ssh|root|root/\.ssh|home|home/[^/,:]+|home/[^/,:]+/\.ssh|var/lib|var/lib/docker)?:[^,:]*:ro(,|$)'
+  condition: start and folder
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/:/rootfs:ro'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/home/ann:/backup:ro'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/etc/localtime:/etc/localtime:ro, /srv/home:/home:ro'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.mounts: '/home/ann/site:/site:ro'}
+---
+title: Container has rights that lead out of it
+id: a700bc19-bafe-4860-84f8-5bd63f658226
+status: stable
+level: medium
+description: >-
+  A container was started with a right that is as good as the host's own, among
+  the host's processes, or without what holds containers in. It is not much
+  harder to get out of than one with all rights. See whether it needs that.
+tags: [attack.privilege-escalation, attack.t1611, attack.t1610]
+falsepositives:
+  - Programs that measure the host or look for faults in others
+  - A VPN or software for backups that mounts disks
+logsource:
+  product: docker
+detection:
+  start:
+    event.action: start
+  right:
+    container.capabilities|re: '(^|, )(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|DAC_READ_SEARCH|BPF)(,|$)'
+  processes:
+    container.host.namespaces|contains: pid
+  open:
+    container.security_options|contains: [seccomp=unconfined, 'seccomp:unconfined', apparmor=unconfined, 'apparmor:unconfined', systempaths=unconfined]
+  all:
+    container.security_context.privileged: 'true'
+  condition: start and (right or processes or open) and not all
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.capabilities: 'NET_ADMIN, SYS_ADMIN'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.host.namespaces: 'network, pid'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.security_options: 'seccomp=unconfined'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.capabilities: 'NET_ADMIN, NET_RAW'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.host.namespaces: 'network'}
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4', container.security_options: 'no-new-privileges'}
+---
+title: Shell opened in a container
+id: 44a15d89-8f61-4037-9d50-c5f76eb1135c
+status: stable
+level: low
+description: >-
+  Somebody opened a shell in a running container with docker exec. Nothing that
+  runs by itself does: a health check or a job names its command. If it was
+  nobody you know, somebody has the use of Docker on this host, which is to be
+  root on it. What was typed there the audit of Linux tells.
+tags: [attack.execution, attack.t1609, attack.t1059.004]
+falsepositives:
+  - Somebody looks after the application
+logsource:
+  product: docker
+detection:
+  selection:
+    event.action: exec_start
+    process.command_line|re: '^(/usr)?(/bin/)?(busybox )?(ba|da|z|k|a|fi)?sh( -[il]+| --login)*$'
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'exec_start', container.name: 'shop', process.command_line: 'sh'}
+      - source: wardeon.docker
+        fields: {event.action: 'exec_start', container.name: 'shop', process.command_line: '/bin/bash -l'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'exec_start', container.name: 'shop', process.command_line: '/bin/sh -c php artisan schedule:run'}
+      - source: wardeon.docker
+        fields: {event.action: 'exec_start', container.name: 'shop', process.command_line: 'pg_dump shop'}
+---
+title: Container mines cryptocurrency
+id: 6868d91d-937f-4a19-93e7-5c178af34e81
+status: stable
+level: high
+description: >-
+  A container was started from an image that is made for mining. That is what most
+  of those do who find a Docker that anybody may use. Remove the container, and
+  look how somebody came to start it: Docker listening on the network without TLS
+  (ports 2375 and 2376) or a tool with its socket.
+tags: [attack.impact, attack.execution, attack.t1496.001, attack.t1610]
+falsepositives:
+  - Somebody mines on their own host
+logsource:
+  product: docker
+detection:
+  start:
+    event.action: start
+  image:
+    container.image.name|contains: [xmrig, minerd, cpuminer, ccminer, cgminer, nbminer, ethminer, monero, kinsing, cryptonight, randomx, minergate]
+  condition: start and image
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'sweet_cori', container.image.name: 'docker.io/metal3d/xmrig:latest'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'examiner:2'}
+      - source: wardeon.docker
+        fields: {event.action: 'pull', container.image.name: 'xmrig'}
+---
+title: All that is in a container was taken out
+id: 63d45566-fb46-4844-bd71-435fd3cca141
+status: stable
+level: low
+description: >-
+  The files of a container were written to one file, its memory was, or it was
+  made an image. Passwords and keys that an application was given are in there.
+  Backups and somebody who looks for a fault do that too.
+tags: [attack.collection, attack.t1005, attack.t1074.001]
+falsepositives:
+  - Backups, and somebody who keeps the state of a container to look at it
+logsource:
+  product: docker
+detection:
+  selection:
+    event.action: [export, commit, checkpoint]
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'export', container.name: 'shop'}
+      - source: wardeon.docker
+        fields: {event.action: 'commit', container.name: 'shop', docker.image.new: 'x:latest'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'archive-path', container.name: 'shop'}
+      - source: wardeon.docker
+        fields: {event.action: 'save', container.image.name: 'shop:4'}
+---
+title: Container had no memory left
+id: 654875df-ce5c-4601-819d-c4315875d214
+status: stable
+level: medium
+description: >-
+  The kernel ended a program in a container because it used more memory than the
+  container or the host has. The application was gone for a moment, or still is.
+  Once is a leak or a limit that is too low. Often, when somebody asks for
+  it, is an attack on it.
+tags: [attack.impact, attack.t1499]
+falsepositives:
+  - A limit that is too low for what the application does
+logsource:
+  product: docker
+detection:
+  selection:
+    event.action: oom
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'oom', container.name: 'shop'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'die', container.name: 'shop', process.exit_code: '137'}
+---
+title: Docker said something that could not be read
+id: 2aebb812-645e-4117-be49-986be3a6cfce
+status: stable
+level: medium
+description: >-
+  An event of Docker was longer than 1 MiB, or broken. A container can be given
+  labels that long, which has no use but to hide how it was started. Look on the
+  host at what docker ps --all shows.
+tags: [attack.defense-evasion, attack.t1562.006]
+falsepositives:
+  - A version of Docker that Wardeon does not know yet
+logsource:
+  product: docker
+detection:
+  selection:
+    event.action: unreadable
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'unreadable'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'start', container.name: 'shop', container.image.name: 'shop:4'}
+---
+title: Container ended with an error
+id: b39c15f3-7f54-4df7-839e-9e041f9ae58a
+name: docker_failed
+status: stable
+level: informational
+description: >-
+  A program in a container ended by itself and said that something was wrong. Not
+  an alert by itself.
+tags: [attack.impact, attack.t1499]
+falsepositives:
+  - Any program that fails once
+logsource:
+  product: docker
+detection:
+  ended:
+    event.action: die
+  asked:
+    process.exit_code: ['0', '130', '137', '143']
+  condition: ended and not asked
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: 'die', container.name: 'shop', process.exit_code: '1'}
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: 'die', container.name: 'shop', process.exit_code: '143'}
+      - source: wardeon.docker
+        fields: {event.action: 'die', container.name: 'shop', process.exit_code: '0'}
+---
+title: Container fails again and again
+id: 4b584e85-8631-4f84-b41b-6ba3c3c082ea
+name: docker_failing
+status: stable
+level: medium
+description: >-
+  A container ended with an error 5 times within 10 minutes, and Docker starts
+  it each time. The application does not work. Its own log says why: docker logs
+  and its name.
+tags: [attack.impact, attack.t1499]
+falsepositives:
+  - Something it needs, such as its database, is being updated
+correlation:
+  type: event_count
+  rules: [docker_failed]
+  group-by: [host.name, container.name]
+  timespan: 10m
+  condition:
+    gte: 5
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.docker
+        fields: {event.action: die, container.name: shop, process.exit_code: '1', host.name: web-01}
+        repeat: 5
+        every: 1m
+    benign:
+      - source: wardeon.docker
+        fields: {event.action: die, container.name: shop, process.exit_code: '1', host.name: web-01}
+        repeat: 5
+        every: 5m
+      - source: wardeon.docker
+        fields: {event.action: die, container.name: 'job-{n}', process.exit_code: '1', host.name: web-01}
+        repeat: 9
+        every: 10s

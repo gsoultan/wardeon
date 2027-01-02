@@ -12,11 +12,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
+use wardeon_agent::containers::{self, Docker};
 use wardeon_agent::inventory::{self, Host};
 use wardeon_agent::respond::linux::{self, Linux, System};
 use wardeon_agent::respond::{self, Allowed, Ask, Helper, Rules};
 use wardeon_agent::say;
-use wardeon_core::service;
+use wardeon_core::service::{self, BAD_SETTINGS};
 
 use crate::Shared;
 use crate::config::{Config, HUB};
@@ -45,6 +46,9 @@ pub fn command(args: &[&str], _: fn() -> u8) -> Option<ExitCode> {
         let rules = Rules { allowed, hub };
         Helper::new(Linux::new("/".as_ref(), System), dir.as_ref(), rules)
     };
+    if args == ["containers"] {
+        return Some(containers());
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |t| i64::try_from(t.as_nanos()).unwrap_or(i64::MAX));
     let done = match args {
@@ -68,6 +72,32 @@ pub fn command(args: &[&str], _: fn() -> u8) -> Option<ExitCode> {
             ExitCode::FAILURE
         }
     })
+}
+
+/// Tells what Docker does, which systemd runs as long as Docker.
+fn containers() -> ExitCode {
+    let set = std::env::var(containers::SETTING).ok();
+    let socket = match containers::socket(set.as_deref()) {
+        Ok(Some(socket)) => socket,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(why) => {
+            say!("{}: {why}", containers::SETTING);
+            return BAD_SETTINGS.into();
+        }
+    };
+    let seen = std::env::var_os("RUNTIME_DIRECTORY").map(|d| PathBuf::from(d).join("seen"));
+    let told = containers::run(
+        &Docker::new(socket),
+        seen.as_deref(),
+        &mut io::stdout().lock(),
+    );
+    match told {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            say!("{e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Where a new version is that is to be installed: the units say.

@@ -1,0 +1,62 @@
+# Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# Whoever may use Docker's socket is root on this host, so the agent, which
+# talks to the network, may not. This has the socket and no network, writes
+# what Docker does to the journal, and the agent reads it there (ADR 0036). It
+# runs as long as Docker does, and never where there is none.
+[Unit]
+Description=Wardeon agent: writes down what Docker does
+Documentation=https://github.com/gsoultan/wardeon
+BindsTo=docker.service
+After=docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/wardeon-agent containers
+EnvironmentFile=-/etc/wardeon/agent.env
+UnsetEnvironment=WARDEON_AGENT_KEY
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wardeon-docker
+# How far it has read.
+RuntimeDirectory=wardeon-agent-containers
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+# A setting that makes no sense: trying again would not help.
+RestartPreventExitStatus=78
+
+# Root, for the socket is root's, without any right that root has beyond it.
+CapabilityBoundingSet=
+CPUWeight=20
+MemoryMax=32M
+TasksMax=4
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=docker.service

@@ -332,7 +332,7 @@ fn every_dashboard_that_comes_with_the_hub_can_be_read_and_asked() {
     let blocks = BUILT_IN.lines().filter(|l| l.starts_with("dashboard "));
     let all = built_in();
     assert_eq!(all.len(), blocks.count());
-    assert!(all.len() >= 5);
+    assert!(all.len() >= 6);
     let (db, _) = stored(&dir);
     let mut text = format!("{HEAD}\n");
     for d in &all {

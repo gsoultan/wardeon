@@ -141,6 +141,46 @@ panel The latest changes to packages and accounts
 look events
 events source = wardeon.inventory
 wide yes
+dashboard containers
+name Containers
+about What Docker did on hosts with an agent.
+panel Containers started
+look number
+events source = wardeon.docker and event.action = start
+panel Commands run in containers
+look number
+events source = wardeon.docker and event.action = exec_start
+panel Containers that ended with an error
+look number
+events source = wardeon.docker and event.action = die and not process.exit_code in (0, 130, 137, 143)
+panel Images fetched
+look number
+events source = wardeon.docker and event.action = pull
+panel What happened over time
+look time
+events source = wardeon.docker
+of-each event.action
+wide yes
+panel Containers with the most going on
+look top
+events source = wardeon.docker
+of-each container.name
+panel Images started most
+look top
+events source = wardeon.docker and event.action = start
+of-each container.image.name
+panel Commands run most
+look top
+events source = wardeon.docker and event.action = exec_start
+of-each process.command_line
+panel Containers that end with an error most
+look top
+events source = wardeon.docker and event.action = die and not process.exit_code in (0, 130, 137, 143)
+of-each container.name
+panel The latest containers with something of their host
+look events
+events source = wardeon.docker and (exists(container.mounts) or exists(container.security_context.privileged))
+wide yes
 dashboard network
 name Firewalls and network
 about What firewalls let through and stopped, and how much was sent.

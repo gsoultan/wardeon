@@ -934,7 +934,7 @@ fn prepare(
     // A log line may say in its header that it is from the hub or from an
     // agent's own checks. Whoever can write to the log wrote that.
     let from = event.source();
-    let of_hosts = [source::INTEGRITY, source::INVENTORY].contains(&from);
+    let of_hosts = [source::INTEGRITY, source::INVENTORY, source::DOCKER].contains(&from);
     if source::is_ours(from) && (!ours || (!of_hosts && sender != HUB)) {
         event.set_source(source::FORGED);
     }

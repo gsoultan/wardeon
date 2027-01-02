@@ -22,6 +22,8 @@ pub const CONFIGURATION: &str = "wardeon.configuration";
 pub const SYSLOG: &str = "syslog";
 /// What Linux's audit service tells, once its records are together.
 pub const AUDIT: &str = "auditd";
+/// What Docker does on a host, which a helper of the agent asks it.
+pub const DOCKER: &str = "wardeon.docker";
 /// A log line that says it is from one of these.
 pub const FORGED: &str = "not-wardeon";
 
@@ -53,6 +55,7 @@ mod tests {
             INVENTORY,
             VULNERABILITY,
             CONFIGURATION,
+            DOCKER,
             "Wardeon.HUB",
             "wardeon.",
         ] {

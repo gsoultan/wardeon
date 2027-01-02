@@ -11,7 +11,7 @@ or a value in the registry that matters changes, an inventory of each host
 (packages, open ports, processes, accounts), how it is set up, and what is known to be wrong with
 its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (223 come with it, and you write your own in the console), alerts that show what they are based on and go to
+rules (235 come with it, and you write your own in the console), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -202,6 +202,27 @@ whatever name.
 What is typed on a command line is in there, and so are passwords that somebody
 types there. Where programs connect to can be recorded as well, which is a lot:
 take away the `#` in the last line of that file.
+
+### What Docker does
+
+Whoever may use Docker is root on its host, so Wardeon tells what is done with
+it: which containers start and what of the host they have, what is run in them
+with `docker exec`, files that are copied out of them, images that are fetched
+or written to a file, and containers that fail. There is nothing to set up. The
+package brings a second service, `wardeon-agent-containers`, that runs as long as
+Docker does. It has Docker's socket and no network; the agent has the network
+and not the socket.
+
+`Container shop was started from image shop:4, with all the rights of this
+host` is such an event. Twelve rules look at them, for instance for a container
+that can write to `/etc` of its host, one that can give orders to Docker, and a
+shell that is opened in one. A dashboard of its own shows the rest. Commands
+that a container runs to see whether it is well are left out, for they come
+every few seconds.
+
+It reaches the agent through the journal. Where that is not read
+(`WARDEON_AGENT_JOURNALD=off`) nothing of it is sent. Podman and a Docker that is
+not root's are not told of yet.
 
 ### Containers, functions and your own programs
 
@@ -697,6 +718,7 @@ through it count for all its clients together.
 | `WARDEON_AGENT_JOURNALD` | on where systemd runs | Whether to read the journal |
 | `WARDEON_AGENT_AUDIT` | `on`, on Linux | Whether to send what Linux's audit service writes to `/var/log/audit/audit.log`, or where else that is |
 | `WARDEON_AGENT_AUDIT_SKIP` | what the journal tells too, if that is read, and `NETFILTER_CFG,BPF` | The kinds of its records to leave out, with `*` for all that begin so |
+| `WARDEON_AGENT_CONTAINERS` | `on`, where Docker runs | Whether to tell what Docker does, or where its socket is |
 | `WARDEON_AGENT_INTEGRITY` | `on` | Whether to tell of files that are created, changed or deleted |
 | `WARDEON_AGENT_INTEGRITY_PATHS` | `/etc`, `/boot`, the folders of system programs and of systemd's units, crontabs, and `.ssh` of root and of each `/home/*` | Which, with all that is below them: absolute paths with commas between them, at most 64. A `*` is any one name |
 | `WARDEON_AGENT_INTEGRITY_SKIP` | what changes by itself, such as `/etc/mtab` | Which of those not |

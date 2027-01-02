@@ -708,6 +708,16 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             });
             return Ok(tests);
         }
+        "docker" => {
+            tests.push(source_is(&[source::DOCKER]));
+            if service.is_empty() && category.is_empty() {
+                return Ok(tests);
+            }
+            return err(
+                l.line,
+                "what Docker does is one log, without services or categories",
+            );
+        }
         p if devices(p, &service).is_some() => {
             tests.push(source_is(&devices(p, &service).unwrap_or_default()));
             match category.as_str() {
@@ -1510,6 +1520,7 @@ mod tests {
         }
         for (log, want) in [
             ("product: macos", "`macos`"),
+            ("product: docker\n  service: nosuch", "without services"),
             ("product: linux\n  category: dns_query", "`dns_query`"),
             ("product: windows\n  service: nosuch", "`nosuch`"),
             ("product: windows\n  category: nosuch", "`nosuch`"),

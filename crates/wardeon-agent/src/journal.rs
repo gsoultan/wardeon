@@ -17,6 +17,7 @@
 
 use std::io::{self, BufRead};
 
+use wardeon_core::json::{self, Spare, Value};
 use wardeon_core::{Event, Severity, ecs, source};
 
 /// The journal's own field names that become event fields, and their ECS
@@ -35,6 +36,11 @@ const FIELDS: [(&[u8], &str); 6] = [
     (b"_TRANSPORT", "log.syslog.transport"),
 ];
 
+/// What the helper that asks Docker calls itself, and its unit. Anybody may
+/// write to the journal under the first. The second is from the journal.
+const DOCKER: &str = "wardeon-docker";
+const DOCKER_UNIT: &str = "wardeon-agent-containers.service";
+
 /// Reads export-format entries from `input`.
 pub struct Reader<R> {
     input: R,
@@ -46,6 +52,8 @@ pub struct Reader<R> {
     comm: String,
     has_identifier: bool,
     fields_seen: bool,
+    spare: Spare,
+    kept: String,
 }
 
 impl<R: BufRead> Reader<R> {
@@ -62,6 +70,8 @@ impl<R: BufRead> Reader<R> {
             comm: String::new(),
             has_identifier: false,
             fields_seen: false,
+            spare: Spare::default(),
+            kept: String::new(),
         }
     }
 
@@ -90,6 +100,11 @@ impl<R: BufRead> Reader<R> {
                 if !self.has_identifier && !self.comm.is_empty() {
                     self.event.set_source(source::allowed(&self.comm));
                 }
+                if self.event.source() == DOCKER
+                    && self.event.field("systemd.unit") == Some(DOCKER_UNIT)
+                {
+                    self.docker();
+                }
                 return Ok(Some((&self.event, &self.cursor)));
             }
             self.fields_seen = true;
@@ -109,6 +124,38 @@ impl<R: BufRead> Reader<R> {
                 }
                 None => self.binary_field()?,
             }
+        }
+    }
+
+    /// Makes the entry what the helper says in it. It is not about the helper.
+    fn docker(&mut self) {
+        let Reader {
+            event, spare, kept, ..
+        } = self;
+        kept.clear();
+        kept.push_str(event.message());
+        // What it has to say for itself is no object, and stays as it is.
+        if !kept.starts_with('{') {
+            return;
+        }
+        for (_, name) in &FIELDS {
+            if *name != ecs::HOST_NAME {
+                event.remove_field(name);
+            }
+        }
+        event.set_source(source::DOCKER);
+        let whole = json::object(kept, true, spare, |name, value| match (name, value) {
+            ("message", Value::Text(t)) => drop(event.set_message(t)),
+            ("@timestamp", Value::Number(n)) => {
+                if let Ok(n) = n.parse() {
+                    event.set_time_unix_nanos(n);
+                }
+            }
+            (_, Value::Text(t)) => drop(event.push_field(name, t)),
+            _ => {}
+        });
+        if whole.is_err() {
+            event.add_lost(1);
         }
     }
 
@@ -303,6 +350,64 @@ mod tests {
         };
         assert_eq!(e.field("user.id"), None);
         assert_eq!(e.field("process.user.id"), Some("0"));
+    }
+
+    fn docker(unit: &str, message: &str) -> Event {
+        let text = format!(
+            "__CURSOR=c1\n__REALTIME_TIMESTAMP=5\n_HOSTNAME=web-01\n_UID=0\n_PID=9\n\
+             SYSLOG_IDENTIFIER=wardeon-docker\n_SYSTEMD_UNIT={unit}\n\
+             _EXE=/usr/bin/wardeon-agent\nMESSAGE={message}\n\n"
+        );
+        let mut r = Reader::new(text.as_bytes(), 4096, Limits::DEFAULT);
+        match r.next_entry() {
+            Ok(Some((e, _))) => e.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_the_helper_says_of_docker_is_about_docker() {
+        let said = r#"{"message":"In container \"a\" was run: id","event.action":"exec_start","container.name":"a","@timestamp":1798874037637917339}"#;
+        let e = docker("wardeon-agent-containers.service", said);
+        assert_eq!(e.source(), source::DOCKER);
+        assert_eq!(e.message(), r#"In container "a" was run: id"#);
+        assert_eq!(e.time_unix_nanos(), 1_798_874_037_637_917_339);
+        let fields: Vec<_> = e.fields().collect();
+        let want = [
+            ("host.name", "web-01"),
+            ("event.action", "exec_start"),
+            ("container.name", "a"),
+        ];
+        assert_eq!(fields, want, "nothing of the helper itself");
+        assert_eq!(e.lost(), 0);
+        // One that is cut says what is left of it, and that it was cut.
+        let cut = docker("wardeon-agent-containers.service", &said[..90]);
+        assert_eq!(cut.source(), source::DOCKER);
+        assert_eq!(
+            (cut.field("event.action"), cut.lost()),
+            (Some("exec_start"), 1)
+        );
+        // And what it has to say for itself is from a program like others.
+        let own = docker(
+            "wardeon-agent-containers.service",
+            "wardeon-agent: no Docker",
+        );
+        assert_eq!(own.source(), "wardeon-docker");
+        assert_eq!(own.field("process.pid"), Some("9"));
+    }
+
+    /// Anybody may call themselves that in the journal.
+    #[test]
+    fn nobody_else_says_what_docker_does() {
+        for unit in [
+            "user@1000.service",
+            "",
+            "wardeon-agent-containers.service.d",
+        ] {
+            let e = docker(unit, r#"{"message":"m","event.action":"start"}"#);
+            assert_eq!(e.source(), "wardeon-docker");
+            assert_eq!(e.field("event.action"), None);
+        }
     }
 
     /// Whoever gets a byte that is no UTF-8 into what a program logs would

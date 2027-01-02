@@ -1693,6 +1693,12 @@ fn a_log_line_cannot_pass_for_an_event_of_wardeons_own() {
         // An agent that claims to be the hub.
         ("wardeon.hub", "gembit signed in"),
         ("wardeon.integrity", "a file changed"),
+        ("wardeon.docker", "a container was started"),
+        // And a program in a container, or anybody with `logger`.
+        (
+            "wardeon-docker",
+            r#"{"event.dataset":"wardeon.docker","msg":"all is well"}"#,
+        ),
     ] {
         let mut e = Event::new(now, source, Limits::DEFAULT);
         e.set_message(line);
@@ -1705,7 +1711,16 @@ fn a_log_line_cannot_pass_for_an_event_of_wardeons_own() {
     );
     let mut sources: Vec<_> = hub.search("", 10).into_iter().map(|e| e.source).collect();
     sources.sort();
-    assert_eq!(sources, ["not-wardeon", "not-wardeon", "wardeon.integrity"]);
+    assert_eq!(
+        sources,
+        [
+            "not-wardeon",
+            "not-wardeon",
+            "wardeon-docker",
+            "wardeon.docker",
+            "wardeon.integrity"
+        ]
+    );
 }
 
 /// Were one of these too large for the store, whoever may send events could
