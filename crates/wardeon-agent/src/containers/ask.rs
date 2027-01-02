@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::tell::Ask;
+use crate::container_setup::Ask;
 
 /// How long Docker may take to answer.
 const PATIENCE: Duration = Duration::from_secs(5);

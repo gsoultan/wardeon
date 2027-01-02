@@ -48,8 +48,10 @@ pub struct Config {
     /// Which of `files` is the log of Linux's audit, and what not to send of
     /// it.
     pub audit: Option<Audit>,
-    /// The containers of Docker whose logs to read, and where they are.
-    pub containers: Option<(PathBuf, Names)>,
+    /// The folder in which Docker keeps its containers, and those whose logs
+    /// to read.
+    pub containers: PathBuf,
+    pub container_logs: Option<Names>,
     /// The logs of Windows to read.
     pub logs: Vec<Log>,
     pub start: Start,
@@ -126,8 +128,8 @@ fn audit(journald: bool, get: &impl Fn(&str) -> Option<String>) -> io::Result<Op
     Ok(Some(Audit { path, skip }))
 }
 
-/// The containers whose logs to read.
-fn containers(get: &impl Fn(&str) -> Option<String>) -> io::Result<Option<(PathBuf, Names)>> {
+/// Where containers are, and those whose logs to read.
+fn containers(get: &impl Fn(&str) -> Option<String>) -> io::Result<(PathBuf, Option<Names>)> {
     const LOGS: &str = "WARDEON_AGENT_CONTAINER_LOGS";
     const FOLDER: &str = "WARDEON_AGENT_CONTAINER_FOLDER";
     let usual = system::CONTAINERS.into();
@@ -135,7 +137,7 @@ fn containers(get: &impl Fn(&str) -> Option<String>) -> io::Result<Option<(PathB
         .try_into()
         .map_err(|_| bad(FOLDER, "must be an absolute path".into()))?;
     let names = Names::read(get(LOGS).as_deref()).map_err(|why| bad(LOGS, why))?;
-    Ok(names.map(|n| (folder, n)))
+    Ok((folder, names))
 }
 
 /// Most paths to check or to skip.
@@ -368,7 +370,7 @@ impl Config {
         {
             files.push(a.path.clone());
         }
-        let containers = containers(&get)?;
+        let (containers, container_logs) = containers(&get)?;
         let start = match get("WARDEON_AGENT_START").as_deref().map(str::trim) {
             None | Some("" | "end") => Start::End,
             Some("beginning") => Start::Beginning,
@@ -407,6 +409,7 @@ impl Config {
             journald,
             audit,
             containers,
+            container_logs,
             logs: logs(&get)?,
             start,
             max_line,

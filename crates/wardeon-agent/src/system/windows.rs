@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
-use wardeon_agent::inventory::{self, Host};
+use wardeon_agent::inventory::{self, Host, Known};
 use wardeon_agent::respond::windows::Windows;
 use wardeon_agent::respond::{self, Asks, Helper, Rules};
 use wardeon_agent::{os, say};
@@ -444,13 +444,16 @@ pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
     let (channel, name) = (channel.clone(), config.name.clone());
     // Beside what else the agent keeps, in a folder nobody else can read.
     let saved = config.state.as_ref().map(|s| s.with_file_name("programs"));
-    let watched = config.integrity.is_some();
+    let known = Known {
+        integrity: config.integrity.is_some(),
+        containers: config.containers.clone(),
+    };
     config.inventory.then(|| {
         drop(kinetio::spawn(inventory::run(
             channel,
             name,
             Host::new(saved),
-            watched,
+            known,
             asked,
         )));
         ask

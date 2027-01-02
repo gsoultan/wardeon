@@ -36,6 +36,7 @@ enum InventoryPart {
   INVENTORY_PART_PROCESSES = 5;
   INVENTORY_PART_ACCOUNTS = 6;
   INVENTORY_PART_SETTINGS = 7;
+  INVENTORY_PART_CONTAINERS = 8;
 }
 
 // One part of a host, as the agent sends it and the hub keeps it. Only what is
@@ -52,6 +53,7 @@ message Inventory {
   repeated Process processes = 7;
   repeated LocalAccount accounts = 8;
   repeated Setting settings = 9;
+  repeated Container containers = 10;
 }
 
 message System {
@@ -172,6 +174,56 @@ message LocalAccount {
   bool can_sign_in = 9;
 }
 
+// What a container does.
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  // It was made and never started.
+  CONTAINER_STATE_CREATED = 1;
+  CONTAINER_STATE_RUNNING = 2;
+  // All in it stands still, and nothing ended.
+  CONTAINER_STATE_PAUSED = 3;
+  // It ended, and Docker starts it again.
+  CONTAINER_STATE_RESTARTING = 4;
+  CONTAINER_STATE_ENDED = 5;
+  // Docker could not delete all of it.
+  CONTAINER_STATE_DEAD = 6;
+}
+
+// A container of Docker, running or not, and what it has of its host.
+message Container {
+  string name = 1;
+  // All 64 digits.
+  string id = 2;
+  string image = 3;
+  ContainerState state = 4;
+  int64 created_unix_nanos = 5;
+  // 0 if it never was, as with the one below.
+  int64 started_unix_nanos = 6;
+  int64 ended_unix_nanos = 7;
+  // What its program ended with the last time.
+  int32 exit_code = 8;
+  // With its arguments. What looks like a password is left out.
+  string command = 9;
+  // The account in it that runs that.
+  string user = 10;
+  // The ports of the host that lead into it while it runs, such as
+  // "0.0.0.0:8080->80/tcp", with commas between them as in all below.
+  string ports = 11;
+  // It may do all that the host may.
+  bool privileged = 12;
+  // The host's files it has, such as "/etc:/host:ro" for /etc as /host, which
+  // it may only read.
+  string mounts = 13;
+  // What it shares with the host: "network", "pid" and "ipc".
+  string shares = 14;
+  // The rights it has beyond the usual ones, such as "NET_ADMIN".
+  string capabilities = 15;
+  // The host's devices it has.
+  string devices = 16;
+  // What holds it in and was changed, such as "seccomp=unconfined".
+  string security = 17;
+}
+
 message ReportInventoryRequest {
   // The agent's name.
   string sender = 1;
@@ -242,7 +294,7 @@ message GetHostResponse {
 }
 
 message SearchInventoryRequest {
-  // Packages, ports, processes or accounts.
+  // Any but the system and the network.
   InventoryPart part = 1;
   // Of this host only, or of all if empty.
   string host = 2;
@@ -273,6 +325,7 @@ message InventoryItem {
   Process process = 4;
   LocalAccount account = 5;
   Setting setting = 6;
+  Container container = 7;
 }
 
 message RefreshHostRequest {

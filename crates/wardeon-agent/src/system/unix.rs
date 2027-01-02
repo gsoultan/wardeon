@@ -13,7 +13,7 @@ use kinetio::signal::{self, Signal, Signals};
 use kinetio::sync::mpsc::{self, Sender};
 use kinetio_http::grpc::Channel;
 use wardeon_agent::containers::{self, Docker};
-use wardeon_agent::inventory::{self, Host};
+use wardeon_agent::inventory::{self, Host, Known};
 use wardeon_agent::respond::linux::{self, Linux, System};
 use wardeon_agent::respond::{self, Allowed, Ask, Helper, Rules};
 use wardeon_agent::say;
@@ -182,13 +182,16 @@ pub fn read_logs(_: &Arc<Shared>, _: &Config, _: &mut State) -> io::Result<()> {
 pub fn inventory(channel: &Channel, config: &Config) -> Option<Sender<()>> {
     let (ask, asked) = mpsc::channel(1);
     let (channel, name) = (channel.clone(), config.name.clone());
-    let watched = config.integrity.is_some();
+    let known = Known {
+        integrity: config.integrity.is_some(),
+        containers: config.containers.clone(),
+    };
     config.inventory.then(|| {
         drop(kinetio::spawn(inventory::run(
             channel,
             name,
             Host::new("/".as_ref()),
-            watched,
+            known,
             asked,
         )));
         ask

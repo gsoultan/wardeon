@@ -42,8 +42,8 @@ pub(crate) fn unread(e: io::Error) -> SearchError {
 
 /// Whether the hub may look for `part` in every host.
 fn is_list(part: InventoryPart) -> bool {
-    use InventoryPart::{Accounts, Packages, Ports, Processes, Settings};
-    [Packages, Ports, Processes, Accounts, Settings].contains(&part)
+    use InventoryPart::{Accounts, Containers, Packages, Ports, Processes, Settings};
+    [Packages, Ports, Processes, Accounts, Settings, Containers].contains(&part)
 }
 
 impl Api {
@@ -177,7 +177,7 @@ impl InventoryService for Api {
         words(&req.filter)?;
         if !is_list(req.part) {
             return Err(Status::invalid_argument(
-                "ask for packages, ports, processes, accounts or settings",
+                "ask for packages, ports, processes, accounts, settings or containers",
             ));
         }
         if req.host.len() > MAX_NAME_BYTES {

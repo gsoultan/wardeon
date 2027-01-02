@@ -11,7 +11,6 @@
 //!
 //! It asks Docker for three things and has no words for any other.
 
-mod about;
 mod ask;
 mod tell;
 #[cfg(test)]
@@ -21,7 +20,9 @@ use std::io::{self, BufRead, BufReader, Read as _, Write};
 use std::path::{Path, PathBuf};
 
 pub use ask::Docker;
-pub use tell::{Ask, Teller};
+pub use tell::Teller;
+
+pub use crate::container_setup::Ask;
 
 /// Where Docker listens.
 pub const SOCKET: &str = "/run/docker.sock";

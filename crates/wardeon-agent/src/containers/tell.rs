@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use wardeon_core::ecs;
 use wardeon_core::json::{self, Spare, Value};
 
-use super::about::{About, MAX_LIST_BYTES, mark};
+use crate::container_setup::{About, Ask, MAX_LIST_BYTES, cut, mark};
 
 /// How many containers are remembered, which is for their health checks. One
 /// that was forgotten is asked about again.
@@ -24,21 +24,6 @@ const MAX_COMMAND_BYTES: usize = 4096;
 const MAX_TEXT_BYTES: usize = 512;
 /// How much of a command is in the sentence.
 const MAX_SAID_BYTES: usize = 200;
-
-/// Who knows more of a container.
-pub trait Ask {
-    /// The answer to `GET what`, if there is one.
-    fn ask(&self, what: &str) -> Option<String>;
-}
-
-/// `text` up to `most` bytes.
-pub fn cut(text: &str, most: usize) -> &str {
-    if text.len() <= most {
-        return text;
-    }
-    let end = (0..=most).rev().find(|i| text.is_char_boundary(*i));
-    text.get(..end.unwrap_or(0)).unwrap_or("")
-}
 
 /// Turns Docker's events into lines. Allocates nothing once it has seen its
 /// longest event, but for what is asked of a container.

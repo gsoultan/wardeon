@@ -277,7 +277,7 @@ fn start(channel: Channel, config: Config) -> io::Result<()> {
         } else {
             ""
         },
-        if config.containers.is_some() {
+        if config.container_logs.is_some() {
             " and what containers write"
         } else {
             ""

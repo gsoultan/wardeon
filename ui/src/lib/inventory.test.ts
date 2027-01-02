@@ -3,8 +3,8 @@
 
 import { expect, test } from 'bun:test'
 import { create } from '@bufbuild/protobuf'
-import { NetworkInterfaceSchema } from '../gen/wardeon/v1/inventory_pb'
-import { changesOn, choice, machine, notable, reach, size } from './inventory'
+import { ContainerSchema, ContainerState, NetworkInterfaceSchema } from '../gen/wardeon/v1/inventory_pb'
+import { changesOn, choice, machine, notable, ofHost, reach, since, size } from './inventory'
 
 test('the address says what is chosen, and anything else in it is left out', () => {
   expect(choice({ show: 'ports', q: 443 })).toEqual({ show: 'ports', q: '443' })
@@ -26,6 +26,21 @@ test('a machine is described by what is known of it', () => {
   expect(machine({ vendor: 'Dell Inc.', model: 'PowerEdge R660' })).toBe('Dell Inc. PowerEdge R660')
   expect(machine({ vendor: 'KVM', model: 'KVM Virtual Machine' })).toBe('KVM Virtual Machine')
   expect(machine({ vendor: '', model: '' })).toBe('')
+})
+
+test('a container says since when it runs or how it ended, and nothing if it never ran', () => {
+  const at = BigInt(Date.now() - 3 * 3_600_000) * 1_000_000n
+  const of = (state: ContainerState) => since(create(ContainerSchema, { state, startedUnixNanos: at - 1n, endedUnixNanos: at, exitCode: 137 }))
+  expect(of(ContainerState.RUNNING)).toBe('Started 3 hours ago')
+  expect(of(ContainerState.PAUSED)).toBe('Started 3 hours ago')
+  expect(of(ContainerState.ENDED)).toBe('Ended 3 hours ago with code 137')
+  expect(since(create(ContainerSchema, { state: ContainerState.CREATED }))).toBe('')
+})
+
+test('what a container has of its host is a line for each kind there is', () => {
+  const c = create(ContainerSchema, { mounts: '/etc:/host:ro', capabilities: 'NET_ADMIN' })
+  expect(ofHost(c)).toEqual(['Files: /etc:/host:ro', 'Rights: NET_ADMIN'])
+  expect(ofHost(create(ContainerSchema, {}))).toEqual([])
 })
 
 test('interfaces without an address are left out, unless they listen in', () => {

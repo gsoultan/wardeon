@@ -194,10 +194,8 @@ fn what_a_container_has_of_its_host_is_told_when_it_begins() {
         ("container.host.namespaces", "network, pid"),
         ("container.capabilities", "NET_RAW, SYS_ADMIN"),
         ("container.devices", "/dev/sda"),
-        (
-            "container.security_options",
-            "label=disable, seccomp=unconfined",
-        ),
+        // Docker itself added the other one.
+        ("container.security_options", "seccomp=unconfined"),
     ] {
         assert_eq!(get(&line, name), want, "{name}");
     }
@@ -262,7 +260,7 @@ fn many_mounts_do_not_hide_the_one_that_matters() {
     list.push_str(r#"{"Type":"bind","Source":"/","Destination":"/host","RW":true}"#);
     let told = mounts(&mut Said::default(), &list);
     assert!(told.starts_with("/:/host, "), "{told}");
-    assert!(told.len() <= about::MAX_LIST_BYTES);
+    assert!(told.len() <= crate::container_setup::MAX_LIST_BYTES);
     // Nor does one with a comma look like two.
     let list = r#"{"Type":"bind","Source":"/srv/a, /b","Destination":"/a","RW":true}"#;
     assert_eq!(mounts(&mut Said::default(), list), "/srv/a; /b:/a");

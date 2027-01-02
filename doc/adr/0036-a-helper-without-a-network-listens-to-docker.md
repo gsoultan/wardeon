@@ -48,6 +48,11 @@ talks to the network.
   while the agent ran, and let go once it was read to its end and the container
   is gone. Off by default: it can be more than all else a host sends.
 
+- **Which containers there are the agent reads from the same files**, as one more
+  part of the inventory (ADR 0020). Once a minute it asks for the time of two files
+  of each, and reads them only if one changed. Up to 1,000 on a host, running or
+  not. Their environment is left out, for it is where passwords are.
+
 ## Alternatives
 
 - **The agent in the group `docker`.** One line in its unit, and whoever finds a

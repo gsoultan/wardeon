@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // One host: what it is, how it is connected, and what is installed, listens,
-// runs and can sign in there.
+// runs, can sign in and is in a container there.
 
 import { Alert, Badge, Breadcrumbs, Button, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -196,9 +196,9 @@ function Lists({ host, lists }: { host: string; lists: GetHostResponse['lists'] 
     <>
       <Group justify="space-between">
         <Title order={2} size="h4">What is on it</Title>
-        <Group gap="xs">
+        <Group gap="xs" maw="100%">
           {busy && <Loader size="xs" aria-label="Refreshing" />}
-          <SegmentedControl aria-label="What to list" size="xs" value={show} onChange={(v) => go(v as List, typed)} data={LIST_NAMES.map((value) => ({ value, label: LISTS[value].label }))} />
+          <SegmentedControl aria-label="What to list" size="xs" maw="100%" style={{ overflowX: 'auto' }} value={show} onChange={(v) => go(v as List, typed)} data={LIST_NAMES.map((value) => ({ value, label: LISTS[value].label }))} />
         </Group>
       </Group>
       <TextInput label="Filter" placeholder={placeholder} maxLength={MAX_FILTER} value={typed} onChange={(e) => type(e.currentTarget.value)} />
