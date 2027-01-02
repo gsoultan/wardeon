@@ -117,7 +117,7 @@ function Details({ alert: a, events, history, exceptionFields }: DetailsProps) {
               )}
               {known.map((f) => (
                 <Table.Tr key={f.name}>
-                  <Table.Th w="36%" scope="row"><Text size="sm" ff="monospace" c="dimmed">{f.name}</Text></Table.Th>
+                  <Table.Th w="36%" scope="row"><Text size="sm" ff="monospace" c="dimmed" style={{ wordBreak: 'break-word' }}>{f.name}</Text></Table.Th>
                   <Table.Td>
                     <TextLink to="/search" search={{ q: searchFor(f.name, f.value) }} size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>{f.value}</TextLink>
                   </Table.Td>

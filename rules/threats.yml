@@ -1,0 +1,180 @@
+# What names something on a list of addresses, names or files that are known to
+# be bad (ADR 0027). On the internet, such addresses knock on every door all
+# day, so that one of them came by is marked in the event and is no alert.
+title: A host talked to something on a threat list
+id: 3f0c8b71-52d6-4a1e-9b04-6e7d21c5a801
+status: stable
+level: high
+description: >-
+  A computer of yours opened a connection to an address or a host that is on
+  one of your threat lists, or a sensor saw it do so. Programs that took over
+  a computer call home like this. The alert says which list it is, and what is
+  on it. Find the program that did it before you look at anything else.
+tags: [attack.command-and-control, attack.t1071]
+falsepositives:
+  - An address that had another owner when it was put on the list
+  - A mail server or a DNS server that answers whoever asks
+logsource:
+  category: threat_list
+detection:
+  selection:
+    threat.enrichments.matched.field: [destination.ip, destination.domain]
+  stopped:
+    event.type: denied
+  condition: selection and not stopped
+wardeon:
+  group-by: [host.name, threat.enrichments.matched.atomic]
+  tests:
+    attack:
+      - source: fortinet.traffic
+        message: 'allowed'
+        fields: {event.type: allowed, source.ip: 10.0.0.5, destination.ip: 203.0.113.7, threat.feed.name: Botnets, threat.enrichments.matched.field: destination.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+      - source: app
+        message: 'connected'
+        fields: {destination.domain: a.bad.example.com, threat.feed.name: Botnets, threat.enrichments.matched.field: destination.domain, threat.enrichments.matched.atomic: a.bad.example.com}
+    benign:
+      - source: fortinet.traffic
+        message: 'denied'
+        fields: {event.type: denied, source.ip: 10.0.0.5, destination.ip: 203.0.113.7, threat.feed.name: Botnets, threat.enrichments.matched.field: destination.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+      - source: nginx
+        message: 'GET /'
+        fields: {source.ip: 203.0.113.7, threat.feed.name: Botnets, threat.enrichments.matched.field: source.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+      - source: app
+        message: 'connected'
+        fields: {destination.ip: 203.0.113.7}
+---
+title: A connection to something on a threat list was stopped
+id: 8a4e6d29-1c73-4f5b-a8e2-0b9f5d7c3e02
+status: stable
+level: medium
+description: >-
+  A computer of yours tried to reach an address or a host that is on one of
+  your threat lists, and a firewall did not let it. Nothing got out this time,
+  but a program on that computer still tries.
+tags: [attack.command-and-control, attack.t1071]
+falsepositives:
+  - An address that had another owner when it was put on the list
+  - Somebody followed a link in a mail
+logsource:
+  category: threat_list
+detection:
+  selection:
+    threat.enrichments.matched.field: [destination.ip, destination.domain]
+    event.type: denied
+  condition: selection
+wardeon:
+  group-by: [host.name, threat.enrichments.matched.atomic]
+  tests:
+    attack:
+      - source: fortinet.traffic
+        message: 'denied'
+        fields: {event.type: denied, source.ip: 10.0.0.5, destination.ip: 203.0.113.7, threat.feed.name: Botnets, threat.enrichments.matched.field: destination.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+    benign:
+      - source: fortinet.traffic
+        message: 'denied'
+        fields: {event.type: denied, source.ip: 203.0.113.7, destination.ip: 192.0.2.1, threat.feed.name: Botnets, threat.enrichments.matched.field: source.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+---
+title: A host asked for the address of a name on a threat list
+id: c5d20f94-7b8e-4613-b6fa-94e1a3d8b703
+status: stable
+level: high
+description: >-
+  A computer of yours asked the DNS where a host is that is on one of your
+  threat lists. Whoever asks is about to connect. Find the program that asked.
+tags: [attack.command-and-control, attack.t1071.004]
+falsepositives:
+  - A mail server that checks where a mail is from
+  - A page or a mail that names the host, in a browser that looks ahead
+logsource:
+  category: threat_list
+detection:
+  selection:
+    threat.enrichments.matched.field: dns.question.name
+  condition: selection
+wardeon:
+  group-by: [host.name, threat.enrichments.matched.atomic]
+  tests:
+    attack:
+      - source: microsoft-windows-sysmon
+        message: 'Dns query'
+        fields: {dns.question.name: a.bad.example.com, threat.feed.name: Botnets, threat.enrichments.matched.field: dns.question.name, threat.enrichments.matched.atomic: a.bad.example.com}
+    benign:
+      - source: microsoft-windows-sysmon
+        message: 'Dns query'
+        fields: {dns.question.name: example.com}
+---
+title: Somebody signed in from an address on a threat list
+id: e17b9a63-04f8-4d2c-8d59-b2c6f0e49a04
+status: stable
+level: high
+description: >-
+  A sign-in worked, and it came from an address that is on one of your threat
+  lists. Whoever it was had the password or the key. Unless you know who that
+  is, lock the account and look at what was done since.
+tags: [attack.initial-access, attack.t1078]
+falsepositives:
+  - Somebody who works over Tor or a VPN, if such addresses are on the list
+logsource:
+  category: threat_list
+detection:
+  selection:
+    threat.enrichments.matched.field: source.ip
+  worked:
+    event.category: authentication
+    event.outcome: success
+  ssh:
+    event.action: ssh-login
+    event.outcome: success
+  windows:
+    event.provider: Microsoft-Windows-Security-Auditing
+    event.code: 4624
+  condition: selection and (worked or ssh or windows)
+wardeon:
+  group-by: [source.ip, user.name]
+  tests:
+    attack:
+      - source: sshd
+        message: 'Accepted publickey for root from 203.0.113.7 port 52222 ssh2'
+        fields: {threat.feed.name: Botnets, threat.enrichments.matched.field: source.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+      - source: microsoft-windows-security-auditing
+        message: 'An account was successfully logged on.'
+        fields: {event.provider: Microsoft-Windows-Security-Auditing, event.code: 4624, source.ip: 203.0.113.7, user.name: eve, threat.feed.name: Botnets, threat.enrichments.matched.field: source.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+    benign:
+      - source: sshd
+        message: 'Failed password for root from 203.0.113.7 port 52222 ssh2'
+        fields: {threat.feed.name: Botnets, threat.enrichments.matched.field: source.ip, threat.enrichments.matched.atomic: 203.0.113.7}
+      - source: sshd
+        message: 'Accepted publickey for root from 192.0.2.5 port 52222 ssh2'
+---
+title: A file on a threat list
+id: 6b92e5d7-3a1f-4c80-97d4-f8a05c2b1d05
+status: stable
+level: critical
+description: >-
+  A file on one of your computers, or a program that ran there, is one that is
+  on a threat list, known by its hash. It is that file and no other. Cut the
+  host off, then find out how the file got there.
+tags: [attack.execution, attack.t1204.002]
+falsepositives:
+  - A tool that an administrator uses and attackers use as well
+  - A sample in a laboratory
+logsource:
+  category: threat_list
+detection:
+  selection:
+    threat.enrichments.matched.field: [file.hash.sha256, winlog.event_data.Hashes]
+  condition: selection
+wardeon:
+  group-by: [host.name, threat.enrichments.matched.atomic]
+  tests:
+    attack:
+      - source: wardeon.integrity
+        message: '/usr/bin/x was added'
+        fields: {event.action: created, file.path: /usr/bin/x, threat.feed.name: Samples, threat.enrichments.matched.field: file.hash.sha256, threat.enrichments.matched.atomic: abab}
+      - source: microsoft-windows-sysmon
+        message: 'Process Create'
+        fields: {process.executable: 'C:\x.exe', threat.feed.name: Samples, threat.enrichments.matched.field: winlog.event_data.Hashes, threat.enrichments.matched.atomic: abab}
+    benign:
+      - source: wardeon.integrity
+        message: '/usr/bin/x was added'
+        fields: {event.action: created, file.path: /usr/bin/x}

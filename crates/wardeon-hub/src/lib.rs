@@ -48,6 +48,8 @@ mod syslog;
 mod testing;
 #[cfg(test)]
 mod tests;
+mod threats;
+mod threats_api;
 mod update;
 mod update_api;
 mod vulnerabilities;
@@ -75,7 +77,7 @@ use proto::wardeon::v1::{
     AccessServiceServer, AgentServiceServer, ConfigurationServiceServer, DetectionServiceServer,
     DeviceServiceServer, ExceptionServiceServer, HubServiceServer, InventoryServiceServer,
     NotificationServiceServer, PackageServiceServer, PlaybookServiceServer, ResponseServiceServer,
-    UpdateServiceServer, VulnerabilityServiceServer,
+    ThreatServiceServer, UpdateServiceServer, VulnerabilityServiceServer,
 };
 use state::Shared;
 pub use update::{HUB, Mode as Updating, by_hand as update_by_hand};
@@ -217,6 +219,7 @@ fn run(
             .add_service(Guard::new(ConfigurationServiceServer(api.clone()), &access))
             .add_service(Guard::new(ResponseServiceServer(api.clone()), &access))
             .add_service(Guard::new(PlaybookServiceServer(api.clone()), &access))
+            .add_service(Guard::new(ThreatServiceServer(api.clone()), &access))
             .add_service(Guard::new(ingest.clone(), &access))
             .fallback(plain);
         intake.before(services)

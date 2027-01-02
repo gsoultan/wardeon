@@ -684,6 +684,11 @@ fn source_tests(d: &Node) -> Res<Vec<Expr>> {
             is(ecs::EVENT_ACTION, &["created", "modified"]),
             starts(ecs::FILE_PATH, &["/"]),
         ]),
+        // Wardeon's own: what names something on one of the hub's lists.
+        "threat_list" => tests.push(Expr::Test(
+            Field::Named(ecs::THREAT_LIST.to_owned()),
+            Check::Exists,
+        )),
         "webserver" => tests.push(source_is(&[decode::WEB_ACCESS])),
         // What a sensor lets through, a firewall behind it may still stop.
         "firewall" => tests.extend([passed_or_not(), Expr::Not(Box::new(from_any(SENSORS)))]),

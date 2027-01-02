@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+// Lists of addresses, names and files that are known to be bad (ADR 0027).
+syntax = "proto3";
+
+package wardeon.v1;
+
+service ThreatService {
+  // All of them, by name. There are at most 20.
+  rpc ListThreatLists(ListThreatListsRequest) returns (ListThreatListsResponse);
+  // What an administrator wrote on one.
+  rpc ReadThreatEntries(ReadThreatEntriesRequest) returns (ReadThreatEntriesResponse);
+  // Adds one, or changes the one with the same number.
+  rpc SetThreatList(SetThreatListRequest) returns (SetThreatListResponse);
+  // Has the hub get one again now.
+  rpc RefreshThreatList(RefreshThreatListRequest) returns (RefreshThreatListResponse);
+  rpc RemoveThreatList(RemoveThreatListRequest) returns (RemoveThreatListResponse);
+}
+
+message ThreatList {
+  // 0 for a new one.
+  uint64 id = 1;
+  // What an alert calls it.
+  string name = 2;
+  bool enabled = 3;
+  // Whether the hub gets it from an address. Else its entries are written
+  // here.
+  bool is_web = 4;
+  // Where it is. Never told, as it may have a key in it: `origin` is. Empty
+  // for the one there was.
+  string url = 5;
+  // How often the hub gets it: 1 to 168.
+  uint32 hours = 6;
+  // One to a line. Never told here: ReadThreatEntries does.
+  string entries = 7;
+}
+
+message ThreatListStatus {
+  ThreatList list = 1;
+  // The start of its address, up to the path.
+  string origin = 2;
+  // Who changed it last, and when.
+  string by = 3;
+  int64 changed_unix_nanos = 4;
+  // What is on it. All are 0 until the hub has it.
+  uint32 networks = 5;
+  uint32 names = 6;
+  uint32 hashes = 7;
+  // Lines that name something else, such as the address of one page, or what
+  // is never looked for, such as private addresses.
+  uint32 left_out = 8;
+  // When the hub got what it has; 0 if it has nothing.
+  int64 got_unix_nanos = 9;
+  // Why it has nothing newer, or does not use what it has. Empty if it does.
+  string problem = 10;
+  // Whether it is being got now, or is about to be.
+  bool is_getting = 11;
+  // Events that named something on it since the hub started, and when the
+  // last of them came.
+  uint64 hits = 12;
+  int64 last_hit_unix_nanos = 13;
+}
+
+message ListThreatListsRequest {}
+
+message ListThreatListsResponse {
+  repeated ThreatListStatus lists = 1;
+  // How many this version of the hub cannot read, and does not use.
+  uint32 unreadable = 2;
+}
+
+message ReadThreatEntriesRequest {
+  uint64 id = 1;
+}
+
+message ReadThreatEntriesResponse {
+  string entries = 1;
+}
+
+message SetThreatListRequest {
+  ThreatList list = 1;
+}
+
+message SetThreatListResponse {
+  uint64 id = 1;
+}
+
+message RefreshThreatListRequest {
+  uint64 id = 1;
+}
+
+message RefreshThreatListResponse {}
+
+message RemoveThreatListRequest {
+  uint64 id = 1;
+}
+
+message RemoveThreatListResponse {}

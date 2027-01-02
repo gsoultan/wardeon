@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! An event costs the hub no allocation, from the socket to the log: read,
-//! named, matched against every rule, held against the exceptions, followed
-//! and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
+//! named, held against the lists of what is bad, matched against every rule,
+//! held against the exceptions, followed and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
 //!
 //! A push itself allocates a little (the request, the answer), so two
 //! pushes of one size in bytes are compared, one of few long events and one
@@ -43,6 +43,17 @@ until 0
 reason nobody
 contains source.ip 9.9.9
 ";
+
+/// Half of the events name an address on this list.
+const LISTS: &str = "\
+wardeon-threat-lists 1
+list 1
+name Guessers
+on yes
+by gembit
+changed 1
+";
+const LISTED: &str = "198.51.100.9\n192.0.2.0/24\nbad.example.com\n";
 
 /// What sends its log as syslog, from this computer.
 const DEVICES: &str = "\
@@ -206,6 +217,9 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("exceptions"), EXCEPTIONS).unwrap();
     std::fs::write(dir.join("devices"), DEVICES).unwrap();
+    std::fs::write(dir.join("threat-lists"), LISTS).unwrap();
+    std::fs::create_dir(dir.join("threats")).unwrap();
+    std::fs::write(dir.join("threats/1.list"), LISTED).unwrap();
     let (addr, syslog) = (free(), free());
     let settings = Settings::read(|n| match n {
         "WARDEON_HUB_LISTEN" => Some(addr.clone()),
