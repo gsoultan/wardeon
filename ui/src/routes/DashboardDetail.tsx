@@ -92,6 +92,7 @@ function usePaper(): Date | null {
 function Details({ dashboard: d }: { dashboard: Dashboard }) {
   const range = useUi((s) => s.timeRange)
   const counted = usePaper()
+  const isCounting = useIsFetching({ predicate: isCount }) > 0
 
   return (
     <>
@@ -101,6 +102,8 @@ function Details({ dashboard: d }: { dashboard: Dashboard }) {
         {!d.builtIn && <Text size="sm" c="dimmed" title={time(d.changedUnixNanos)}>Changed by {d.changedBy}, {ago(d.changedUnixNanos)}</Text>}
         {/* On the screen the time range is at the top of the console. */}
         <Text size="sm" c="dimmed" className="only-print">{LAST[range]}, counted by Wardeon {counted?.toLocaleString()}</Text>
+        {/* The button waits for the panels, the menu of the browser does not. */}
+        {isCounting && <Text size="sm" className="only-print">Some of this was still being counted, and may be of another time range. Print it again.</Text>}
         <Work dashboard={d} />
       </Stack>
       <Grid>
