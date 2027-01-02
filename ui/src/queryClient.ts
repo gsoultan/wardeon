@@ -5,7 +5,7 @@ import { notifications } from '@mantine/notifications'
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query'
 import { NextStep, type Session } from './gen/wardeon/v1/access_pb'
 import { ApiError } from './lib/api'
-import { access, call } from './lib/hub'
+import { access, call, hub } from './lib/hub'
 
 // Bounded by design: unused results are dropped after five minutes, and a
 // failed request is retried once, not three times, so a hub under load is
@@ -24,6 +24,12 @@ export const sessionQuery = queryOptions({
   queryFn: ({ signal }) => call(() => access.getSession({}, { signal, timeoutMs: 10_000 })),
   staleTime: Infinity,
   gcTime: Infinity,
+})
+
+/** How the hub is. The overview asks again and again, and the rest once. */
+export const statusQuery = queryOptions({
+  queryKey: ['hub', 'status'],
+  queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
 })
 
 /**

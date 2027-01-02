@@ -10,6 +10,10 @@
 pub const SOURCE_IP: &str = "source.ip";
 /// The address a connection went to.
 pub const DESTINATION_IP: &str = "destination.ip";
+/// The country the first is in, in two capital letters.
+pub const SOURCE_COUNTRY: &str = "source.geo.country_iso_code";
+/// The same of where it went.
+pub const DESTINATION_COUNTRY: &str = "destination.geo.country_iso_code";
 /// The account an action was done as.
 pub const USER_NAME: &str = "user.name";
 /// The Windows domain, or the host, that knows the account.

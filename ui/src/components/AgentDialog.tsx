@@ -9,7 +9,8 @@ import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { agentSettings, isLoopback, MAX_NAME, nameProblem, programLine, RELEASES, windowsInstall } from '../lib/agents'
-import { agents, call, hub } from '../lib/hub'
+import { agents, call } from '../lib/hub'
+import { statusQuery } from '../queryClient'
 
 /** What the Agents page is asked to do, and to which agent. */
 export type Task = { do: 'add' } | { do: 'replace' | 'remove'; name: string }
@@ -133,8 +134,7 @@ const SETTINGS = {
 function Key({ name, value, isNew = false, close }: { name: string; value: string; isNew?: boolean; close: () => void }) {
   const [system, setSystem] = useState<System>('linux')
   const status = useQuery({
-    queryKey: ['hub', 'status'],
-    queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
+    ...statusQuery,
     enabled: isNew,
   })
   const origin = window.location.origin

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use wardeon_update::command;
 
+use crate::countries;
 use crate::update::{self, Mode};
 use crate::vulnerabilities::Source;
 
@@ -48,6 +49,9 @@ const DEFAULT_UPDATES_FROM: &str = "https://github.com/gsoultan/wardeon/releases
 /// The lists of known vulnerabilities, made once a day.
 const DEFAULT_VULNERABILITIES: &str =
     "https://github.com/gsoultan/wardeon/releases/download/vulnerabilities";
+
+/// The list of every month, which needs no account and asks for a link.
+const DEFAULT_COUNTRIES: &str = "https://download.db-ip.com/free/dbip-country-lite-YYYY-MM.csv.gz";
 
 const DEFAULT_TELEGRAM: &str = "https://api.telegram.org";
 
@@ -115,6 +119,9 @@ pub struct Settings {
     /// be wrong with what is installed on the hosts, and where the lists are
     /// from.
     pub vulnerabilities: Source,
+    /// `WARDEON_HUB_COUNTRIES`: whether it says in which country an address
+    /// is, and where the list for that is from.
+    pub countries: countries::Source,
 }
 
 impl Settings {
@@ -215,7 +222,21 @@ impl Settings {
                 )));
             }
         };
+        let from = file("WARDEON_HUB_COUNTRIES");
+        let countries = match from.as_deref().map(str::trim) {
+            None | Some("on") => countries::Source::Web(DEFAULT_COUNTRIES.to_owned()),
+            Some("off") => countries::Source::Off,
+            Some(v) if on_the_web(v) => countries::Source::Web(v.to_owned()),
+            Some(v) if Path::new(v).is_absolute() => countries::Source::File(v.into()),
+            Some(v) => {
+                return Err(wrong(format!(
+                    "WARDEON_HUB_COUNTRIES must be on, off, an address that begins with \
+                     https:// or http://, or a file that begins with /, got {v:?}"
+                )));
+            }
+        };
         Ok(Settings {
+            countries,
             listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
             workers: usize::try_from(workers).unwrap_or(1),
             data: var("WARDEON_HUB_DATA").map_or_else(|| DEFAULT_DATA.into(), PathBuf::from),
@@ -376,6 +397,22 @@ mod tests {
         assert_eq!(of("http://mirror.example/v/"), web(mirror));
         assert_eq!(of(folder), Some(Source::Folder(folder.into())));
         for bad in ["yes", "srv/vulnerabilities", "ftp://mirror.example"] {
+            let e = with(NAME, bad).err().map(|e| e.to_string());
+            assert!(e.is_some_and(|e| e.contains(NAME)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_list_of_countries_is_from_the_web_or_a_file() {
+        const NAME: &str = "WARDEON_HUB_COUNTRIES";
+        use countries::Source;
+        let of = |v| with(NAME, v).map(|s| s.countries).ok();
+        assert_eq!(of("on"), Some(Source::Web(DEFAULT_COUNTRIES.to_owned())));
+        assert_eq!(of(" off "), Some(Source::Off));
+        let (mirror, file) = ("http://mirror.example/YYYY-MM.gz", "/srv/list-YYYY-MM.csv");
+        assert_eq!(of(mirror), Some(Source::Web(mirror.to_owned())));
+        assert_eq!(of(file), Some(Source::File(file.into())));
+        for bad in ["yes", "srv/list.csv", "ftp://mirror.example"] {
             let e = with(NAME, bad).err().map(|e| e.to_string());
             assert!(e.is_some_and(|e| e.contains(NAME)), "{bad}");
         }

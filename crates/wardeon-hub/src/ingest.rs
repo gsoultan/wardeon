@@ -34,6 +34,7 @@ use crate::access::Access;
 use crate::accounts::{HUB, MAX_NAME_BYTES};
 use crate::alerts::{self, Raise, Versions, next_id};
 use crate::configuration::Configuration;
+use crate::countries::{Countries, Keeper as Mapper, Table};
 use crate::door::Door;
 use crate::events;
 use crate::inventory::Inventories;
@@ -107,6 +108,7 @@ pub struct Ingest {
     pub(crate) notices: Arc<Notices>,
     pub(crate) playbooks: Arc<Playbooks>,
     pub(crate) threats: Arc<Threats>,
+    pub(crate) countries: Arc<Countries>,
     pub(crate) inventory: Arc<Inventories>,
     pub(crate) vulnerabilities: Arc<Vulnerabilities>,
     pub(crate) configuration: Arc<Configuration>,
@@ -154,8 +156,10 @@ pub fn start(
     let (notices, woken) = Notices::open(&shared.settings)?;
     let (playbooks, seen) = Playbooks::open(&shared.settings.data, &shared.rules)?;
     let (threats, lists) = Threats::open(&shared.settings.data)?;
+    let from = shared.settings.countries.clone();
+    let countries = Countries::open(&shared.settings.data, from)?;
     let (told, followed) = (Arc::clone(&notices), Arc::clone(&playbooks));
-    let held = Arc::clone(&threats);
+    let held = (Arc::clone(&threats), Arc::clone(&countries));
     let taker = Work::new(Arc::clone(&shared), told, followed, held, shutdown);
     let (updates, asked) = Updates::new(&shared.settings, trusted.releases);
     let inventory = Inventories::open(&shared.settings.data, |n| access.is_agent(n))?;
@@ -179,6 +183,7 @@ pub fn start(
         notices,
         playbooks,
         threats: Arc::clone(&threats),
+        countries: Arc::clone(&countries),
     };
     let getter = Getter::new(threats, lists);
     let follower = Follower::new(seen, ingest.clone());
@@ -202,6 +207,7 @@ pub fn start(
                 drop(kinetio::spawn(finder.run()));
                 drop(kinetio::spawn(follower.run()));
                 drop(kinetio::spawn(getter.run()));
+                drop(kinetio::spawn(Mapper(countries).run()));
                 taker.run(rx).await;
             }),
             Err(e) => eprintln!("wardeon-hub: cannot take events: {e}"),
@@ -248,6 +254,7 @@ impl Ingest {
             notices: Notices::open(&settings).unwrap().0,
             playbooks: Playbooks::open(data, &shared.rules).unwrap().0,
             threats: Threats::open(data).unwrap().0,
+            countries: Countries::open(data, settings.countries.clone()).unwrap(),
             shared,
             access: Arc::clone(access),
         };
@@ -393,8 +400,11 @@ struct Work {
     notices: Arc<Notices>,
     playbooks: Arc<Playbooks>,
     threats: Arc<Threats>,
-    /// What is on the lists, for the batches taken together.
+    countries: Arc<Countries>,
+    /// What is on the lists, and where addresses are, for the batches taken
+    /// together.
     known: Arc<Known>,
+    places: Arc<Table>,
     shutdown: Shutdown,
     event: Event,
     spare: Spare,
@@ -419,12 +429,14 @@ impl Work {
         shared: Arc<Shared>,
         notices: Arc<Notices>,
         playbooks: Arc<Playbooks>,
-        threats: Arc<Threats>,
+        (threats, countries): (Arc<Threats>, Arc<Countries>),
         shutdown: Shutdown,
     ) -> Work {
         Work {
             known: threats.known(),
+            places: countries.table(),
             threats,
+            countries,
             memory: shared.rules.memory(),
             shared,
             notices,
@@ -485,6 +497,7 @@ impl Work {
         self.used = 0;
         // The same for all of this, as what matched is read a second time.
         self.known = self.threats.known();
+        self.places = self.countries.table();
         let jobs = std::mem::take(&mut self.jobs);
         for (job, j) in (0u32..).zip(&jobs) {
             let (rows, hits) = (self.used, self.hits.len());
@@ -557,7 +570,7 @@ impl Work {
         let mut fresh = true;
         for (n, raw) in (0u32..).zip(batch.events()) {
             let raw = raw.map_err(|_| Refused::Bad("malformed batch"))?;
-            let known = (&*self.known, &mut self.text);
+            let known = (&*self.known, &*self.places, &mut self.text);
             let ready = prepare(raw, &mut self.event, &mut self.spare, known, sender, now)?;
             trimmed += u32::from(ready.cut > 0);
             if let Some(list) = ready.list {
@@ -679,7 +692,7 @@ impl Work {
                 // Read again rather than kept: most events match nothing,
                 // and a copy of each would cost more than this.
                 let ready = raw.ok().and_then(|r| {
-                    let known = (&*self.known, &mut self.text);
+                    let known = (&*self.known, &*self.places, &mut self.text);
                     prepare(r, &mut self.event, &mut self.spare, known, sender, read.now).ok()
                 });
                 let shown = ready.is_some() && !shared.exceptions.cover_all(&self.event, read.now);
@@ -794,13 +807,13 @@ struct Ready {
     list: Option<u8>,
 }
 
-/// Reads one event, names what is in it and says so if something is on a list
-/// of `known`.
+/// Reads one event, names what is in it, and says in which country its
+/// addresses are and if something is on a list of `known`.
 fn prepare(
     raw: &[u8],
     event: &mut Event,
     spare: &mut Spare,
-    (known, value): (&Known, &mut String),
+    (known, places, value): (&Known, &Table, &mut String),
     sender: &str,
     now: i64,
 ) -> Result<Ready, Refused> {
@@ -822,6 +835,7 @@ fn prepare(
     if event.field(ecs::HOST_NAME).is_none() {
         event.push_field(ecs::HOST_NAME, sender);
     }
+    places.mark(event);
     let list = known.mark(event, value);
     let time = event.time_unix_nanos();
     let given = (time <= 0 || time > now.saturating_add(MAX_AHEAD)).then_some(time);
@@ -847,11 +861,13 @@ mod tests {
         let (notices, _) = Notices::open(&shared.settings).unwrap();
         let (playbooks, _) = Playbooks::open(&shared.settings.data, &shared.rules).unwrap();
         let (threats, _) = Threats::open(&shared.settings.data).unwrap();
+        let countries =
+            Countries::open(&shared.settings.data, crate::countries::Source::Off).unwrap();
         Work::new(
             Arc::new(shared),
             notices,
             playbooks,
-            threats,
+            (threats, countries),
             Shutdown::new(),
         )
     }

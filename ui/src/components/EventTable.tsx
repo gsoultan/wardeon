@@ -9,6 +9,7 @@ import { ActionIcon, Code, Table, Text } from '@mantine/core'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { Fragment, useState } from 'react'
 import type { Event } from '../gen/wardeon/v1/ingest_pb'
+import { countryOf, isCountry } from '../lib/countries'
 import { count, searchFor, time } from '../lib/format'
 import { Severity } from './Severity'
 import { TextLink } from './TextLink'
@@ -87,6 +88,7 @@ function Fields({ event }: { event: Event }) {
                 <TextLink to="/search" search={{ q: searchFor(f.name, f.value) }} size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
                   {f.value === '' ? '(empty)' : f.value}
                 </TextLink>
+                {isCountry(f.name) && <Text span size="sm" c="dimmed"> {countryOf(f.value)}</Text>}
               </Table.Td>
             </Table.Tr>
           ))}

@@ -21,6 +21,7 @@ import { useTake, WorkDialog, type Task } from '../components/WorkDialog'
 import { Role } from '../gen/wardeon/v1/access_pb'
 import { AlertStatus, type Alert as Found, type GetAlertResponse, type WorkEntry } from '../gen/wardeon/v1/detection_pb'
 import { ApiError } from '../lib/api'
+import { placeOf } from '../lib/countries'
 import { count, searchFor, time } from '../lib/format'
 import { call, detection } from '../lib/hub'
 import { canAsk, knownOf, respondersQuery } from '../lib/responses'
@@ -120,6 +121,7 @@ function Details({ alert: a, events, history, exceptionFields }: DetailsProps) {
                   <Table.Th w="36%" scope="row"><Text size="sm" ff="monospace" c="dimmed" style={{ wordBreak: 'break-word' }}>{f.name}</Text></Table.Th>
                   <Table.Td>
                     <TextLink to="/search" search={{ q: searchFor(f.name, f.value) }} size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>{f.value}</TextLink>
+                    {placeOf(events, f.value) !== '' && <Text span size="sm" c="dimmed"> {placeOf(events, f.value)}</Text>}
                   </Table.Td>
                 </Table.Tr>
               ))}

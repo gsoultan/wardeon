@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { Alert, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
+import { Alert, Anchor, AppShell, Burger, Button, Center, Group, Loader, NavLink, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { IconActivity, IconAlertTriangle, IconBell, IconBellOff, IconBug, IconDashboard, IconDownload, IconFileCheck, IconListCheck, IconPackages, IconRobot, IconRouter, IconSearch, IconServer2, IconSettingsCheck, IconShieldBolt, IconShieldHalf, IconSpy } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
@@ -9,7 +9,7 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
 import { AccountMenu } from '../components/AccountMenu'
 import { Role, type Session } from '../gen/wardeon/v1/access_pb'
-import { sessionQuery } from '../queryClient'
+import { sessionQuery, statusQuery } from '../queryClient'
 import { TIME_RANGES, useUi, type TimeRange } from '../store/ui'
 
 const NAV = [
@@ -59,6 +59,12 @@ function Pages({ session }: { session: Session }) {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const timeRange = useUi((s) => s.timeRange)
   const setTimeRange = useUi((s) => s.setTimeRange)
+  // Once, and again only until there is a list.
+  const places = useQuery({
+    ...statusQuery,
+    staleTime: Infinity,
+    refetchInterval: ({ state: { data } }) => (data && (!data.countries?.isOn || data.countries.ranges > 0) ? false : 30_000),
+  }).data?.countries
 
   return (
     <AppShell
@@ -85,7 +91,7 @@ function Pages({ session }: { session: Session }) {
           </Group>
         </Group>
       </AppShell.Header>
-      <AppShell.Navbar p="sm">
+      <AppShell.Navbar p="sm" style={{ overflowY: 'auto' }}>
         {NAV.filter((item) => !('admin' in item) || session.role === Role.ADMIN).map((item) => (
           <NavLink
             key={item.to}
@@ -97,6 +103,10 @@ function Pages({ session }: { session: Session }) {
             onClick={close}
           />
         ))}
+        {/* Who uses their list is asked to say so wherever it is used. */}
+        {places?.isDbIp && places.ranges > 0 && (
+          <Text size="xs" c="dimmed" mt="auto" pt="sm" px="sm">Countries: <Anchor href="https://db-ip.com" target="_blank" rel="noreferrer" size="xs">IP Geolocation by DB-IP</Anchor></Text>
+        )}
       </AppShell.Navbar>
       <AppShell.Main>
         <Outlet />

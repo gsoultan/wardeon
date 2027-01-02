@@ -5,8 +5,11 @@ import { Alert, Card, Group, Loader, SimpleGrid, Stack, Text, Title } from '@man
 import { useQuery } from '@tanstack/react-query'
 import { AlertTable } from '../components/AlertTable'
 import { TextLink } from '../components/TextLink'
-import { bytes, count, since } from '../lib/format'
-import { call, detection, hub } from '../lib/hub'
+import type { CountryStatus } from '../gen/wardeon/v1/hub_pb'
+import { edition } from '../lib/countries'
+import { bytes, count, sentence, since } from '../lib/format'
+import { call, detection } from '../lib/hub'
+import { statusQuery } from '../queryClient'
 import { useUi } from '../store/ui'
 
 /** How many of the latest alerts are shown here. */
@@ -16,8 +19,7 @@ export default function Overview() {
   // One call answers health, version and size; polled slowly, and only
   // while the tab is visible (TanStack Query's default), to keep the hub idle.
   const status = useQuery({
-    queryKey: ['hub', 'status'],
-    queryFn: ({ signal }) => call(() => hub.getStatus({}, { signal, timeoutMs: 5_000 })),
+    ...statusQuery,
     refetchInterval: 30_000,
   })
   const hubIs = status.data
@@ -78,7 +80,20 @@ export default function Overview() {
         </Card>
       </SimpleGrid>
       <Latest />
+      {hubIs?.countries?.isOn && <Countries of={hubIs.countries} />}
     </Stack>
+  )
+}
+
+/** From when the list of countries is, and what is wrong with it. */
+function Countries({ of }: { of: CountryStatus }) {
+  return (
+    <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>
+      {of.ranges === 0
+        ? of.problem === '' ? 'Events do not say yet in which country an address is: the hub is about to get the list.' : 'Events do not say in which country an address is.'
+        : `Which country an address is in is from a list ${of.month === 0 ? 'the hub got in' : 'of'} ${edition(of)}.`}
+      {of.problem !== '' && ` ${of.ranges === 0 ? 'The hub has no list.' : 'The hub has no newer list.'} ${sentence(of.problem)}`}
+    </Text>
   )
 }
 

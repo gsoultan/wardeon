@@ -24,6 +24,7 @@ mod config;
 mod configuration;
 mod configuration_api;
 mod console;
+mod countries;
 mod devices;
 mod devices_api;
 mod door;

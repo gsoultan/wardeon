@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! An event costs the hub no allocation, from the socket to the log: read,
-//! named, held against the lists of what is bad, matched against every rule,
+//! named, said where it is from, held against the lists of what is bad, matched against every rule,
 //! held against the exceptions, followed and stored. Counted over every thread of a hub that serves its own port, so nothing can hide.
 //!
 //! A push itself allocates a little (the request, the answer), so two
@@ -54,6 +54,9 @@ by gembit
 changed 1
 ";
 const LISTED: &str = "198.51.100.9\n192.0.2.0/24\nbad.example.com\n";
+
+/// And most of their addresses are in a country.
+const PLACES: &str = "198.51.100.0,198.51.100.255,US\n203.0.113.0,203.0.113.255,NL\n";
 
 /// What sends its log as syslog, from this computer.
 const DEVICES: &str = "\
@@ -221,10 +224,14 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     std::fs::create_dir(dir.join("threats")).unwrap();
     std::fs::write(dir.join("threats/1.list"), LISTED).unwrap();
     let (addr, syslog) = (free(), free());
+    let places = dir.join("places.csv");
+    std::fs::write(&places, PLACES).unwrap();
+    let places = places.display().to_string();
     let settings = Settings::read(|n| match n {
         "WARDEON_HUB_LISTEN" => Some(addr.clone()),
         "WARDEON_HUB_DATA" => Some(dir.display().to_string()),
         "WARDEON_HUB_SYSLOG" => Some(syslog.clone()),
+        "WARDEON_HUB_COUNTRIES" => Some(places.clone()),
         _ => None,
     })
     .unwrap();

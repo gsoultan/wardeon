@@ -361,6 +361,25 @@ No list is got unless you add it, and what your hosts do is told to nobody.
 [ADR 0027](doc/adr/0027-every-event-is-held-against-lists-of-what-is-bad.md) says how it
 works.
 
+## Countries
+
+Events say in which country their addresses are, in `source.geo.country_iso_code` and
+`destination.geo.country_iso_code`, and the console shows its name. Rules, exceptions and
+searches can use it: `source.geo.country_iso_code = "NL"`.
+
+Once a month the hub gets a list of all addresses for that and looks in it itself, so
+nobody is told which ones you meet. It is [IP Geolocation by DB-IP](https://db-ip.com),
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). A hub without the internet
+takes it from a file, which you copy there each month from
+[DB-IP](https://db-ip.com/db/download/ip-to-country-lite):
+
+    WARDEON_HUB_COUNTRIES=/srv/dbip-country-lite-YYYY-MM.csv.gz   # in hub.env, as it stands here
+
+`YYYY-MM` stands for the month. Any other file or address works as well whose lines are
+the first address, the last one and the two letters of the country, packed with gzip or
+not. `off` does without. [ADR 0028](doc/adr/0028-the-hub-knows-the-country-of-an-address-by-itself.md)
+says why it is done like this.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to
@@ -517,6 +536,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_SYSLOG_TLS_KEY` | the hub's | Its private key |
 | `WARDEON_HUB_UPDATES` | `tell` | `tell` looks for a new version once a day and raises an alert, `install` also installs it, on the agents too, and `off` never looks |
 | `WARDEON_HUB_UPDATES_FROM` | the releases on GitHub | Where it looks: a folder on a web server with the files of a release |
+| `WARDEON_HUB_COUNTRIES` | DB-IP's list | Where the list of the countries of addresses is: an address on a web server, a file on this host, or `off` |
 | `WARDEON_HUB_VULNERABILITIES` | the list on GitHub | Where the list of known vulnerabilities is: an address on a web server, a folder on this host, or `off` |
 | `WARDEON_HUB_TELEGRAM` | `https://api.telegram.org` | Where Telegram's bot API answers, if you run a server of your own for it |
 

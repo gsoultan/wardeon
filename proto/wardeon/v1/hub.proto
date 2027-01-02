@@ -56,6 +56,26 @@ message GetStatusResponse {
   uint32 alerts_open = 22;
   // Matches not followed because one moment brought too many.
   uint64 matches_dropped = 23;
+
+  // How the hub knows the country of an address.
+  CountryStatus countries = 24;
+}
+
+message CountryStatus {
+  // Whether it is to know it at all.
+  bool is_on = 1;
+  // The month its list is of; 0 if nobody says or it has none.
+  uint32 year = 2;
+  uint32 month = 3;
+  // Stretches of addresses it knows something of; 0 if it has no list.
+  uint32 ranges = 4;
+  // When the hub got it.
+  int64 got_unix_nanos = 5;
+  // Why it has nothing newer. Empty if it has.
+  string problem = 6;
+  bool is_getting = 7;
+  // Whether that list is the one of DB-IP, who ask to be named with it.
+  bool is_db_ip = 8;
 }
 
 message SearchEventsRequest {
