@@ -8,75 +8,19 @@
 //! It is written anew as a whole each time, in one step. Each entry has its
 //! end in it, so the kernel opens the way again by itself.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::net::IpAddr;
 
-use super::standing::{Stand, Way};
-use super::{NANOS, Rules, host_of};
 use crate::inventory::Around;
-use crate::respond::Allowed;
-
-/// Most addresses of the hub.
-pub const MAX_HUBS: usize = 16;
+use crate::respond::helper::{NANOS, Rules};
+use crate::respond::standing::{Stand, Wall};
 
 /// Takes the table away. It is made first, for what is not there cannot be
 /// taken away.
 pub const NONE: &str = "add table inet wardeon\ndelete table inet wardeon\n";
 
-/// Whether nothing is lost when `ip` is blocked.
-///
-/// # Errors
-/// If so much is that it is refused, in words.
-pub fn may_block(
-    ip: IpAddr,
-    allowed: &Allowed,
-    around: &Around,
-    hub: &[(IpAddr, u16)],
-) -> Result<(), String> {
-    let why = if ip.is_loopback() || ip.is_unspecified() {
-        "is this host itself"
-    } else if ip.is_multicast() || ip == IpAddr::from([255; 4]) {
-        "is no single host"
-    } else if around.own.contains(&ip) {
-        "is an address of this host"
-    } else if around.gateways.contains(&ip) {
-        "is where this host sends what is for others"
-    } else if around.resolvers.contains(&ip) {
-        "is whom this host asks for names"
-    } else if hub.iter().any(|(h, _)| *h == ip) {
-        "is the hub"
-    } else if allowed.keep.iter().any(|n| n.has(ip)) {
-        "is never to be blocked, says WARDEON_AGENT_RESPOND_KEEP"
-    } else {
-        return Ok(());
-    };
-    Err(format!("{ip} {why}"))
-}
-
 /// What `nft` is to do so that it drops what `all` says at `now`.
 pub fn script(all: &[Stand], rules: &Rules, around: &Around, now: i64) -> String {
-    let mut blocked: BTreeMap<IpAddr, i64> = BTreeMap::new();
-    let mut alone: Option<(i64, Vec<(IpAddr, u16)>)> = None;
-    for s in all.iter().filter(|s| s.until > now) {
-        match &s.way {
-            Way::Blocked(ip) => {
-                let until = blocked.entry(*ip).or_default();
-                *until = s.until.max(*until);
-            }
-            Way::Alone(hub) => {
-                let (until, hubs) = alone.get_or_insert_default();
-                *until = s.until.max(*until);
-                hubs.extend(
-                    hub.iter()
-                        .filter(|h| !hubs.contains(h))
-                        .copied()
-                        .collect::<Vec<_>>(),
-                );
-            }
-            Way::Locked { .. } | Way::Stopped => {}
-        }
-    }
+    let Wall { blocked, alone } = Wall::of(all, now);
     let mut t = NONE.to_owned();
     if blocked.is_empty() && alone.is_none() {
         return t;
@@ -115,7 +59,7 @@ pub fn script(all: &[Stand], rules: &Rules, around: &Around, now: i64) -> String
     );
     let hubs = alone.map(|(_, hubs)| hubs).unwrap_or_default();
     // It finds the hub by its name.
-    let named = host_of(&rules.hub).is_some_and(|(h, _)| h.parse::<IpAddr>().is_err());
+    let named = rules.hub_is_named();
     for (chain, side) in [("alone_in", Side::In), ("alone_out", Side::Out)] {
         let _ = writeln!(t, "chain {chain} {{");
         for net in &rules.allowed.keep {

@@ -160,7 +160,11 @@ impl Between {
                 let at = on.local_addr().unwrap();
                 let routes = Routes::new().add_service(Hub { says, heard });
                 let to = Channel::lazy(&format!("http://{at}"), None);
-                drop(kinetio::spawn(respond::run(to, "web-01".into(), path)));
+                drop(kinetio::spawn(respond::run(
+                    to,
+                    "web-01".into(),
+                    respond::linux::at(path),
+                )));
                 let server = CoreServer::new(routes, Config::default()).with_shutdown(ended);
                 server.listen(on).serve().await
             })
@@ -278,4 +282,23 @@ fn the_helper_is_asked_again_only_when_something_ends() {
     sleep(Duration::from_millis(1500));
     assert!(it.helper.try_recv().is_err());
     assert!(it.hub.try_recv().is_err());
+}
+
+#[test]
+fn what_stands_ends_although_nothing_is_allowed_any_more() {
+    let (began, (asked, heard)) = (Instant::now(), channel());
+    let asks: respond::Asks = Arc::new(move |ask| {
+        asked.send(ask.to_string()).unwrap();
+        Ok(if began.elapsed() < Duration::from_secs(1) {
+            able(&[(7, 1)])
+        } else {
+            able(&[])
+        })
+    });
+    kinetio::block_on(respond::leave(asks));
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    assert_eq!(heard.iter().collect::<Vec<_>>(), ["look", "look"]);
+    // Nobody is there to ask.
+    let none: respond::Asks = Arc::new(|_| Err(std::io::ErrorKind::NotFound.into()));
+    kinetio::block_on(respond::leave(none));
 }

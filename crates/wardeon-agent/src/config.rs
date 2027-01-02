@@ -227,16 +227,6 @@ fn logs(get: &impl Fn(&str) -> Option<String>) -> io::Result<Vec<Log>> {
     Ok(logs)
 }
 
-/// What the hub may do on this host.
-fn respond(get: &impl Fn(&str) -> Option<String>) -> io::Result<Allowed> {
-    let allowed = Allowed::read(get).map_err(|(name, why)| bad(name, why))?;
-    if cfg!(windows) && !allowed.kinds.is_empty() {
-        let why = "the agent cannot do that on Windows yet".into();
-        return Err(bad("WARDEON_AGENT_RESPOND", why));
-    }
-    Ok(allowed)
-}
-
 impl Config {
     /// From the environment, and from the agent's own file what is not there.
     pub fn load() -> io::Result<Config> {
@@ -348,7 +338,7 @@ impl Config {
             integrity: checks.then_some(integrity),
             baseline,
             inventory: on_off("WARDEON_AGENT_INVENTORY", &get)?.unwrap_or(true),
-            respond: respond(&get)?,
+            respond: Allowed::read(&get).map_err(|(name, why)| bad(name, why))?,
             registry: registry(checks, &get)?,
             registry_state,
             updates: get(command::FOLDER).map_or_else(system::updates, |f| Some(f.into())),
@@ -381,6 +371,19 @@ mod tests {
         assert_eq!(c.map(|c| c.inventory), Some(true));
         let off = with(&[("WARDEON_AGENT_INVENTORY", "off")]);
         assert!(off.is_ok_and(|c| !c.inventory));
+    }
+
+    /// On every system the agent runs on: what it can do is of no use to one
+    /// that refuses to start once it is allowed.
+    #[test]
+    fn a_host_allows_what_it_says() {
+        let kinds = |c: io::Result<Config>| c.ok().map(|c| c.respond.kinds.len());
+        assert_eq!(kinds(with(&[])), Some(0));
+        assert_eq!(kinds(with(&[("WARDEON_AGENT_RESPOND", "all")])), Some(4));
+        assert_eq!(
+            kinds(with(&[("WARDEON_AGENT_RESPOND", "everything")])),
+            None
+        );
     }
 
     #[test]

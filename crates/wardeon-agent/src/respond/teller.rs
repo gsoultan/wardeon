@@ -9,9 +9,8 @@
 //! host, so what the hub shows is what the host says and not what somebody
 //! once asked for.
 
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kinetio_http::grpc::{Channel, Code, Status};
@@ -20,8 +19,8 @@ use kinetio_http::protobuf::Message;
 use super::{Answer, Ask, Kind, What};
 use crate::say;
 
-/// Where systemd listens for it and starts the helper.
-pub const SOCKET: &str = "/run/wardeon-respond.sock";
+/// What does on this host what it is asked for. It may take a moment.
+pub type Asks = Arc<dyn Fn(&Ask) -> io::Result<Answer> + Send + Sync>;
 
 /// The hub answers within five minutes, whether there is something or not.
 const ANSWERS: Duration = Duration::from_secs(330);
@@ -33,10 +32,6 @@ const AGAIN: Duration = Duration::from_secs(10);
 /// How often an older hub is asked whether it is a newer one by now, and a
 /// helper that is not there whether it is.
 const LATER: Duration = Duration::from_secs(600);
-/// A little longer than systemd lets the helper live.
-const HELPS: Duration = Duration::from_secs(65);
-/// More than all it says.
-const MAX_ANSWER_BYTES: u64 = 256 * 1024;
 
 const TAKE: &str = "/wardeon.v1.ResponseService/TakeActions";
 
@@ -92,28 +87,9 @@ struct TakeActionsResponse {
     end: Vec<u64>,
 }
 
-/// Asks the helper at `socket`. Waits for it.
-///
-/// # Errors
-/// If it is not there or says nothing that makes sense.
-fn ask(socket: &Path, ask: &Ask) -> io::Result<Answer> {
-    let mut to = UnixStream::connect(socket)?;
-    to.set_read_timeout(Some(HELPS))?;
-    to.set_write_timeout(Some(HELPS))?;
-    to.write_all(format!("{ask}\n").as_bytes())?;
-    let mut text = String::new();
-    to.take(MAX_ANSWER_BYTES).read_to_string(&mut text)?;
-    Answer::parse(&text).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "it ended without an answer; see journalctl -t wardeon-agent",
-        )
-    })
-}
-
 /// The helper, and what it said last.
 struct Helper {
-    socket: PathBuf,
+    asks: Asks,
     answer: Answer,
     at: Instant,
     /// What was said of what is missing.
@@ -121,9 +97,18 @@ struct Helper {
 }
 
 impl Helper {
+    fn new(asks: Asks) -> Helper {
+        Helper {
+            asks,
+            answer: Answer::default(),
+            at: Instant::now(),
+            said: String::new(),
+        }
+    }
+
     async fn ask(&mut self, what: Ask) -> io::Result<Option<String>> {
-        let socket = self.socket.clone();
-        let answer = kinetio::spawn_blocking(move || ask(&socket, &what)).await?;
+        let asks = Arc::clone(&self.asks);
+        let answer = kinetio::spawn_blocking(move || asks(&what)).await?;
         (self.answer, self.at) = (answer, Instant::now());
         if self.answer.lacks != self.said {
             self.said.clone_from(&self.answer.lacks);
@@ -137,7 +122,12 @@ impl Helper {
     /// When the first of what is in force ends.
     fn next_end(&self) -> Option<Instant> {
         let first = self.answer.stands.iter().map(|(_, left)| *left).min()?;
-        self.at.checked_add(Duration::from_secs(first + 1))
+        // One that is over already could not be undone.
+        let wait = match first {
+            0 => AGAIN,
+            _ => Duration::from_secs(first + 1),
+        };
+        self.at.checked_add(wait)
     }
 
     /// Does what the hub asked for. Says what came of it.
@@ -159,17 +149,28 @@ impl Helper {
     }
 }
 
+/// For a host that allows nothing, or nothing any more: sees to it through
+/// `asks` that what was done before still ends when it should.
+pub async fn leave(asks: Asks) {
+    let mut helper = Helper::new(asks);
+    loop {
+        // On a host where nothing was ever allowed nobody may be there to ask.
+        if helper.ask(Ask::Look).await.is_err() {
+            return;
+        }
+        let Some(end) = helper.next_end() else {
+            return;
+        };
+        kinetio::time::sleep_until(end).await;
+    }
+}
+
 /// Does what the hub at the other end of `channel` asks for, through the
-/// helper at `socket`, for as long as it runs. This host is called `sender`
+/// helper `asks`, for as long as it runs. This host is called `sender`
 /// there.
-pub async fn run(channel: Channel, sender: String, socket: PathBuf) {
+pub async fn run(channel: Channel, sender: String, asks: Asks) {
     let channel = channel.with_timeout(ANSWERS);
-    let mut helper = Helper {
-        socket,
-        answer: Answer::default(),
-        at: Instant::now(),
-        said: String::new(),
-    };
+    let mut helper = Helper::new(asks);
     // What the hub may not have heard of.
     let mut outcomes: Vec<Outcome> = Vec::new();
     let mut wait = RETRY_MIN;
@@ -177,10 +178,7 @@ pub async fn run(channel: Channel, sender: String, socket: PathBuf) {
     loop {
         if let Err(e) = helper.ask(Ask::Look).await {
             if !std::mem::replace(&mut failing, true) {
-                say!(
-                    "the hub may act on this host, and what does that cannot be reached: {e}; \
-                     see systemctl status wardeon-agent-respond.socket"
-                );
+                say!("the hub may act on this host, and what does that fails: {e}");
             }
             kinetio::time::sleep(LATER).await;
             continue;

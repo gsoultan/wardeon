@@ -5,25 +5,32 @@
 //!
 //! The hub can ask for four things and no others: that an address is blocked,
 //! a process stopped, an account locked, or the host cut off from the
-//! network. Which of them it may have is a setting that only root can change,
-//! and by default that is none. What is done ends by itself.
+//! network. Which of them it may have is a setting that only who looks after
+//! the host can change, and by default that is none. What is done ends by
+//! itself.
 //!
-//! The agent has no right to do any of it. It passes what the hub asks for to
-//! a [helper](linux) that systemd starts for each request, as root. The
+//! On Linux the agent has no right to do any of it. It passes what the hub
+//! asks for to a helper that systemd starts for each request, as root. The
 //! helper believes the agent as little as anybody: it reads the same setting
-//! and looks itself whether what it is asked for makes sense.
+//! and looks itself whether what it is asked for makes sense. On Windows the
+//! agent does it itself, for it has to be the system to read the logs (ADR
+//! 0026).
 
 mod allowed;
+mod helper;
 #[cfg(unix)]
 pub mod linux;
+mod standing;
 mod talk;
-#[cfg(unix)]
 mod teller;
+#[cfg(windows)]
+pub mod windows;
 
 pub use allowed::{Allowed, Network};
+pub use helper::{Helper, Host, Rules};
+pub use standing::{Stand, Way};
 pub use talk::{Answer, Ask, MAX_LINE_BYTES, What};
-#[cfg(unix)]
-pub use teller::{SOCKET, run};
+pub use teller::{Asks, leave, run};
 
 /// What can be asked for, numbered as in `ActionKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

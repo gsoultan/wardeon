@@ -3,6 +3,7 @@
 
 //! What is in force on this host, in a file of root's.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -31,20 +32,25 @@ pub struct Stand {
     pub id: u64,
     /// When it ends, in nanoseconds since 1970.
     pub until: i64,
+    /// What it is.
     pub way: Way,
 }
 
+/// What is done to whom.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Way {
+    /// Nothing comes from this address, and nothing goes there.
     Blocked(IpAddr),
     /// But for these addresses and ports of the hub.
     Alone(Vec<(IpAddr, u16)>),
-    /// An account, and when it would have ended by itself, as the file with
-    /// it has that.
+    /// Nobody can sign in to an account.
     Locked {
+        /// What it is called.
         name: String,
+        /// How it was before, in one word of the system's.
         was: String,
     },
+    /// A process was ended.
     Stopped,
 }
 
@@ -99,6 +105,41 @@ impl Way {
     }
 }
 
+/// What is held back at a moment.
+#[derive(Debug, Default)]
+pub struct Wall {
+    /// Whom nothing comes from or goes to, and until when.
+    pub blocked: BTreeMap<IpAddr, i64>,
+    /// Until when this host is cut off, and from all but whom.
+    pub alone: Option<(i64, Vec<(IpAddr, u16)>)>,
+}
+
+impl Wall {
+    /// What `all` comes to at `now`. Of what is there twice, the last end.
+    pub fn of(all: &[Stand], now: i64) -> Wall {
+        let mut wall = Wall::default();
+        for s in all.iter().filter(|s| s.until > now) {
+            match &s.way {
+                Way::Blocked(ip) => {
+                    let until = wall.blocked.entry(*ip).or_default();
+                    *until = s.until.max(*until);
+                }
+                Way::Alone(hub) => {
+                    let (until, hubs) = wall.alone.get_or_insert_default();
+                    *until = s.until.max(*until);
+                    for h in hub {
+                        if !hubs.contains(h) {
+                            hubs.push(*h);
+                        }
+                    }
+                }
+                Way::Locked { .. } | Way::Stopped => {}
+            }
+        }
+        wall
+    }
+}
+
 /// All that is in force. While there is one, no other helper has it.
 pub struct Standing {
     dir: PathBuf,
@@ -112,8 +153,10 @@ impl Standing {
     /// # Errors
     /// If it is there and cannot be read.
     pub fn open(dir: &Path) -> io::Result<Standing> {
-        let held =
-            os::private(OpenOptions::new().create(true).append(true)).open(dir.join(LOCK))?;
+        // Windows locks nothing for whoever can only add to it.
+        let mut open = OpenOptions::new();
+        open.create(true).read(true).append(true);
+        let held = os::private(&mut open).open(dir.join(LOCK))?;
         held.lock()?;
         let mut text = String::new();
         match File::open(dir.join(FILE)) {
@@ -179,7 +222,7 @@ impl Standing {
             os::private(OpenOptions::new().create(true).write(true).truncate(true)).open(&new)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&new, self.dir.join(FILE))?;
-        File::open(&self.dir)?.sync_all()
+        os::replace(file, &new, &self.dir.join(FILE))?;
+        os::sync_dir(&self.dir)
     }
 }

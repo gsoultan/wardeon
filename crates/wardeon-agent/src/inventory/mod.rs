@@ -23,15 +23,27 @@ mod windows;
 
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io;
+use std::net::IpAddr;
 
 use body::Body;
 #[cfg(unix)]
-pub use linux::{Around, Host, Running, around, running};
+pub use linux::{Host, Running, around, running};
 pub use teller::run;
 #[cfg(windows)]
-pub use windows::Host;
+pub use windows::{Host, around};
 
 use crate::say;
+
+/// The addresses that something has to get through to or this host is lost.
+#[derive(Clone, Debug, Default)]
+pub struct Around {
+    /// Those of this host.
+    pub own: Vec<IpAddr>,
+    /// Where it sends what is for other networks.
+    pub gateways: Vec<IpAddr>,
+    /// Whom it asks for names.
+    pub resolvers: Vec<IpAddr>,
+}
 
 // Field numbers in `Inventory`.
 const SYSTEM: u32 = 3;

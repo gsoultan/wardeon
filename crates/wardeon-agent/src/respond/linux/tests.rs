@@ -5,11 +5,14 @@
 
 use std::cell::RefCell;
 use std::fs;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::*;
-use crate::respond::Network;
+use crate::respond::helper::{MAX_SECONDS, NANOS, host_of};
+use crate::respond::standing::{self, Standing};
+use crate::respond::{Allowed, Network, Way};
 
 const NOW: i64 = 1_800_000_000 * NANOS;
 const HOUR: u64 = 3600;
@@ -148,9 +151,10 @@ impl Host {
         }
     }
 
-    fn helper(&self) -> Helper<Fake> {
+    fn helper(&self) -> Helper<Linux<Fake>> {
         let dir = self.root.join("state");
-        Helper::new(&self.root, &dir, self.rules.clone(), self.fake.clone())
+        let linux = Linux::new(&self.root, self.fake.clone());
+        Helper::new(linux, &dir, self.rules.clone())
     }
 
     fn ask(&self, ask: &str, at: i64) -> Answer {
@@ -416,9 +420,12 @@ fn a_host_that_is_cut_off_still_reaches_the_hub() {
     h.ask("end 7", later(2));
     let a = h.ask("do 8 600 isolate", NOW);
     assert!(problem(&a).contains("not known"), "{a:?}");
-    h.rules.hub = "http://localhost:7880".into();
-    let a = h.ask("do 8 600 isolate", NOW);
-    assert!(problem(&a).contains("on this host"), "{a:?}");
+    // By whatever address: all others could not reach it any more.
+    for hub in ["http://localhost:7880", "http://192.0.2.10:7880"] {
+        h.rules.hub = hub.into();
+        let a = h.ask("do 8 600 isolate", NOW);
+        assert!(problem(&a).contains("on this host"), "{hub}: {a:?}");
+    }
 }
 
 #[test]

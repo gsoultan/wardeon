@@ -39,6 +39,13 @@ impl Network {
         }
     }
 
+    /// An address in it, and how many bits of that are its own.
+    #[must_use]
+    pub fn parts(&self) -> (IpAddr, u8) {
+        // At most 128.
+        (self.at, u8::try_from(self.bits).unwrap_or(u8::MAX))
+    }
+
     /// Whether it is of IPv4.
     #[must_use]
     pub fn is_v4(&self) -> bool {

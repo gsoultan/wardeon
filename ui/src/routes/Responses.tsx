@@ -59,7 +59,7 @@ export default function Responses() {
       {hosts.isError ? (
         <Alert color="red" title="The hosts could not be loaded">{hosts.error.message}</Alert>
       ) : hosts.isSuccess && able.length === 0 ? (
-        <Alert color="gray" title="No host lets the hub act on it">To allow it, put <Code>WARDEON_AGENT_RESPOND=all</Code> in <Code>/etc/wardeon/agent.env</Code> on the host and restart its agent. That file says what else can be chosen.</Alert>
+        <Alert color="gray" title="No host lets the hub act on it">To allow it, put <Code>WARDEON_AGENT_RESPOND=all</Code> in <Code>/etc/wardeon/agent.env</Code> on the host, or in <Code>{'C:\\ProgramData\\Wardeon\\agent.env'}</Code> on Windows, and restart its agent. The file says what else can be chosen.</Alert>
       ) : hosts.isSuccess && (
         <Text size="sm" c="dimmed" lineClamp={4} title={able.map(allows).join(', ')} style={{ wordBreak: 'break-word' }}>Hosts that let the hub act on them: {able.map(allows).join(', ')}.</Text>
       )}

@@ -16,18 +16,24 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::{Read as _, Write as _};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use wardeon_agent::respond::windows::Windows;
+use wardeon_agent::respond::{Allowed, Ask, Helper, Kind, Rules, What};
 use wardeon_update::testing::{Signer, release};
 use wardeon_update::{Outcome, Report, arch, command};
 use wardeon_windows::control::{Service, State};
 use wardeon_windows::file::{self, Security};
-use wardeon_windows::{eventlog, registry};
+use wardeon_windows::process::Process;
+use wardeon_windows::{account, eventlog, firewall, registry};
 
-use hub::{Hub, KEY, Offer, Offers};
+use hub::{HostAction, Hub, KEY, Offer, Offers, TakeActionsRequest};
 use ports::free_address;
 
 mod hub;
@@ -224,6 +230,128 @@ impl Host {
         println!("{}", String::from_utf8_lossy(&done.stdout).trim());
     }
 
+    /// Waits until the host says something of what was done there that
+    /// `right` is true of.
+    fn says(&self, what: &str, right: impl Fn(&TakeActionsRequest) -> bool) -> TakeActionsRequest {
+        let began = Instant::now();
+        loop {
+            let said = self.offers.lock().unwrap().acts.clone();
+            if let Some(said) = said.as_ref().filter(|s| right(s)) {
+                println!("{what} after {:?}", began.elapsed());
+                return said.clone();
+            }
+            let log = || std::fs::read_to_string(home().join("agent.log"));
+            assert!(
+                began.elapsed() < LONG,
+                "{what}: {:?}: {:?}",
+                said.map(|s| {
+                    let stands: Vec<u64> = s.standing.iter().map(|s| s.id).collect();
+                    let came = s.outcomes.into_iter().map(|o| (o.id, o.problem));
+                    (s.able, stands, came.collect::<Vec<_>>())
+                }),
+                log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Has the host do something, and gives why it did not; empty if it did.
+    fn acts(&self, a: HostAction) -> String {
+        let id = a.id;
+        self.offers.lock().unwrap().asks.begin.push(a);
+        let came = |s: &TakeActionsRequest| s.outcomes.iter().any(|o| o.id == id);
+        let said = self.says(&format!("the action {id} came to something"), came);
+        let mut all = said.outcomes.into_iter();
+        all.find(|o| o.id == id).unwrap().problem
+    }
+
+    /// Lets the hub act on this host, which it does.
+    fn responds(&self) {
+        run(
+            &program().display().to_string(),
+            &["setup", "WARDEON_AGENT_RESPOND=all"],
+        );
+        service().stop(LONG).unwrap();
+        self.forget();
+        starts();
+        self.says("the host allows it all", |s| s.able == [1, 2, 3, 4]);
+
+        // An address, in the middle of a connection.
+        let far = far();
+        let (mut open, mut other) = (begin(far).unwrap(), begin(far).unwrap());
+        assert!(answers(&mut other), "{far} does not answer");
+        let block = |id, ip: IpAddr| HostAction {
+            id,
+            kind: 1,
+            target: ip.to_string(),
+            seconds: 600,
+            ..HostAction::default()
+        };
+        assert_eq!(self.acts(block(1, far.ip())), "");
+        assert_ne!(firewall::count().unwrap(), 0);
+        assert!(!answers(&mut open) && begin(far).is_err());
+        self.offers.lock().unwrap().asks.end.push(1);
+        self.says("the block is over", |s| s.standing.is_empty());
+        assert_eq!(firewall::count().unwrap(), 0);
+        assert!(answers(&mut begin(far).unwrap()));
+        let why = self.acts(block(2, [127, 0, 0, 1].into()));
+        assert!(why.contains("this host itself"), "{why}");
+
+        // A process.
+        let mut child = Command::new("ping")
+            .args(["-t", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (started, _) = Process::open(child.id()).unwrap().times().unwrap();
+        let mut stop = HostAction {
+            id: 3,
+            kind: 2,
+            target: "PING.EXE".into(),
+            pid: child.id(),
+            started: started - 5_000_000_000,
+            ..HostAction::default()
+        };
+        assert!(self.acts(stop.clone()).contains("ended already"));
+        assert!(child.try_wait().unwrap().is_none());
+        (stop.id, stop.started) = (4, started);
+        assert_eq!(self.acts(stop), "");
+        assert!(child.try_wait().unwrap().is_some());
+
+        // The host, which the hub is on.
+        let cut = HostAction {
+            id: 5,
+            kind: 4,
+            seconds: 600,
+            ..HostAction::default()
+        };
+        assert!(self.acts(cut).contains("the hub is on this host"));
+
+        // An account. It stays so, as does a block, until the agent is gone.
+        run("net", &["user", LOCKED, "Nobody-knows-7", "/add"]);
+        let lock = HostAction {
+            id: 6,
+            kind: 3,
+            target: format!(r"{}\{LOCKED}", std::env::var("COMPUTERNAME").unwrap()),
+            seconds: 600,
+            ..HostAction::default()
+        };
+        assert_eq!(self.acts(lock), "");
+        assert!(is_locked());
+        assert_eq!(self.acts(block(7, far.ip())), "");
+        let list = Command::new(program()).args(["respond", "--list"]).output();
+        let list = String::from_utf8(list.unwrap().stdout).unwrap();
+        println!("{list}");
+        assert!(list.contains(LOCKED) && list.contains(&far.ip().to_string()));
+        // The kernel does not need the agent for it, and it goes on.
+        service().stop(LONG).unwrap();
+        assert!(begin(far).is_err());
+        self.offers.lock().unwrap().acts = None;
+        starts();
+        self.says("the next one knows of both", |s| s.standing.len() == 2);
+        assert!(begin(far).is_err());
+    }
+
     /// Waits for what comes of an update.
     fn report(&mut self) -> Report {
         let (began, at) = (Instant::now(), command::report_of(AGENT));
@@ -252,6 +380,97 @@ impl Host {
     }
 }
 
+/// An account that is locked here.
+const LOCKED: &str = "wardeon-locked";
+
+fn is_locked() -> bool {
+    let mut is = None;
+    account::accounts(|a| {
+        if a.name == LOCKED {
+            is = Some(a.flags & account::DISABLED != 0);
+        }
+        true
+    })
+    .unwrap();
+    is.unwrap()
+}
+
+/// A computer far away that answers, and the same one every time: its name
+/// leads elsewhere a moment later.
+fn far() -> SocketAddr {
+    static FAR: OnceLock<SocketAddr> = OnceLock::new();
+    *FAR.get_or_init(|| {
+        let mut all = ("www.microsoft.com", 80).to_socket_addrs().unwrap();
+        all.find(SocketAddr::is_ipv4).unwrap()
+    })
+}
+
+fn begin(to: SocketAddr) -> std::io::Result<TcpStream> {
+    let wait = Duration::from_secs(5);
+    let stream = TcpStream::connect_timeout(&to, wait)?;
+    stream.set_read_timeout(Some(wait))?;
+    stream.set_write_timeout(Some(wait))?;
+    Ok(stream)
+}
+
+/// Whether there is an answer to a question.
+fn answers(to: &mut TcpStream) -> bool {
+    let ask = b"HEAD / HTTP/1.1\r\nHost: www.microsoft.com\r\n\r\n";
+    to.write_all(ask).is_ok() && to.read(&mut [0; 16]).is_ok_and(|n| n > 0)
+}
+
+/// Cuts this host off for a moment from all but one computer far away, as if
+/// that were the hub.
+fn cuts_itself_off() {
+    let hub = far();
+    let Some(other) = ("github.com", 443)
+        .to_socket_addrs()
+        .unwrap()
+        .find(SocketAddr::is_ipv4)
+    else {
+        panic!("nobody else is there");
+    };
+    let dir = std::env::temp_dir().join("wardeon-cut");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rules = Rules {
+        allowed: Allowed {
+            kinds: vec![Kind::Isolate],
+            ..Allowed::default()
+        },
+        hub: format!("http://{hub}"),
+    };
+    /// Whatever goes wrong: nobody could reach this host otherwise.
+    struct Undo(Helper<Windows>);
+    impl Drop for Undo {
+        fn drop(&mut self) {
+            self.0.undo().unwrap();
+        }
+    }
+    let it = Undo(Helper::new(Windows, &dir, rules));
+    let (mut open, mut before) = (begin(hub).unwrap(), begin(other).unwrap());
+    let ask = Ask::Do {
+        id: 1,
+        seconds: 60,
+        what: What::Isolate,
+    };
+    let answer = it.0.answer(&ask, 1);
+    // All of it is looked at before anything is said, for that may need the
+    // network.
+    let reached = (answers(&mut open), begin(hub).is_ok());
+    let others = (begin(other).is_ok(), answers(&mut before));
+    let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let own = begin(here.local_addr().unwrap()).is_ok();
+    drop(it);
+    let after = begin(other).is_ok();
+    assert_eq!(answer.problem, None);
+    assert_eq!(
+        (reached, others, own, after),
+        ((true, true), (false, false), true, true)
+    );
+    println!("cut off from all but {hub}, and back");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn run(program: &str, args: &[&str]) {
     let done = Command::new(program).args(args).output().unwrap();
     let said = String::from_utf8_lossy(&done.stderr);
@@ -260,6 +479,16 @@ fn run(program: &str, args: &[&str]) {
 
 fn service() -> Service {
     Service::open(AGENT).unwrap().expect("there is no service")
+}
+
+/// Starts the service, or says what it says of why not.
+fn starts() {
+    let Err(e) = service().start(LONG) else {
+        return;
+    };
+    let log = std::fs::read_to_string(home().join("agent.log")).unwrap_or_default();
+    let last: Vec<&str> = log.lines().rev().take(20).collect();
+    panic!("{e}; the last it said, backwards: {last:#?}");
 }
 
 /// The process the service runs as, once it does.
@@ -359,7 +588,7 @@ fn an_agent_is_installed_updated_and_removed() {
     host.forget();
     if eventlog::is_wine() {
         // Which starts nothing again.
-        service().start(LONG).unwrap();
+        starts();
     }
     host.hears(FIRST);
     assert_ne!(process(), first);
@@ -403,6 +632,11 @@ fn an_agent_is_installed_updated_and_removed() {
     assert!(host.problem().contains("not signed"));
     host.signer = ours;
 
+    if !eventlog::is_wine() {
+        cuts_itself_off();
+        host.responds();
+    }
+
     // By somebody with the next installer, who gives it no settings.
     host.forget();
     assert_eq!(installer("/i", &of(NEXT, "msi"), &[]), 0);
@@ -413,7 +647,14 @@ fn an_agent_is_installed_updated_and_removed() {
     host.hears(NEXT);
     nothing_else_is_left();
 
+    if !eventlog::is_wine() {
+        // The next version goes on with what stands.
+        assert!(is_locked() && begin(far()).is_err());
+    }
     uninstall(&of(NEXT, "msi"));
+    if !eventlog::is_wine() {
+        assert!(!is_locked() && firewall::count().unwrap() == 0);
+    }
     // Whoever installs it again goes on with these.
     assert!(home().join("agent.env").exists());
     host.forget();

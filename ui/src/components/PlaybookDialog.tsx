@@ -162,7 +162,7 @@ function Edit({ before, close }: { before: Playbook | undefined; close: () => vo
 
 const KEEP: Record<Kind, { description: string; placeholder: string }> = {
   block: { description: 'Addresses and networks, such as those of your office. Put a comma between them.', placeholder: '198.51.100.0/24, 10.0.0.0/8' },
-  lock: { description: 'Accounts that must stay open. Put a comma between them.', placeholder: 'root, backup' },
+  lock: { description: 'Accounts that must stay open. Put a comma between them.', placeholder: 'backup, deploy' },
   isolate: { description: 'Hosts that must stay up. Put a comma between them.', placeholder: 'db-01, mail-01' },
 }
 

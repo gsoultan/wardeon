@@ -10,6 +10,7 @@ use wardeon_windows::network::{self, Adapter};
 
 use super::NETWORK;
 use super::body::Body;
+use crate::inventory::Around;
 
 const MAX_INTERFACES: usize = 200;
 
@@ -39,6 +40,31 @@ fn once(all: impl Iterator<Item = IpAddr>) -> Vec<IpAddr> {
     each
 }
 
+/// Whom `all` lead to: where what is for others is sent, and who is asked for
+/// names.
+fn led_to(all: &[Adapter]) -> (Vec<IpAddr>, Vec<IpAddr>) {
+    let asked = all.iter().filter(|a| a.up).flat_map(|a| &a.dns);
+    (
+        once(all.iter().flat_map(|a| a.gateways.iter().copied())),
+        once(asked.copied().filter(|ip| !is_nobody(ip))),
+    )
+}
+
+/// Who is around this host.
+///
+/// # Errors
+/// If Windows does not say.
+pub fn around() -> io::Result<Around> {
+    let all = network::adapters()?;
+    let (gateways, resolvers) = led_to(&all);
+    let own = all.iter().flat_map(|a| &a.addresses);
+    Ok(Around {
+        own: own.map(|(ip, _)| *ip).collect(),
+        gateways,
+        resolvers,
+    })
+}
+
 /// Writes it.
 ///
 /// # Errors
@@ -47,9 +73,7 @@ pub fn write(to: &mut Body) -> io::Result<()> {
     let mut all = network::adapters()?;
     all.retain(matters);
     all.sort_by(|a, b| a.name.cmp(&b.name));
-    let gateways = once(all.iter().flat_map(|a| a.gateways.iter().copied()));
-    let asked = all.iter().filter(|a| a.up).flat_map(|a| &a.dns);
-    let dns = once(asked.copied().filter(|ip| !is_nobody(ip)));
+    let (gateways, dns) = led_to(&all);
     to.item(NETWORK, 1, |to| {
         for a in all.iter().take(MAX_INTERFACES) {
             to.item(1, |i| {

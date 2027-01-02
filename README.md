@@ -403,17 +403,18 @@ says what an exception can and cannot cover.
 
 ## Acting on a host
 
-From an alert, from the page of a host and on the Responses page the hub has a
-Linux host block an address, stop a process, lock an account, or cut itself off from
-all but the hub. Each host's owner has to allow it first, in `/etc/wardeon/agent.env`:
+From an alert, from the page of a host and on the Responses page the hub has a host
+block an address, stop a process, lock an account, or cut itself off from all but the
+hub. Each host's owner has to allow it first, in `/etc/wardeon/agent.env`, or on
+Windows in `C:\ProgramData\Wardeon\agent.env`:
 
     WARDEON_AGENT_RESPOND=all
     WARDEON_AGENT_RESPOND_KEEP=198.51.100.0/24
 
-then `sudo systemctl restart wardeon-agent`. Instead of `all` it can be some of
+then `sudo systemctl restart wardeon-agent`, or `Restart-Service wardeon-agent`. Instead of `all` it can be some of
 `block,stop,lock,isolate`. The second line names addresses that are never blocked and
 that still reach the host when it is cut off: put in where you administer it from.
-Blocking and cutting off need the package `nftables`.
+On Linux blocking and cutting off need the package `nftables`.
 
 An analyst blocks an address alone. For all else an administrator has to agree. It is
 done about a second later and ends by itself after the time you choose, also if the hub
@@ -423,8 +424,13 @@ itself:
     sudo wardeon-agent respond --list
     sudo wardeon-agent respond --undo
 
+and as an administrator on Windows
+`& "$env:ProgramFiles\Wardeon\wardeon-agent.exe" respond --list`.
+
 [ADR 0024](doc/adr/0024-a-host-acts-on-what-the-hub-asks-if-its-owner-lets-it.md) says
-how it works, and what is refused whoever asks.
+how it works, and what is refused whoever asks, and
+[ADR 0026](doc/adr/0026-on-windows-the-agent-acts-itself.md) what is different on
+Windows.
 
 A playbook has hosts do that by themselves as soon as one of its rules raises an alert:
 block the address, lock the account, or cut off the host that the alert is about.
