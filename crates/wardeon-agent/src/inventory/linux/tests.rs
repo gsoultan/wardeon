@@ -110,6 +110,10 @@ struct Package {
     format: String,
     #[proto(7)]
     installed: i64,
+    #[proto(9)]
+    source_version: String,
+    #[proto(10)]
+    module: String,
 }
 
 #[derive(Message, Default, Debug)]
@@ -333,6 +337,8 @@ fn packages_are_those_that_dpkg_has_installed() {
     ];
     let libc = ["libc6", "2.39-0ubuntu8.4", "amd64", "", "glibc", "deb"];
     assert_eq!(all, [bash, libc, ["half", "2", "all", "", "", "deb"]]);
+    let built: Vec<_> = told.iter().map(|p| &*p.source_version).collect();
+    assert_eq!(built, ["", "2.39-0ubuntu8", ""]);
     let known: Vec<bool> = told
         .iter()
         .map(|p| p.installed > 1_700_000_000 * 1_000_000_000)
@@ -356,7 +362,8 @@ fn rpm_is_asked_for_its_packages_and_again_if_it_fails() {
     assert!(!look(&mut at, true).contains_key(&(Part::Packages as u8)));
     rpm(
         &host,
-        "printf 'bash\\t5.1.8-9.el9\\tx86_64\\tRocky\\tbash-5.1.8-9.el9.src.rpm\\t1700000000\\n'\n\
+        "case \"$*\" in *MODULARITYLABEL*) exit 1;; esac\n\
+         printf 'bash\\t5.1.8-9.el9\\tx86_64\\tRocky\\tbash-5.1.8-9.el9.src.rpm\\t1700000000\\n'\n\
          printf 'gpg-pubkey\\t1-2\\t(none)\\t(none)\\t(none)\\t1\\n'\n\
          printf 'bind-libs\\t32:9.16-1\\tx86_64\\t(none)\\t(none)\\t7\\n'",
     );
@@ -371,6 +378,34 @@ fn rpm_is_asked_for_its_packages_and_again_if_it_fails() {
     assert_eq!(told[0].installed, 1_700_000_000 * 1_000_000_000);
     assert_eq!(told[0].format, "rpm");
     assert!(look(&mut at, false).is_empty());
+}
+
+#[test]
+fn rpm_says_what_a_package_was_built_from_and_its_module() {
+    let host = Host::new("module");
+    host.with("var/lib/rpm/Packages", "1");
+    rpm(
+        &host,
+        "printf 'perl-libs\\t4:5.26-1\\tx86_64\\tR\\tperl-5.26-1.src.rpm\\t7\\t(none)\\n'\n\
+         printf 'perl-Encode\\t4:2.97-3\\tx86_64\\tR\\tperl-5.26-1.src.rpm\\t7\\t(none)\\n'\n\
+         printf 'npm\\t1:9-1\\tx86_64\\tR\\tnodejs-18-1.nosrc.rpm\\t7\\tnodejs:18:809:a7\\n'\n\
+         printf 'odd\\t1-1\\tx86_64\\tR\\t1.src.rpm\\t7\\todd\\n'",
+    );
+    let told = look(&mut host.agent(), true);
+    let told = &told[&(Part::Packages as u8)].packages;
+    let all: Vec<_> = told
+        .iter()
+        .map(|p| (&*p.name, &*p.source, &*p.source_version, &*p.module))
+        .collect();
+    assert_eq!(
+        all,
+        [
+            ("perl-libs", "perl", "", ""),
+            ("perl-Encode", "perl", "5.26-1", ""),
+            ("npm", "nodejs", "18-1", "nodejs:18"),
+            ("odd", "", "", "odd"),
+        ]
+    );
 }
 
 const TCP: &str = "\

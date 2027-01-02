@@ -7,12 +7,13 @@
 use std::io;
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wardeon_update::command;
 
 use crate::update::{self, Mode};
+use crate::vulnerabilities::Source;
 
 /// Loopback by default: nothing is exposed until an operator chooses to.
 const DEFAULT_LISTEN: &str = "127.0.0.1:7880";
@@ -43,6 +44,10 @@ const CONNECTIONS_EACH: RangeInclusive<u64> = 10..=100_000;
 
 /// The newest release and its files, whatever its number.
 const DEFAULT_UPDATES_FROM: &str = "https://github.com/gsoultan/wardeon/releases/latest/download";
+
+/// The lists of known vulnerabilities, made once a day.
+const DEFAULT_VULNERABILITIES: &str =
+    "https://github.com/gsoultan/wardeon/releases/download/vulnerabilities";
 
 const DEFAULT_TELEGRAM: &str = "https://api.telegram.org";
 
@@ -103,6 +108,10 @@ pub struct Settings {
     /// `WARDEON_HUB_TELEGRAM`: where Telegram's bot API answers, for those
     /// who run a server of their own for it.
     pub telegram: String,
+    /// `WARDEON_HUB_VULNERABILITIES`: whether it looks for what is known to
+    /// be wrong with what is installed on the hosts, and where the lists are
+    /// from.
+    pub vulnerabilities: Source,
 }
 
 impl Settings {
@@ -180,14 +189,28 @@ impl Settings {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
             }
         };
+        let on_the_web = |v: &str| ["https://", "http://"].iter().any(|s| v.starts_with(s));
         let address = |name: &str, default: &str| {
             let v = file(name).unwrap_or_else(|| default.to_owned());
             let v = v.trim().trim_end_matches('/');
-            if ["https://", "http://"].iter().any(|s| v.starts_with(s)) {
+            if on_the_web(v) {
                 return Ok(v.to_owned());
             }
             let why = format!("{name} must begin with https:// or http://, got {v:?}");
             Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+        };
+        let vulnerabilities = file("WARDEON_HUB_VULNERABILITIES");
+        let vulnerabilities = match vulnerabilities.as_deref().map(str::trim) {
+            None | Some("on") => Source::Web(DEFAULT_VULNERABILITIES.to_owned()),
+            Some("off") => Source::Off,
+            Some(v) if on_the_web(v) => Source::Web(v.trim_end_matches('/').to_owned()),
+            Some(v) if Path::new(v).is_absolute() => Source::Folder(v.into()),
+            Some(v) => {
+                return Err(wrong(format!(
+                    "WARDEON_HUB_VULNERABILITIES must be on, off, an address that begins with \
+                     https:// or http://, or a folder that begins with /, got {v:?}"
+                )));
+            }
         };
         Ok(Settings {
             listen: var("WARDEON_HUB_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned()),
@@ -207,6 +230,7 @@ impl Settings {
             syslog: listener(file(SYSLOG), SYSLOG)?,
             syslog_tls,
             telegram: address("WARDEON_HUB_TELEGRAM", DEFAULT_TELEGRAM)?,
+            vulnerabilities,
         })
     }
 }
@@ -332,6 +356,23 @@ mod tests {
         assert_eq!(own.as_deref(), Some("http://127.0.0.1:8081"));
         for bad in ["api.telegram.org", "file:///etc", "/"] {
             let e = telegram(bad).err().map(|e| e.to_string());
+            assert!(e.is_some_and(|e| e.contains(NAME)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn lists_of_vulnerabilities_are_from_the_web_or_a_folder() {
+        const NAME: &str = "WARDEON_HUB_VULNERABILITIES";
+        let of = |v| with(NAME, v).map(|s| s.vulnerabilities).ok();
+        let web = |v: &str| Some(Source::Web(v.to_owned()));
+        assert_eq!(of(""), web(DEFAULT_VULNERABILITIES));
+        assert_eq!(of("on"), of(""));
+        assert_eq!(of(" off "), Some(Source::Off));
+        let (mirror, folder) = ("http://mirror.example/v", "/srv/vulnerabilities");
+        assert_eq!(of("http://mirror.example/v/"), web(mirror));
+        assert_eq!(of(folder), Some(Source::Folder(folder.into())));
+        for bad in ["yes", "srv/vulnerabilities", "ftp://mirror.example"] {
+            let e = with(NAME, bad).err().map(|e| e.to_string());
             assert!(e.is_some_and(|e| e.contains(NAME)), "{bad}");
         }
     }

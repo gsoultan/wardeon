@@ -25,7 +25,7 @@ looma = "0.5"
 # written. Not on crates.io yet either.
 mailo-mime = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
 mailo-smtp = { git = "https://github.com/gsoultan/mailo", rev = "ee4f2a5d678f3cb2b2fdedd5ca7e4f6fe121fdc3" }
-talus = { git = "https://github.com/gsoultan/talusdb", rev = "f0b762ed70de1ebaf7270c2daa79dab91587f8d7", default-features = false }
+talus = { git = "https://github.com/gsoultan/talusdb", tag = "v0.2.2", default-features = false }
 
 # File change notifications for the agent, on kinetio main until they are in a
 # release. A patch rather than a git dependency, so kinetio-http uses the

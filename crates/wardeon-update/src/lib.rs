@@ -27,6 +27,7 @@ mod exe;
 mod install;
 mod release;
 mod report;
+pub mod signing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 

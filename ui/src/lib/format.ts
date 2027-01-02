@@ -21,6 +21,11 @@ export function time(nanos: bigint): string {
   return new Date(Number(nanos / 1_000_000n)).toLocaleString()
 }
 
+/** The day of a date from the hub that has no time, which is the same everywhere. */
+export function day(nanos: bigint): string {
+  return new Date(Number(nanos / 1_000_000n)).toLocaleDateString(undefined, { timeZone: 'UTC' })
+}
+
 /** How long ago a time from the hub was, in words. */
 export function ago(nanos: bigint, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - Number(nanos / 1_000_000n)) / 1000))

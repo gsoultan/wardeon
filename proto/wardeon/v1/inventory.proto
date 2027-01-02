@@ -114,6 +114,10 @@ message Package {
   int64 installed_unix_nanos = 7;
   // Whose it is, if only one account has it.
   string user = 8;
+  // The version of what it was built from, if that is another one.
+  string source_version = 9;
+  // The module of Red Hat it came with, such as "nodejs:18".
+  string module = 10;
 }
 
 // A port somebody listens on.

@@ -1,0 +1,4 @@
+# The public keys of who publishes what is known of vulnerabilities, one a
+# line (ADR 0022): what `wardeon-vuln-list new-key` prints. Hubs believe a list
+# for these alone. A build for which somebody else publishes them names its own
+# file in WARDEON_LIST_KEYS.

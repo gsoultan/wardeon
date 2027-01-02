@@ -8,10 +8,10 @@ host. [What it costs a gateway](doc/load-test.md) on such a host is measured.
 Status: pre-alpha. Working today: agents for Linux and Windows that ship log
 files, the systemd journal and the event logs of Windows, and tell when a file
 or a value in the registry that matters changes, an inventory of each host
-(packages, open ports, processes, accounts), syslog from firewalls, routers
-and switches, what Suricata and Snort see on the network, events that containers
+(packages, open ports, processes, accounts) and what is known to be wrong with
+its packages, syslog from firewalls, routers and switches, what Suricata and Snort see on the network, events that containers
 and programs send over HTTP, storage and search in TalusDB, detection with Sigma
-rules (190 come with it), alerts that show what they are based on and go to
+rules (193 come with it), alerts that show what they are based on and go to
 Telegram, email and webhooks, and a console for all of it. People sign in, each agent has a key of its own, and both
 can use TLS. The hub and the agents update themselves from signed releases.
 
@@ -25,6 +25,8 @@ can use TLS. The hub and the agents update themselves from signed releases.
 | `wardeon-agent` | Runs on each monitored host, Linux or Windows: ships its log files, its journal or event logs, what changes about files and registry values that matter, and on Linux what is on the host. Responses are to come |
 | `wardeon-windows` | What the agent asks of Windows |
 | `wardeon-update` | What a release is, how its signature is checked, and how one is installed and undone |
+| `wardeon-vuln` | The list of known vulnerabilities, and which versions of a package have one |
+| `wardeon-vuln-list` | Makes and signs that list, once a day on GitHub |
 
 The rules are in [rules](rules), each with the events that test it. The
 console is in [ui](ui) (Bun, Vite, React, Mantine). Decisions live in
@@ -256,6 +258,60 @@ the agent can then read all that is in memory, too.
     AmbientCapabilities=CAP_SYS_PTRACE
     CapabilityBoundingSet=CAP_SYS_PTRACE
 
+## Vulnerabilities
+
+The Vulnerabilities page shows what is known to be wrong with the packages of each
+Linux host: how bad it is, whether attackers use it, and which version removes it.
+Those that attackers use come first, then those that can be fixed. The page of one
+host says what to do there, and when a restart is all that is left to do.
+
+Once a day the hub gets a small list of what Debian, Ubuntu, Red Hat, AlmaLinux,
+Rocky Linux and SUSE say about their own packages, and compares each host with it. It
+does so again when the packages of a host change. Agents have nothing more to do, and nothing
+about your hosts leaves the hub. What it fetches says which systems they run, and no more.
+
+What is found, can be fixed since, or is gone is an event with the source
+`wardeon.vulnerability`. Two rules raise alerts: a host has one that attackers use, and
+a critical one can be fixed. When a host is compared for the first time, the rest
+is told in one event.
+
+A hub that cannot reach the internet takes the list from a folder. Make it on
+another machine, which downloads 1.2 GB, and copy the folder over as often as you like:
+
+    packaging/vulnerabilities.sh /srv/vulnerabilities
+    WARDEON_HUB_VULNERABILITIES=/srv/vulnerabilities   # in hub.env
+
+Or copy the [published one](https://github.com/gsoultan/wardeon/releases/tag/vulnerabilities)
+to a web server of your own and give its address. A hub takes from the web only what is
+signed with the key in [list-keys.txt](crates/wardeon-update/list-keys.txt).
+
+What is not found: programs that did not come as a package, and packages from
+anybody else than who publishes the system. Windows is to come.
+[ADR 0022](doc/adr/0022-hosts-are-compared-with-a-small-signed-list-of-vulnerabilities.md)
+says how it works.
+
+To publish the lists, make their key once and keep its file safe:
+
+    cargo run -p wardeon-vuln-list -- new-key FILE
+
+Add the line it prints to `list-keys.txt`, and make what is in the file the secret
+`WARDEON_LIST_KEY` of the environment `lists` on GitHub. From then on the workflow
+"Vulnerabilities" publishes them each night.
+
+The lists are made from these, cut down to the systems, packages, versions, scores and
+the start of each description, and stay under the same licences:
+
+| From | What | Licence |
+| :--- | :--- | :--- |
+| [Debian](https://security-tracker.debian.org), [Red Hat](https://access.redhat.com/security), [SUSE and openSUSE](https://www.suse.com/security) | What is wrong with their packages, and what fixes it | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Ubuntu](https://ubuntu.com/security) | The same | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [AlmaLinux](https://errata.almalinux.org) | The same | MIT |
+| [Rocky Linux](https://errata.rockylinux.org) | The same | BSD |
+| [CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | What attackers use | Free for all |
+| [FIRST](https://www.first.org/epss) | The chance that one is used within 30 days (EPSS) | Free for all, with its name |
+
+[OSV](https://osv.dev) gathers the first four.
+
 ## Notifications
 
 The Notifications page has new alerts sent to a Telegram chat, by email or to
@@ -367,6 +423,7 @@ Installed from a package, they are in `/etc/wardeon/hub.env` and
 | `WARDEON_HUB_SYSLOG_TLS_KEY` | the hub's | Its private key |
 | `WARDEON_HUB_UPDATES` | `tell` | `tell` looks for a new version once a day and raises an alert, `install` also installs it, on the agents too, and `off` never looks |
 | `WARDEON_HUB_UPDATES_FROM` | the releases on GitHub | Where it looks: a folder on a web server with the files of a release |
+| `WARDEON_HUB_VULNERABILITIES` | the list on GitHub | Where the list of known vulnerabilities is: an address on a web server, a folder on this host, or `off` |
 | `WARDEON_HUB_TELEGRAM` | `https://api.telegram.org` | Where Telegram's bot API answers, if you run a server of your own for it |
 
 An agent calls every minute, whether it has something to send or not. One that

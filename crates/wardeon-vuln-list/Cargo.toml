@@ -1,0 +1,23 @@
+[package]
+name = "wardeon-vuln-list"
+description = "Makes the lists of known vulnerabilities that hubs of Wardeon fetch. A tool of who publishes them, not installed anywhere."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio-http-compress = "0.2.5"
+# The reader of JSON.
+wardeon-detect = { path = "../wardeon-detect" }
+# What the index says of a file.
+wardeon-update = { path = "../wardeon-update" }
+wardeon-vuln = { path = "../wardeon-vuln" }
+
+[dev-dependencies]
+# Folders for tests.
+wardeon-update = { path = "../wardeon-update", features = ["testing"] }
+
+[lints]
+workspace = true

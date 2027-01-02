@@ -448,11 +448,23 @@ impl Store {
 /// # Errors
 /// If it cannot be written. Then it is as it was.
 pub fn replace(dir: &Path, name: &str, content: &(impl AsRef<[u8]> + ?Sized)) -> io::Result<()> {
+    replace_by(dir, name, |f| f.write_all(content.as_ref()))
+}
+
+/// The same with what `write` writes, unless that is an error.
+pub fn replace_by(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let new = dir.join(format!("{name}.new"));
     // What a crash left would keep its owner and mode.
     let _ = std::fs::remove_file(&new);
     let mut f = private(&new, dir)?;
-    f.write_all(content.as_ref())?;
+    if let Err(e) = write(&mut f) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
     f.sync_all()?;
     std::fs::rename(&new, dir.join(name))?;
     // So that the new name survives a power cut too.

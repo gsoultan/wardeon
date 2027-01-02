@@ -763,6 +763,39 @@ wardeon:
         message: 'The hub was not updated'
         fields: {event.action: update-refused}
 ---
+title: List of vulnerabilities that is not Wardeon's was refused
+id: 554e624a-538a-443c-b6f3-92905f8df0f5
+status: stable
+level: medium
+description: >-
+  What was published as a list of known vulnerabilities did not have the right
+  signature or was changed after it was signed, so the hub still uses the one
+  it had. Somebody between here and there may have tried to keep a
+  vulnerability from you.
+tags: [attack.defense-evasion, attack.t1562]
+falsepositives:
+  - A mirror, or a proxy that answers with a page of its own
+logsource:
+  product: wardeon
+  service: hub
+detection:
+  selection:
+    event.action: list-refused
+  condition: selection
+wardeon:
+  tests:
+    attack:
+      - source: wardeon.hub
+        message: 'What https://mirror.example has for a list of vulnerabilities was refused: it is not signed by any key of Wardeon'
+        fields: {event.action: list-refused}
+    benign:
+      - source: wardeon.hub
+        message: 'Wardeon 0.2.0 is out, and this hub is 0.1.0'
+        fields: {event.action: update-available}
+      - source: not-wardeon
+        message: 'What https://mirror.example has for a list of vulnerabilities was refused'
+        fields: {event.action: list-refused}
+---
 title: Agent could not be updated
 id: ddf1c467-01b9-4e98-8b86-ea060fb8e037
 status: stable

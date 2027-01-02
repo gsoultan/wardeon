@@ -65,6 +65,8 @@ impl Item for Package {
             &mut self.source,
             &mut self.format,
             &mut self.user,
+            &mut self.source_version,
+            &mut self.module,
         ] {
             tidy(text, MAX_TEXT);
         }
@@ -226,10 +228,13 @@ fn tidy(text: &mut String, most: usize) {
 /// Whether `word` is in `text`, whatever the capitals of letters in ASCII.
 pub fn within(text: &str, word: &str) -> bool {
     let (text, word) = (text.as_bytes(), word.as_bytes());
-    word.is_empty()
-        || text
-            .windows(word.len())
-            .any(|t| t.eq_ignore_ascii_case(word))
+    let Some(first) = word.first() else {
+        return true;
+    };
+    // Most places are passed by after one byte.
+    let begins = |t: &[u8]| t.first().is_some_and(|b| b.eq_ignore_ascii_case(first));
+    text.windows(word.len())
+        .any(|t| begins(t) && t.eq_ignore_ascii_case(word))
 }
 
 /// What `bytes`, an `Inventory`, says besides what is in it.

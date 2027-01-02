@@ -1,0 +1,78 @@
+name: Vulnerabilities
+
+# Publishes what is known of vulnerabilities, once a day, for hubs to compare
+# hosts with (ADR 0022). It publishes nothing while there is no key in
+# crates/wardeon-update/list-keys.txt: no hub would believe it.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    # That it still makes them, when what makes them changes.
+    paths:
+      - crates/wardeon-vuln/**
+      - crates/wardeon-vuln-list/**
+      - packaging/vulnerabilities.sh
+      - .github/workflows/vulnerabilities.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulnerabilities-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      publish: ${{ steps.key.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        name: Is there a key
+        run: |
+          publish=false
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ] \
+            && grep -qE '^[0-9a-f]{64}$' crates/wardeon-update/list-keys.txt; then publish=true; fi
+          echo "publish=$publish" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.key.outputs.publish == 'true' || github.event_name == 'pull_request'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.key.outputs.publish == 'true' || github.event_name == 'pull_request'
+        run: packaging/vulnerabilities.sh lists
+      - if: steps.key.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lists
+          path: lists
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: make
+    if: needs.make.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Its secret is the private key. Nothing else runs here.
+    environment: lists
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked -p wardeon-vuln-list
+      - uses: actions/download-artifact@v4
+        with:
+          name: lists
+          path: lists
+      - name: Sign
+        env:
+          WARDEON_LIST_KEY: ${{ secrets.WARDEON_LIST_KEY }}
+        run: target/debug/wardeon-vuln-list sign lists
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/vulnerabilities-publish.sh lists
