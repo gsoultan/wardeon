@@ -75,6 +75,29 @@ const RUNS: u64 = 5;
 /// How often a program sends the same.
 const SENT: u64 = 40;
 
+/// IPFIX that says what is in its records, and such records.
+fn connections() -> (Vec<u8>, Vec<u8>) {
+    let packet = |id: u16, set: &[u8]| {
+        let length = u16::try_from(set.len() + 20).unwrap();
+        let mut p = [[0, 10], length.to_be_bytes()].concat();
+        p.extend([0; 12]);
+        p.extend(id.to_be_bytes());
+        p.extend((length - 16).to_be_bytes());
+        p.extend(set);
+        p
+    };
+    let fields = [256_u16, 8, 8, 4, 12, 4, 7, 2, 11, 2, 4, 1, 6, 1, 1, 8, 2, 8];
+    let template: Vec<u8> = fields.iter().flat_map(|f| f.to_be_bytes()).collect();
+    let record = |n: u8| {
+        let (from, to) = ([10, 0, 0, n], [198, 51, 100, n]);
+        let ends = [200, 34, 1, 187, 6, 27];
+        let counts = [[0, 0, 0, 0, 0, 0, 20, n], [0, 0, 0, 0, 0, 0, 0, 9]].concat();
+        [&from[..], &to, &ends, &counts].concat()
+    };
+    let records: Vec<u8> = (1..=25).flat_map(record).collect();
+    (packet(2, &template), packet(256, &records))
+}
+
 /// The fewest allocations in several runs of `send`. Nobody answers a line, so
 /// each run ends when nothing has allocated for a while; and the store writes
 /// a file now and then, which is no line's.
@@ -229,7 +252,7 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     std::fs::write(dir.join("threat-lists"), LISTS).unwrap();
     std::fs::create_dir(dir.join("threats")).unwrap();
     std::fs::write(dir.join("threats/1.list"), LISTED).unwrap();
-    let (addr, syslog) = (free(), free());
+    let (addr, syslog, netflow) = (free(), free(), free());
     let places = dir.join("places.csv");
     std::fs::write(&places, PLACES).unwrap();
     let places = places.display().to_string();
@@ -237,6 +260,7 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
         "WARDEON_HUB_LISTEN" => Some(addr.clone()),
         "WARDEON_HUB_DATA" => Some(dir.display().to_string()),
         "WARDEON_HUB_SYSLOG" => Some(syslog.clone()),
+        "WARDEON_HUB_NETFLOW" => Some(netflow.clone()),
         "WARDEON_HUB_COUNTRIES" => Some(places.clone()),
         _ => None,
     })
@@ -353,6 +377,20 @@ fn an_event_allocates_nothing_from_the_socket_to_the_log() {
     });
     println!("{all} allocations for 1000 datagrams");
     assert!(all < 500, "{all}");
+    // What passes through a device, 25 connections in each packet, which says
+    // now and then what is in them.
+    let (template, records) = connections();
+    let all = fewest(|| {
+        for n in 0..500 {
+            if n % 20 == 0 {
+                udp.send_to(&template, &netflow).unwrap();
+            }
+            udp.send_to(&records, &netflow).unwrap();
+        }
+    });
+    println!("{all} allocations for 500 packets with 25 connections each");
+    // A buffer that grew large for what waited is not kept.
+    assert!(all < 500 * 25 / 10, "{all}");
     // A message of a container in two pieces, and packed. Unpacking makes a
     // few tables for each, whatever is in it.
     let pieces = pieces(&gelf());

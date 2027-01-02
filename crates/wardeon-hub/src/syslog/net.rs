@@ -20,6 +20,7 @@ use kinetio::sync::CancellationToken;
 use kinetio_http_tls::{Connection, ServerConfig};
 
 use super::desk::Desk;
+use super::flows::Reader;
 use super::frames::{Frames, trim};
 use super::gelf::{Came, Pieces, is_no_text};
 use super::{MAX_LINE, PACKED};
@@ -63,6 +64,21 @@ pub async fn datagrams(desk: Rc<Desk>, socket: UdpSocket) {
         buf = back;
         match got {
             Ok((_, from)) => datagram(&desk, &mut pieces, from.ip(), &buf),
+            Err(_) => kinetio::time::sleep(BREATHE).await,
+        }
+        buf.clear();
+    }
+}
+
+/// Takes what comes as NetFlow.
+pub async fn flows(desk: Rc<Desk>, socket: UdpSocket) {
+    let mut buf = Vec::with_capacity(DATAGRAM);
+    let mut reader = Reader::default();
+    loop {
+        let (got, back) = socket.recv_from(buf).await;
+        buf = back;
+        match got {
+            Ok((_, from)) => desk.flows(from.ip(), &buf, &mut reader),
             Err(_) => kinetio::time::sleep(BREATHE).await,
         }
         buf.clear();

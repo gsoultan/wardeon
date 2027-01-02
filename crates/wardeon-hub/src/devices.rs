@@ -196,7 +196,7 @@ impl Device {
 
     fn told(&self, now: Duration) -> pb::Device {
         let l = &self.live;
-        let ways = [Way::Udp, Way::Tcp, Way::Tls];
+        let ways = [Way::Udp, Way::Tcp, Way::Tls, Way::Netflow];
         let over = l.over.load(Relaxed);
         pb::Device {
             settings: Some(self.settings()),
@@ -225,6 +225,7 @@ fn bit(way: Way) -> u8 {
         Way::Udp => 1,
         Way::Tcp => 2,
         Way::Tls => 4,
+        Way::Netflow => 8,
     }
 }
 
@@ -242,14 +243,36 @@ fn network(text: &str) -> Result<Network, String> {
 }
 
 impl Live {
-    /// Counts a line that came by `way`, and says which it is, from 1.
-    pub fn count(&self, way: Way, now: i64, clock: Duration) -> u64 {
-        self.seen.store(now, Relaxed);
-        self.heard.store(millis(clock).max(1), Relaxed);
-        if self.over.load(Relaxed) & bit(way) == 0 {
+    /// Counts a line that came by `way`, and says whether it is one to look
+    /// at for what its device is. That stays what it is, so the first of each
+    /// way and one now and then are enough.
+    pub fn count(&self, way: Way, now: i64, clock: Duration) -> bool {
+        let new = self.hear(way, now, clock);
+        let n = self.lines.fetch_add(1, Relaxed) + 1;
+        new || n.is_power_of_two() || n.is_multiple_of(1024)
+    }
+
+    /// It sent something by `way`. Says whether that is the first.
+    ///
+    /// Its log can be turned off while it goes on to tell of connections, so
+    /// of a device that sends both only the log counts.
+    pub fn hear(&self, way: Way, now: i64, clock: Duration) -> bool {
+        let over = self.over.load(Relaxed);
+        if way != Way::Netflow || over & !bit(way) == 0 {
+            self.seen.store(now, Relaxed);
+            self.heard.store(millis(clock).max(1), Relaxed);
+        }
+        let new = over & bit(way) == 0;
+        if new {
             self.over.fetch_or(bit(way), Relaxed);
         }
-        self.lines.fetch_add(1, Relaxed) + 1
+        new
+    }
+
+    /// Whether it sends both its log and what passes through it.
+    pub fn sends_both(&self) -> bool {
+        let over = self.over.load(Relaxed);
+        over & bit(Way::Netflow) != 0 && over != bit(Way::Netflow)
     }
 
     /// Counts lines that could not be kept.
@@ -267,11 +290,12 @@ impl Live {
         self.since.fetch_max(millis(clock), Relaxed);
     }
 
+    /// Its lines are of this `kind`.
     pub fn is(&self, kind: &'static str) {
         *self.kind.lock().unwrap_or_else(PoisonError::into_inner) = kind;
     }
 
-    fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &'static str {
         *self.kind.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -899,13 +923,27 @@ mod tests {
         let state = |minutes| d.state(at(minutes));
         assert_eq!(state(59), DeviceState::NotSeen);
         assert_eq!(state(60), DeviceState::Silent);
-        assert_eq!(d.live.count(Way::Udp, 1, at(61)), 1);
+        assert!(d.live.count(Way::Udp, 1, at(61)));
         assert_eq!(state(62), DeviceState::Reporting);
         assert_eq!(state(71), DeviceState::Quiet);
         assert_eq!(state(121), DeviceState::Silent);
         d.live.count(Way::Tls, 1, at(122));
         let told = d.told(at(122));
         assert_eq!((told.lines, &*told.over), (2, &[Way::Udp, Way::Tls][..]));
+        // That it still tells of connections says nothing of its log.
+        d.live.count(Way::Netflow, 2, at(190));
+        assert!(d.live.sends_both());
+        let told = d.told(at(190));
+        assert_eq!((told.lines, told.last_seen_unix_nanos), (3, 1));
+        assert_eq!(told.state, DeviceState::Silent);
+        // Of one that tells nothing else it is all there is.
+        let d = Device::new(&given("sw-1", &["10.0.0.3"]), "a", 1).unwrap();
+        for n in 1..=4 {
+            let look = d.live.count(Way::Netflow, n, at(61));
+            assert_eq!(look, n != 3, "{n}");
+        }
+        assert_eq!(d.state(at(62)), DeviceState::Reporting);
+        assert!(!d.live.sends_both());
         // The one that is never missed.
         let patient = pb::DeviceSettings {
             silent_after_minutes: 0,

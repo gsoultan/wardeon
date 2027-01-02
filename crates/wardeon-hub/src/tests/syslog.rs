@@ -25,18 +25,25 @@ struct Listening {
     hub: Running,
     syslog: String,
     tls: String,
+    netflow: String,
 }
 
 fn listening(dir: &Dir) -> Listening {
-    let (syslog, tls) = (free_address(), free_address());
+    let [syslog, tls, netflow] = [(); 3].map(|()| free_address());
     let hub = Running::with(dir, |n| match n {
         "WARDEON_HUB_SYSLOG" => Some(syslog.clone()),
         "WARDEON_HUB_SYSLOG_TLS" => Some(tls.clone()),
+        "WARDEON_HUB_NETFLOW" => Some(netflow.clone()),
         "WARDEON_HUB_SYSLOG_TLS_CERT" => Some(fixture("hub.pem")),
         "WARDEON_HUB_SYSLOG_TLS_KEY" => Some(fixture("hub.key")),
         _ => None,
     });
-    Listening { hub, syslog, tls }
+    Listening {
+        hub,
+        syslog,
+        tls,
+        netflow,
+    }
 }
 
 fn device(name: &str, from: &[&str], minutes: u32) -> pb::DeviceSettings {
@@ -664,11 +671,74 @@ fn what_is_changed_is_recorded_with_what_it_was() {
     }
 }
 
+/// A packet of version 5 that says `from` sent one packet to a port of `to`.
+fn knocks(from: [u8; 4], to: [u8; 4], port: u8) -> Vec<u8> {
+    let parts: [&[u8]; 9] = [
+        &[0, 5, 0, 1],
+        &[0; 20],
+        &from,
+        &to,
+        &[0; 8],
+        // Packets and bytes, and two times.
+        &[0, 0, 0, 1, 0, 0, 0, 40],
+        &[0; 8],
+        // The ports, and SYN over TCP.
+        &[200, 0, 0, port, 0, 2, 6],
+        &[0; 9],
+    ];
+    parts.concat()
+}
+
+/// What a switch tells of a computer that searches the network, with nothing
+/// but NetFlow to go by.
+#[test]
+fn what_passes_through_a_switch_raises_an_alert() {
+    let dir = Dir::new();
+    let netflow = free_address();
+    let hub = Running::with(&dir, |n| {
+        (n == "WARDEON_HUB_NETFLOW").then(|| netflow.clone())
+    });
+    let (syslog, tls) = Default::default();
+    let l = Listening {
+        hub,
+        syslog,
+        tls,
+        netflow,
+    };
+    l.add("sw-1", &[SWITCH]).unwrap();
+    let s = UdpSocket::bind((SWITCH, 0)).unwrap();
+    for n in 1..=40 {
+        let p = knocks([10, 0, 0, 5], [10, 0, 1, n], 22);
+        s.send_to(&p, &l.netflow).unwrap();
+    }
+    let all = l.stored("sw-1", 40);
+    assert_eq!(all.len(), 40);
+    let first = all.first().unwrap();
+    assert_eq!(first, "10.0.0.5 to 10.0.1.1 port 22 tcp, 40 bytes");
+    let mut alerts = Vec::new();
+    soon(|| {
+        alerts = l.hub.alerts();
+        !alerts.is_empty()
+    });
+    let about: Vec<_> = alerts.iter().flat_map(|a| &a.about).collect();
+    assert!(about.iter().any(|f| f.value == "10.0.0.5"), "{alerts:?}");
+    let told = l.list();
+    let d = told.devices.first().unwrap();
+    assert_eq!((d.lines, d.lost, &*d.kind), (40, 0, "NetFlow"));
+    assert_eq!(d.over, [Way::Netflow]);
+    assert_eq!((&*told.listen, &told.listen_netflow), ("", &l.netflow));
+}
+
 #[test]
 fn a_hub_that_cannot_listen_says_where_and_does_not_start() {
     let taken = free_address();
     let _here = std::net::TcpListener::bind(&taken).unwrap();
-    for name in ["WARDEON_HUB_SYSLOG", "WARDEON_HUB_SYSLOG_TLS"] {
+    let _and = UdpSocket::bind(&taken).unwrap();
+    for name in [
+        "WARDEON_HUB_SYSLOG",
+        "WARDEON_HUB_SYSLOG_TLS",
+        "WARDEON_HUB_NETFLOW",
+    ] {
         let dir = Dir::new();
         people(dir.path());
         let settings = Settings::read(|n| match n {
@@ -691,4 +761,5 @@ fn a_hub_that_cannot_listen_says_where_and_does_not_start() {
     let hub = Running::start(&dir);
     let told: pb::ListDevicesResponse = hub.call(LIST, b"").unwrap();
     assert_eq!((&*told.listen, &*told.listen_tls), ("", ""));
+    assert_eq!(told.listen_netflow, "");
 }

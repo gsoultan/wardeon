@@ -59,6 +59,7 @@ impl DeviceService for Api {
             unknown_lines,
             listen: settings.syslog.clone().unwrap_or_default(),
             listen_tls: tls.map(|(at, _)| at.clone()).unwrap_or_default(),
+            listen_netflow: settings.netflow.clone().unwrap_or_default(),
             overrun: all.overrun.load(Relaxed),
             unreadable: count(all.unread()),
         })

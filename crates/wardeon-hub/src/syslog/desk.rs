@@ -20,8 +20,9 @@ use kinetio::sync::Notify;
 use kinetio::sync::oneshot::Receiver;
 use wardeon_core::wire::Batch;
 use wardeon_core::{Event, Limits, Severity, ecs, source};
-use wardeon_detect::decode::{Spare, decode, decode_long};
+use wardeon_detect::decode::{NETFLOW, Spare, decode, decode_long, device};
 
+use super::flows::{self, Reader};
 use super::overrun::Count;
 use super::{MAX_LINE, kind, named};
 use crate::devices::{Device, Devices, Table};
@@ -42,6 +43,8 @@ const TOGETHER: usize = 8;
 /// Buffers kept for the next lines, and the largest of them.
 const KEEP: usize = 16;
 const KEEP_BYTES: usize = 64 * 1024;
+/// What an event about one connection takes, about.
+const FLOW: usize = 400;
 /// How long to wait before storing again what could not be: twice as long
 /// each time.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -93,6 +96,8 @@ struct State {
     /// The address the last line came from, and the same as text.
     from: Option<IpAddr>,
     from_text: String,
+    /// To write what an event says.
+    text: String,
     lost: Lost,
 }
 
@@ -106,7 +111,8 @@ pub struct Desk {
     /// Something was stored.
     room: Notify,
     stopping: Cell<bool>,
-    count: Option<Count>,
+    /// For each socket.
+    counts: Vec<Count>,
     /// When what the system threw away is looked at again, if anything came
     /// since.
     look: Cell<Option<Instant>>,
@@ -213,6 +219,56 @@ impl State {
         }
     }
 
+    /// What is put down from now on came from `from`.
+    fn from(&mut self, from: IpAddr) {
+        if self.from != Some(from) {
+            self.from = Some(from);
+            self.from_text.clear();
+            let _ = write!(self.from_text, "{from}");
+        }
+    }
+
+    /// Puts an event of this `source` with what gathers for the device at
+    /// `at`, as `fill` makes it of about `size` bytes. Gives the size of all
+    /// that gathers there, or nothing if there is no room.
+    fn put(
+        &mut self,
+        at: usize,
+        now: i64,
+        source: &str,
+        size: usize,
+        fill: impl FnOnce(&mut Event, &mut Spare, &Device),
+    ) -> Option<usize> {
+        let (batch, d) = (self.gathers.get_mut(at)?, self.table.devices.get(at)?);
+        if self.waiting.saturating_add(size) > MAX_WAITING {
+            d.live.lose(1);
+            self.lost.fast.add(&d.name, 1);
+            return None;
+        }
+        let e = &mut self.event;
+        e.reset(now, source);
+        e.push_field(ecs::LOG_SOURCE_ADDRESS, &self.from_text);
+        fill(e, &mut self.spare, d);
+        let mut before = batch.encoded_len();
+        if batch.is_empty() {
+            batch.clear(&d.name);
+            self.some.push(at);
+            before = 0;
+        }
+        batch.push(e);
+        let size = batch.encoded_len();
+        self.waiting += size - before;
+        Some(size)
+    }
+
+    /// Lets nothing more gather there once it is `size`.
+    fn close_if(&mut self, at: usize, size: Option<usize>) {
+        if size.is_some_and(|n| n >= MAX_BATCH) {
+            self.some.retain(|i| *i != at);
+            self.close(at);
+        }
+    }
+
     /// Moves everything that waits to `to`, in the order it came from each.
     fn take(&mut self, to: &mut Vec<Filled>) {
         let mut some = std::mem::take(&mut self.some);
@@ -234,8 +290,8 @@ impl State {
 }
 
 impl Desk {
-    /// With `count`, if what the system throws away can be counted.
-    pub fn new(devices: Arc<Devices>, ingest: Ingest, count: Option<Count>) -> Desk {
+    /// With `counts` of what the system throws away.
+    pub fn new(devices: Arc<Devices>, ingest: Ingest, counts: Vec<Count>) -> Desk {
         Desk {
             state: RefCell::new(State {
                 version: 0,
@@ -249,6 +305,7 @@ impl Desk {
                 spare: Spare::default(),
                 from: None,
                 from_text: String::new(),
+                text: String::new(),
                 lost: Lost::default(),
             }),
             devices,
@@ -256,7 +313,7 @@ impl Desk {
             more: Notify::new(),
             room: Notify::new(),
             stopping: Cell::new(false),
-            count,
+            counts,
             look: Cell::new(None),
         }
     }
@@ -299,61 +356,81 @@ impl Desk {
             self.devices.stranger(from, over, Some(line), now, kind);
             return false;
         };
-        let n = d.live.count(over, now, self.devices.clock());
+        let look = d.live.count(over, now, self.devices.clock());
         if d.live.silent.load(Relaxed) {
             self.devices.look();
         }
-        let Some(batch) = s.gathers.get_mut(at) else {
-            return true;
-        };
-        if s.waiting.saturating_add(line.len()) > MAX_WAITING {
-            d.live.lose(1);
-            s.lost.fast.add(&d.name, 1);
-            return true;
-        }
-        if s.from != Some(from) {
-            s.from = Some(from);
-            s.from_text.clear();
-            let _ = write!(s.from_text, "{from}");
-        }
-        let e = &mut s.event;
-        e.reset(now, source::SYSLOG);
-        if cut {
-            e.add_lost(1);
-        }
-        e.push_field(ecs::LOG_SOURCE_ADDRESS, &s.from_text);
-        // What the line says of it is believed of a relay only.
-        if !d.relay {
-            e.push_field(ecs::HOST_NAME, &d.name);
-        }
-        if line.len() > MAX_LINE {
-            decode_long(e, &String::from_utf8_lossy(line), &mut s.spare);
-        } else {
-            e.set_message_bytes(line);
-        }
-        let mut before = batch.encoded_len();
-        if batch.is_empty() {
-            batch.clear(&d.name);
-            s.some.push(at);
-            before = 0;
-        }
-        batch.push(e);
-        let size = batch.encoded_len();
-        s.waiting += size - before;
-        // A device stays what it is, so a look now and then is enough.
-        if n.is_power_of_two() || n.is_multiple_of(1024) {
-            decode(e, &mut s.spare);
-            match named(line, e.source()) {
-                "" => {}
-                what => d.live.is(what),
+        s.from(from);
+        let close = s.put(at, now, source::SYSLOG, line.len(), |e, spare, d| {
+            if cut {
+                e.add_lost(1);
+            }
+            // What the line says of it is believed of a relay only.
+            if !d.relay {
+                e.push_field(ecs::HOST_NAME, &d.name);
+            }
+            if line.len() > MAX_LINE {
+                decode_long(e, &String::from_utf8_lossy(line), spare);
+            } else {
+                e.set_message_bytes(line);
+            }
+        });
+        if look && close.is_some() {
+            decode(&mut s.event, &mut s.spare);
+            match (named(line, s.event.source()), s.table.devices.get(at)) {
+                ("", _) | (_, None) => {}
+                (what, Some(d)) => d.live.is(what),
             }
         }
-        if size >= MAX_BATCH {
-            s.some.retain(|i| *i != at);
-            s.close(at);
-        }
+        s.close_if(at, close);
         self.more.notify_one();
         true
+    }
+
+    /// Takes the packet `bytes` of NetFlow that came from `from`.
+    pub fn flows(&self, from: IpAddr, bytes: &[u8], reader: &mut Reader) {
+        let from = from.to_canonical();
+        let s = &mut *self.state.borrow_mut();
+        s.renew(&self.devices);
+        let (now, clock) = (state::now(), self.devices.clock());
+        let Some(at) = s.table.find(from) else {
+            // Nothing is remembered of what it says.
+            let line = Some(flows::named(bytes).as_bytes());
+            let kind = |line: &str| flows::kind(line);
+            self.devices.stranger(from, Way::Netflow, line, now, kind);
+            return;
+        };
+        let Some(d) = s.table.devices.get(at).map(Arc::clone) else {
+            return;
+        };
+        // There are packets with nothing but what later ones mean.
+        d.live.hear(Way::Netflow, now, clock);
+        // Of one that is missed for its log nobody has to look.
+        if d.live.silent.load(Relaxed) && !d.live.sends_both() {
+            self.devices.look();
+        }
+        if d.live.kind().is_empty() {
+            d.live.is(device(NETFLOW));
+        }
+        s.from(from);
+        let mut text = std::mem::take(&mut s.text);
+        let read = reader.read(from, bytes, Instant::now(), |f| {
+            if !f.is_connection() {
+                return;
+            }
+            d.live.count(Way::Netflow, now, clock);
+            let close = s.put(at, now, NETFLOW, FLOW, |e, _, d| {
+                e.push_field(ecs::HOST_NAME, &d.name);
+                f.tell(e, &mut text);
+            });
+            s.close_if(at, close);
+        });
+        s.text = text;
+        if read.is_err() {
+            d.live.lose(1);
+            s.lost.broken.add(&d.name, 1);
+        }
+        self.more.notify_one();
     }
 
     /// Counts a line that came from `from` and cannot be read.
@@ -401,7 +478,7 @@ impl Desk {
                 self.rest().await;
                 continue;
             }
-            if self.count.is_some() && self.look.get().is_none() {
+            if !self.counts.is_empty() && self.look.get().is_none() {
                 self.look.set(Some(Instant::now() + LOOK));
             }
             for part in now.chunks_mut(TOGETHER) {
@@ -449,7 +526,8 @@ impl Desk {
 
     /// Counts what the system threw away since the last time.
     fn count_overrun(&self) {
-        if let Some(n) = self.count.as_ref().map(Count::more).filter(|n| *n > 0) {
+        let n = self.counts.iter().map(Count::more).sum::<u64>();
+        if n > 0 {
             self.devices.overrun.fetch_add(n, Relaxed);
             self.state.borrow_mut().lost.overrun += n;
         }
@@ -541,7 +619,7 @@ pub mod tests {
         }
         let access = Arc::new(Access::open(dir.path()).unwrap());
         let (ingest, held) = Ingest::held(&access, dir.path());
-        (Rc::new(Desk::new(devices, ingest, None)), held)
+        (Rc::new(Desk::new(devices, ingest, Vec::new())), held)
     }
 
     impl Desk {
@@ -803,6 +881,75 @@ pub mod tests {
         assert_eq!(told.try_recv(), Ok(Some(())));
         desk.broken(IpAddr::from([10, 0, 0, 1]));
         assert_eq!(told.try_recv(), Ok(Some(())), "it is there, if badly");
+    }
+
+    /// What a device of this name tells of connections, as softflowd does.
+    fn connections(desk: &Desk, last: u8, reader: &mut Reader) {
+        for packet in flows::tests::packets() {
+            desk.flows(IpAddr::from([10, 0, 0, last]), &packet, reader);
+        }
+    }
+
+    #[test]
+    fn connections_are_stored_as_of_the_device_that_tells_them() {
+        let dir = Dir::new();
+        let (desk, mut held) = desk(&dir);
+        let mut reader = Reader::default();
+        connections(&desk, 9, &mut reader);
+        let (all, who) = desk.devices.strangers();
+        let who = who.first().unwrap();
+        let said = (&*who.line, &*who.kind, who.over);
+        assert_eq!(
+            (all, said),
+            (3, ("NetFlow version 5", "NetFlow", Way::Netflow))
+        );
+        assert_eq!(desk.waits(), 0);
+
+        connections(&desk, 1, &mut reader);
+        kinetio::block_on(async {
+            let _store = kinetio::spawn(Rc::clone(&desk).store());
+            let (b, _reply) = held.next().await.unwrap();
+            assert_eq!((b.sender(), b.len()), ("fw-1", 4 + 6 + 6));
+            let mut e = Event::new(0, "", Limits::DEFAULT);
+            for raw in b.events() {
+                decode_event(raw.unwrap(), &mut e).unwrap();
+                let of = (e.source(), e.field(ecs::HOST_NAME));
+                assert_eq!(of, (NETFLOW, Some("fw-1")));
+                assert_eq!(e.field(ecs::LOG_SOURCE_ADDRESS), Some("10.0.0.1"));
+                assert!(e.field(ecs::SOURCE_IP).is_some() && e.lost() == 0);
+            }
+        });
+        let d = desk.devices.list("fw-1", 0, 1).0.remove(0);
+        assert_eq!((d.lines, d.lost, &*d.kind), (16, 0, "NetFlow"));
+        // Its log says better what it is.
+        desk.send(1, "<166>%ASA-6-302013: Built inbound TCP connection 1");
+        let d = desk.devices.list("fw-1", 0, 1).0.remove(0);
+        assert_eq!(d.kind, "Cisco ASA or Firepower");
+        // What cannot be read is counted, and not as a connection.
+        desk.flows(IpAddr::from([10, 0, 0, 1]), b"<13>a line", &mut reader);
+        let d = desk.devices.list("fw-1", 0, 1).0.remove(0);
+        assert_eq!((d.lines, d.lost), (17, 1));
+    }
+
+    #[test]
+    fn connections_do_not_hide_that_the_log_was_turned_off() {
+        let dir = Dir::new();
+        let (desk, _held) = desk(&dir);
+        let (tell, mut told) = mpsc::channel(1);
+        desk.devices.tell(tell);
+        let mut reader = Reader::default();
+        let table = desk.devices.table();
+        let silent = |at: usize| {
+            let live = &table.devices.get(at).unwrap().live;
+            live.silent.store(true, Relaxed);
+        };
+        desk.send(1, "one");
+        silent(0);
+        connections(&desk, 1, &mut reader);
+        assert_eq!(told.try_recv(), Ok(None));
+        silent(1);
+        connections(&desk, 2, &mut reader);
+        assert_eq!(told.try_recv(), Ok(Some(())), "it has no other log");
     }
 
     /// The places of devices in the table change with it.

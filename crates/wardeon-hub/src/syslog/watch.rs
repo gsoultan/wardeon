@@ -58,7 +58,12 @@ fn event(d: &Device, word: Word) -> Event {
                 0 => "since the hub started or it was added".to_owned(),
                 at => format!("for {}", long(state::now().saturating_sub(at))),
             };
-            let message = format!("The device {name} has sent nothing {since}");
+            let what = if d.live.sends_both() {
+                "nothing of its log"
+            } else {
+                "nothing"
+            };
+            let message = format!("The device {name} has sent {what} {since}");
             (Severity::Medium, "device-silent", message)
         }
         Word::Back => {
@@ -275,6 +280,12 @@ mod tests {
             "The device fw-1 has sent nothing for 3 hours"
         );
         assert_eq!(gone.field(ecs::EVENT_ACTION), Some("device-silent"));
+        d.live.count(Way::Netflow, state::now(), HOUR);
+        let gone = event(&d, Word::Silent);
+        assert_eq!(
+            gone.message(),
+            "The device fw-1 has sent nothing of its log for 3 hours"
+        );
         let back = event(&d, Word::Back);
         assert_eq!(back.message(), "The device fw-1 sends its log again");
         assert_eq!(back.field(ecs::EVENT_ACTION), Some("device-back"));

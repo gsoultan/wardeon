@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wardeon/v1/device.proto.
  */
 export const file_wardeon_v1_device: GenFile = /*@__PURE__*/
-  fileDesc("Chd3YXJkZW9uL3YxL2RldmljZS5wcm90bxIKd2FyZGVvbi52MSJZCg5EZXZpY2VTZXR0aW5ncxIMCgRuYW1lGAEgASgJEgwKBGZyb20YAiADKAkSHAoUc2lsZW50X2FmdGVyX21pbnV0ZXMYAyABKA0SDQoFcmVsYXkYBCABKAgi+AEKBkRldmljZRIsCghzZXR0aW5ncxgBIAEoCzIaLndhcmRlb24udjEuRGV2aWNlU2V0dGluZ3MSCgoCYnkYAiABKAkSGAoQYWRkZWRfdW5peF9uYW5vcxgDIAEoAxImCgVzdGF0ZRgEIAEoDjIXLndhcmRlb24udjEuRGV2aWNlU3RhdGUSHAoUbGFzdF9zZWVuX3VuaXhfbmFub3MYBSABKAMSDQoFbGluZXMYBiABKAQSDAoEbG9zdBgHIAEoBBIpCgRvdmVyGAggAygOMhsud2FyZGVvbi52MS5TeXNsb2dUcmFuc3BvcnQSDAoEa2luZBgJIAEoCSKUAQoNVW5rbm93blNlbmRlchIPCgdhZGRyZXNzGAEgASgJEg0KBWxpbmVzGAIgASgEEhwKFGxhc3Rfc2Vlbl91bml4X25hbm9zGAMgASgDEgwKBGxpbmUYBCABKAkSDAoEa2luZBgFIAEoCRIpCgRvdmVyGAYgASgOMhsud2FyZGVvbi52MS5TeXNsb2dUcmFuc3BvcnQiQwoSTGlzdERldmljZXNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBm9mZnNldBgCIAEoDRIOCgZmaWx0ZXIYAyABKAki1QEKE0xpc3REZXZpY2VzUmVzcG9uc2USIwoHZGV2aWNlcxgBIAMoCzISLndhcmRlb24udjEuRGV2aWNlEg0KBXRvdGFsGAIgASgNEioKB3Vua25vd24YAyADKAsyGS53YXJkZW9uLnYxLlVua25vd25TZW5kZXISFQoNdW5rbm93bl9saW5lcxgEIAEoBBIOCgZsaXN0ZW4YBSABKAkSEgoKbGlzdGVuX3RscxgGIAEoCRIPCgdvdmVycnVuGAcgASgEEhIKCnVucmVhZGFibGUYCCABKA0iPgoQQWRkRGV2aWNlUmVxdWVzdBIqCgZkZXZpY2UYASABKAsyGi53YXJkZW9uLnYxLkRldmljZVNldHRpbmdzIhMKEUFkZERldmljZVJlc3BvbnNlIkEKE0NoYW5nZURldmljZVJlcXVlc3QSKgoGZGV2aWNlGAEgASgLMhoud2FyZGVvbi52MS5EZXZpY2VTZXR0aW5ncyIWChRDaGFuZ2VEZXZpY2VSZXNwb25zZSIjChNSZW1vdmVEZXZpY2VSZXF1ZXN0EgwKBG5hbWUYASABKAkiFgoUUmVtb3ZlRGV2aWNlUmVzcG9uc2UqkwEKC0RldmljZVN0YXRlEhwKGERFVklDRV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFURFVklDRV9TVEFURV9OT1RfU0VFThABEhoKFkRFVklDRV9TVEFURV9SRVBPUlRJTkcQAhIXChNERVZJQ0VfU1RBVEVfU0lMRU5UEAMSFgoSREVWSUNFX1NUQVRFX1FVSUVUEAQqgQEKD1N5c2xvZ1RyYW5zcG9ydBIgChxTWVNMT0dfVFJBTlNQT1JUX1VOU1BFQ0lGSUVEEAASGAoUU1lTTE9HX1RSQU5TUE9SVF9VRFAQARIYChRTWVNMT0dfVFJBTlNQT1JUX1RDUBACEhgKFFNZU0xPR19UUkFOU1BPUlRfVExTEAMyzwIKDURldmljZVNlcnZpY2USTgoLTGlzdERldmljZXMSHi53YXJkZW9uLnYxLkxpc3REZXZpY2VzUmVxdWVzdBofLndhcmRlb24udjEuTGlzdERldmljZXNSZXNwb25zZRJICglBZGREZXZpY2USHC53YXJkZW9uLnYxLkFkZERldmljZVJlcXVlc3QaHS53YXJkZW9uLnYxLkFkZERldmljZVJlc3BvbnNlElEKDENoYW5nZURldmljZRIfLndhcmRlb24udjEuQ2hhbmdlRGV2aWNlUmVxdWVzdBogLndhcmRlb24udjEuQ2hhbmdlRGV2aWNlUmVzcG9uc2USUQoMUmVtb3ZlRGV2aWNlEh8ud2FyZGVvbi52MS5SZW1vdmVEZXZpY2VSZXF1ZXN0GiAud2FyZGVvbi52MS5SZW1vdmVEZXZpY2VSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("Chd3YXJkZW9uL3YxL2RldmljZS5wcm90bxIKd2FyZGVvbi52MSJZCg5EZXZpY2VTZXR0aW5ncxIMCgRuYW1lGAEgASgJEgwKBGZyb20YAiADKAkSHAoUc2lsZW50X2FmdGVyX21pbnV0ZXMYAyABKA0SDQoFcmVsYXkYBCABKAgi+AEKBkRldmljZRIsCghzZXR0aW5ncxgBIAEoCzIaLndhcmRlb24udjEuRGV2aWNlU2V0dGluZ3MSCgoCYnkYAiABKAkSGAoQYWRkZWRfdW5peF9uYW5vcxgDIAEoAxImCgVzdGF0ZRgEIAEoDjIXLndhcmRlb24udjEuRGV2aWNlU3RhdGUSHAoUbGFzdF9zZWVuX3VuaXhfbmFub3MYBSABKAMSDQoFbGluZXMYBiABKAQSDAoEbG9zdBgHIAEoBBIpCgRvdmVyGAggAygOMhsud2FyZGVvbi52MS5TeXNsb2dUcmFuc3BvcnQSDAoEa2luZBgJIAEoCSKUAQoNVW5rbm93blNlbmRlchIPCgdhZGRyZXNzGAEgASgJEg0KBWxpbmVzGAIgASgEEhwKFGxhc3Rfc2Vlbl91bml4X25hbm9zGAMgASgDEgwKBGxpbmUYBCABKAkSDAoEa2luZBgFIAEoCRIpCgRvdmVyGAYgASgOMhsud2FyZGVvbi52MS5TeXNsb2dUcmFuc3BvcnQiQwoSTGlzdERldmljZXNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBm9mZnNldBgCIAEoDRIOCgZmaWx0ZXIYAyABKAki7QEKE0xpc3REZXZpY2VzUmVzcG9uc2USIwoHZGV2aWNlcxgBIAMoCzISLndhcmRlb24udjEuRGV2aWNlEg0KBXRvdGFsGAIgASgNEioKB3Vua25vd24YAyADKAsyGS53YXJkZW9uLnYxLlVua25vd25TZW5kZXISFQoNdW5rbm93bl9saW5lcxgEIAEoBBIOCgZsaXN0ZW4YBSABKAkSEgoKbGlzdGVuX3RscxgGIAEoCRIPCgdvdmVycnVuGAcgASgEEhIKCnVucmVhZGFibGUYCCABKA0SFgoObGlzdGVuX25ldGZsb3cYCSABKAkiPgoQQWRkRGV2aWNlUmVxdWVzdBIqCgZkZXZpY2UYASABKAsyGi53YXJkZW9uLnYxLkRldmljZVNldHRpbmdzIhMKEUFkZERldmljZVJlc3BvbnNlIkEKE0NoYW5nZURldmljZVJlcXVlc3QSKgoGZGV2aWNlGAEgASgLMhoud2FyZGVvbi52MS5EZXZpY2VTZXR0aW5ncyIWChRDaGFuZ2VEZXZpY2VSZXNwb25zZSIjChNSZW1vdmVEZXZpY2VSZXF1ZXN0EgwKBG5hbWUYASABKAkiFgoUUmVtb3ZlRGV2aWNlUmVzcG9uc2UqkwEKC0RldmljZVN0YXRlEhwKGERFVklDRV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFURFVklDRV9TVEFURV9OT1RfU0VFThABEhoKFkRFVklDRV9TVEFURV9SRVBPUlRJTkcQAhIXChNERVZJQ0VfU1RBVEVfU0lMRU5UEAMSFgoSREVWSUNFX1NUQVRFX1FVSUVUEAQqnwEKD1N5c2xvZ1RyYW5zcG9ydBIgChxTWVNMT0dfVFJBTlNQT1JUX1VOU1BFQ0lGSUVEEAASGAoUU1lTTE9HX1RSQU5TUE9SVF9VRFAQARIYChRTWVNMT0dfVFJBTlNQT1JUX1RDUBACEhgKFFNZU0xPR19UUkFOU1BPUlRfVExTEAMSHAoYU1lTTE9HX1RSQU5TUE9SVF9ORVRGTE9XEAQyzwIKDURldmljZVNlcnZpY2USTgoLTGlzdERldmljZXMSHi53YXJkZW9uLnYxLkxpc3REZXZpY2VzUmVxdWVzdBofLndhcmRlb24udjEuTGlzdERldmljZXNSZXNwb25zZRJICglBZGREZXZpY2USHC53YXJkZW9uLnYxLkFkZERldmljZVJlcXVlc3QaHS53YXJkZW9uLnYxLkFkZERldmljZVJlc3BvbnNlElEKDENoYW5nZURldmljZRIfLndhcmRlb24udjEuQ2hhbmdlRGV2aWNlUmVxdWVzdBogLndhcmRlb24udjEuQ2hhbmdlRGV2aWNlUmVzcG9uc2USUQoMUmVtb3ZlRGV2aWNlEh8ud2FyZGVvbi52MS5SZW1vdmVEZXZpY2VSZXF1ZXN0GiAud2FyZGVvbi52MS5SZW1vdmVEZXZpY2VSZXNwb25zZWIGcHJvdG8z");
 
 /**
  * What an administrator says of a device.
@@ -90,7 +90,9 @@ export type Device = Message<"wardeon.v1.Device"> & {
   state: DeviceState;
 
   /**
-   * When its last line came; 0 if none has since the hub started.
+   * When its last line came; 0 if none has since the hub started. NetFlow
+   * counts only for a device that has sent nothing else since then: its log
+   * can be turned off while that goes on.
    *
    * @generated from field: int64 last_seen_unix_nanos = 5;
    */
@@ -281,6 +283,13 @@ export type ListDevicesResponse = Message<"wardeon.v1.ListDevicesResponse"> & {
    * @generated from field: uint32 unreadable = 8;
    */
   unreadable: number;
+
+  /**
+   * Where the hub takes NetFlow and IPFIX, over UDP: WARDEON_HUB_NETFLOW.
+   *
+   * @generated from field: string listen_netflow = 9;
+   */
+  listenNetflow: string;
 };
 
 /**
@@ -460,6 +469,14 @@ export enum SyslogTransport {
    * @generated from enum value: SYSLOG_TRANSPORT_TLS = 3;
    */
   TLS = 3,
+
+  /**
+   * No lines but NetFlow or IPFIX over UDP: one connection each, which counts
+   * as a line.
+   *
+   * @generated from enum value: SYSLOG_TRANSPORT_NETFLOW = 4;
+   */
+  NETFLOW = 4,
 }
 
 /**
@@ -469,8 +486,8 @@ export const SyslogTransportSchema: GenEnum<SyslogTransport> = /*@__PURE__*/
   enumDesc(file_wardeon_v1_device, 1);
 
 /**
- * What cannot run an agent and sends its log as syslog: firewalls, routers,
- * switches, appliances. The hub believes those that are added here and
+ * What cannot run an agent and sends its log as syslog, or what passes through
+ * it as NetFlow: firewalls, routers, switches, appliances. The hub believes those that are added here and
  * nobody else.
  *
  * @generated from service wardeon.v1.DeviceService

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Gembit Soultan Shirazi <gembit.soultan@gmail.com>. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-// Adding something that sends its log as syslog, changing it, and removing it.
+// Adding something that sends its log or NetFlow, changing it, and removing it.
 
 import { Alert, Button, Checkbox, Group, Modal, Select, Stack, Text, TextInput } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -68,7 +68,7 @@ function Edit({ before, sender, where, close }: EditProps) {
     (d) => {
       if (before) notifications.show({ title: 'The device is changed', message: `This goes for what ${d.name} sends from now on.` })
       else if (sender) notifications.show({ title: 'The device is added', message: `What ${d.name} sends from now on is stored.` })
-      else notifications.show({ title: 'The device is added', message: where === '' ? 'The hub takes its log once devices can reach it.' : `Have ${d.name} send its log to this hub as syslog, on ${where}.` })
+      else notifications.show({ title: 'The device is added', message: where === '' ? 'The hub takes its log once devices can reach it.' : `Have ${d.name} send to this hub: ${where}.` })
       close()
     },
   )

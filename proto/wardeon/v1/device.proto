@@ -5,8 +5,8 @@ syntax = "proto3";
 
 package wardeon.v1;
 
-// What cannot run an agent and sends its log as syslog: firewalls, routers,
-// switches, appliances. The hub believes those that are added here and
+// What cannot run an agent and sends its log as syslog, or what passes through
+// it as NetFlow: firewalls, routers, switches, appliances. The hub believes those that are added here and
 // nobody else.
 service DeviceService {
   // Every device, what it has sent, and who sends without being one.
@@ -44,6 +44,9 @@ enum SyslogTransport {
   SYSLOG_TRANSPORT_TCP = 2;
   // Nobody can.
   SYSLOG_TRANSPORT_TLS = 3;
+  // No lines but NetFlow or IPFIX over UDP: one connection each, which counts
+  // as a line.
+  SYSLOG_TRANSPORT_NETFLOW = 4;
 }
 
 // What an administrator says of a device.
@@ -70,7 +73,9 @@ message Device {
   string by = 2;
   int64 added_unix_nanos = 3;
   DeviceState state = 4;
-  // When its last line came; 0 if none has since the hub started.
+  // When its last line came; 0 if none has since the hub started. NetFlow
+  // counts only for a device that has sent nothing else since then: its log
+  // can be turned off while that goes on.
   int64 last_seen_unix_nanos = 5;
   // Since the hub started: its lines, those included that were lost, and how
   // many were lost because the hub could not store them as fast as they came.
@@ -129,6 +134,8 @@ message ListDevicesResponse {
   // How many devices cannot be shown or used: a newer version of the hub
   // wrote them.
   uint32 unreadable = 8;
+  // Where the hub takes NetFlow and IPFIX, over UDP: WARDEON_HUB_NETFLOW.
+  string listen_netflow = 9;
 }
 
 message AddDeviceRequest {

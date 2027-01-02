@@ -78,6 +78,12 @@ pub const INGRESS: &str = "observer.ingress.interface.name";
 pub const LOG_SOURCE_ADDRESS: &str = "log.source.address";
 /// The one it went out by.
 pub const EGRESS: &str = "observer.egress.interface.name";
+/// The number of the interface something came in by, where no name is said.
+pub const INGRESS_ID: &str = "observer.ingress.interface.id";
+/// The one it went out by.
+pub const EGRESS_ID: &str = "observer.egress.interface.id";
+/// How long something took, in nanoseconds.
+pub const EVENT_DURATION: &str = "event.duration";
 /// What the device calls itself, where the host has another name.
 pub const OBSERVER_NAME: &str = "observer.name";
 /// Who made the device.

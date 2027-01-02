@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Taking the log lines of devices that cannot run an agent: syslog and
-//! Graylog's GELF over UDP, TCP and TLS (ADR 0017 and 0019).
+//! Graylog's GELF over UDP, TCP and TLS (ADR 0017 and 0019), and NetFlow over
+//! UDP (ADR 0037).
 //!
 //! One thread does it, and only in a hub that was told where to listen. Over
 //! UDP nobody waits: what the thread does not read in time the system throws
@@ -13,6 +14,7 @@
 //! for company.
 
 mod desk;
+mod flows;
 mod frames;
 mod gelf;
 mod net;
@@ -28,7 +30,7 @@ use kinetio::net::{TcpListener, UdpSocket};
 use kinetio::sync::mpsc;
 use wardeon_detect::decode::device;
 
-use crate::config::{SYSLOG, SYSLOG_TLS};
+use crate::config::{NETFLOW, SYSLOG, SYSLOG_TLS};
 use crate::devices::Devices;
 use crate::ingest::Ingest;
 use crate::state::Shared;
@@ -70,11 +72,16 @@ pub fn start(
         io::Error::new(e.kind(), format!("cannot listen on {at} ({name}): {e}"))
     };
     let mut listeners = Vec::new();
-    let mut udp = None;
+    let mut counts = Vec::new();
+    let mut udp = |at: &Option<String>, name| -> io::Result<Option<UdpSocket>> {
+        let Some(at) = at else { return Ok(None) };
+        let socket = UdpSocket::bind(at.as_str()).map_err(|e| named(name, at, e))?;
+        counts.push(overrun::Count::new(socket.local_addr()?));
+        Ok(Some(socket))
+    };
+    let lines = udp(&settings.syslog, SYSLOG)?;
+    let flows = udp(&settings.netflow, NETFLOW)?;
     if let Some(at) = &settings.syslog {
-        let socket = UdpSocket::bind(at.as_str()).map_err(|e| named(SYSLOG, at, e))?;
-        let count = socket.local_addr().map(overrun::Count::new);
-        udp = Some((socket, count?));
         let l = TcpListener::bind(at.as_str()).map_err(|e| named(SYSLOG, at, e))?;
         listeners.push(Listener::new(l, None));
     }
@@ -83,7 +90,7 @@ pub fn start(
         let l = TcpListener::bind(at.as_str()).map_err(|e| named(SYSLOG_TLS, at, e))?;
         listeners.push(Listener::new(l, Some(tls)));
     }
-    if listeners.is_empty() {
+    if listeners.is_empty() && flows.is_none() {
         return Ok(None);
     }
     let most = door::left(settings).clamp(*CONNECTIONS.start(), *CONNECTIONS.end());
@@ -96,14 +103,16 @@ pub fn start(
         .spawn(move || match runtime.build() {
             Ok(rt) => rt.block_on(async {
                 let watch = Watch::new(Arc::clone(&devices), ingest.clone());
-                let (socket, count) = udp.unzip();
-                let desk = Rc::new(Desk::new(devices, ingest, count));
+                let desk = Rc::new(Desk::new(devices, ingest, counts));
                 let seats = Rc::new(Seats::new(most));
                 // They end with the runtime.
                 drop(kinetio::spawn(watch.run()));
                 let stored = kinetio::spawn(Rc::clone(&desk).store());
-                if let Some(s) = socket {
+                if let Some(s) = lines {
                     drop(kinetio::spawn(net::datagrams(Rc::clone(&desk), s)));
+                }
+                if let Some(s) = flows {
+                    drop(kinetio::spawn(net::flows(Rc::clone(&desk), s)));
                 }
                 for l in listeners {
                     drop(kinetio::spawn(l.run(Rc::clone(&desk), Rc::clone(&seats))));

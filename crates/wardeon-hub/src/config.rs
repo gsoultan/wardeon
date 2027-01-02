@@ -58,6 +58,8 @@ const DEFAULT_TELEGRAM: &str = "https://api.telegram.org";
 /// Where devices send their log.
 pub const SYSLOG: &str = "WARDEON_HUB_SYSLOG";
 pub const SYSLOG_TLS: &str = "WARDEON_HUB_SYSLOG_TLS";
+/// Where they send what passes through them.
+pub const NETFLOW: &str = "WARDEON_HUB_NETFLOW";
 
 /// What the hub speaks TLS with, both in PEM.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +116,10 @@ pub struct Settings {
     /// what: the hub's own certificate, or the one in
     /// `WARDEON_HUB_SYSLOG_TLS_CERT` and `WARDEON_HUB_SYSLOG_TLS_KEY`.
     pub syslog_tls: Option<(String, TlsFiles)>,
+    /// `WARDEON_HUB_NETFLOW`: where it takes what devices say of the
+    /// connections they see, as NetFlow or IPFIX over UDP. Nowhere unless it
+    /// is set.
+    pub netflow: Option<String>,
     /// `WARDEON_HUB_TELEGRAM`: where Telegram's bot API answers, for those
     /// who run a server of their own for it.
     pub telegram: String,
@@ -257,6 +263,7 @@ impl Settings {
                 .map_or_else(|| command::report_of(update::HUB), PathBuf::from),
             syslog: listener(file(SYSLOG), SYSLOG)?,
             syslog_tls,
+            netflow: listener(file(NETFLOW), NETFLOW)?,
             telegram: address("WARDEON_HUB_TELEGRAM", DEFAULT_TELEGRAM)?,
             vulnerabilities,
         })
@@ -340,6 +347,10 @@ mod tests {
             Some((at.to_owned(), file("crt"), file("key")))
         };
         assert_eq!(of(&[(SYSLOG, " ")]), Ok((None, None)));
+        let at = with(NETFLOW, " 0.0.0.0:2055").map(|s| s.netflow).ok();
+        assert_eq!(at, Some(Some("0.0.0.0:2055".to_owned())));
+        let wrong = with(NETFLOW, "2055").err().map(|e| e.to_string());
+        assert!(wrong.is_some_and(|e| e.starts_with(NETFLOW)));
         let udp = Some("[::]:514".to_owned());
         assert_eq!(of(&[(SYSLOG, " [::]:514 ")]), Ok((udp, None)));
         const OWN: [(&str, &str); 2] = [
